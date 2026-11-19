@@ -602,15 +602,17 @@ metadata. Authenticated manual workflows can access registered managed worktrees
 through the scoped resource services. On Linux, Node runs native Git and its
 helpers inside Bubblewrap. The workspace and verified linked-worktree metadata
 are mounted read-only for local reads and writable for admitted mutations,
-including object writes for hunk staging. Local Git operations have a private
-network namespace; transfer commands have network access. An explicitly
-selected local clone source is mounted read-only. Git receives a private home
-with selected commit identity, signing intent and standard Git LFS settings.
+including object writes for hunk staging. A linked worktree from a bare
+repository mounts that repository at its exact path. Local Git operations
+have a private network namespace; transfer commands have network access.
+An explicitly selected local clone source is mounted read-only. Git receives
+a private home with selected commit identity, signing intent and standard Git
+LFS settings.
 Use a user-created terminal for operations requiring the Node account's
 credential helpers, SSH agent, private keys or custom global Git commands.
-User-created terminals use their login-shell
-environment. Zsh starts from the Node account's home unless its launch specifies
-a startup directory; parent terminal hooks cannot replace that directory, and
+User-created terminals use their login-shell environment. Zsh starts from the
+Node account's home unless its launch specifies a startup directory; parent
+terminal hooks cannot replace that directory, and
 the user's `.zshenv` can select a custom one. Configured HTTP proxies are trusted
 to route public hostnames; failure does not silently bypass the proxy.
 
