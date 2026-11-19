@@ -19,6 +19,10 @@ requested.
 Requirements:
 
 - Go 1.27.3 and Git.
+- Linux native Git requires a trusted system Bubblewrap with `--bind-fd` and
+  `--ro-bind-fd` support (0.10 or a distribution backport) and permission to
+  create namespaces, including user namespaces for non-root accounts. The
+  kernel must support `openat2` (Linux 5.6 or later).
 - The MyGo and other module versions pinned in `go.mod`, with their platform
   runtime dependencies. Do not edit module-cache sources.
 - Native builds use the Rust toolchain and dependency locks under `native/`.

@@ -5,13 +5,14 @@ package git
 import (
 	"context"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/ai-poet/agent-client/desktop/internal/protocol"
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/ai-poet/agent-client/desktop/internal/protocol"
 )
 
 // Native Git resolves configuration here; custom targets push only to a local
@@ -49,7 +50,7 @@ func TestNativeBranchPushTarget(t *testing.T) {
 			}
 			var target *gogit.Repository
 			if probe.pushSpec != "" {
-				path := t.TempDir()
+				path := filepath.Join(root, "push-target.git")
 				target, err = gogit.PlainInit(path, true)
 				if err != nil {
 					t.Fatal(err)
