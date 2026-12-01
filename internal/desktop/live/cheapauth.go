@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	core "github.com/ai-poet/cheaprouter-harness/internal/cheapauth"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
@@ -19,6 +20,8 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
 )
+
+const cheapAccountRefreshDebounce = 5 * time.Second
 
 // The UI owns generation changes. Background mutations share effects: after
 // taking it, a worker must check its generation's context before admission.
@@ -36,8 +39,36 @@ type cheapAuthRuntime struct {
 	originChecked    bool
 	nodesRefreshing  bool
 
+	accountRefreshing    bool
+	accountRefreshedAt   time.Time
+	accountQueuedRefresh *cheapAccountRefreshOptions
+	payExternalPending   bool
+	payExternalBlurred   bool
+	now                  func() time.Time
+
 	effects sync.Mutex
 	pending *cheapProviderWrite // guarded by effects; never redispatch this request
+}
+
+type cheapAccountRefreshOptions struct {
+	force     bool
+	accountID int64
+	onError   func(*ui.Context, error)
+}
+
+func (a *cheapAuthRuntime) nowTime() time.Time {
+	if a != nil && a.now != nil {
+		return a.now()
+	}
+	return time.Now()
+}
+
+func (a *cheapAuthRuntime) markExternalPaymentOpened() {
+	if a == nil {
+		return
+	}
+	a.payExternalPending = true
+	a.payExternalBlurred = false
 }
 
 type cheapAuthGeneration struct {
@@ -78,6 +109,11 @@ func (a *cheapAuthRuntime) advance(parent context.Context) *cheapAuthGeneration 
 	a.stopSync, a.attempt = nil, nil
 	a.stopPayRefresh = nil
 	a.autoBindDone = false
+	a.accountRefreshing = false
+	a.accountRefreshedAt = time.Time{}
+	a.accountQueuedRefresh = nil
+	a.payExternalPending = false
+	a.payExternalBlurred = false
 	ctx, cancel := context.WithCancel(parent)
 	a.generation = &cheapAuthGeneration{ctx: ctx, cancel: cancel}
 	return a.generation
@@ -103,6 +139,7 @@ func (r *Runtime) initCheapAuth() {
 	state.Logout = r.logoutCheapAuth
 	state.OpenRecharge = r.openRecharge
 	state.OpenPlans = func() { r.openPayment(nil, true) }
+	state.RefreshAccount = func() { r.refreshCheapAccount(false) }
 	state.RefreshGroups = r.refreshCheapGroups
 	state.SelectGroup = r.selectCheapGroup
 	state.SelectLaneGroup = r.selectCheapLaneGroup
@@ -762,6 +799,83 @@ func (r *Runtime) logoutCheapAuth() {
 			r.projectModels()
 			if disableErr != nil || logoutErr != nil {
 				account.state.Failure = "本地登录已退出；远程撤销或禁用模型网关未完全成功，请检查网络后重试"
+			}
+		})
+	})
+}
+
+func (r *Runtime) cheapAuthFrame(c *ui.Context) {
+	account := r.cheapAuth
+	if account == nil {
+		return
+	}
+	if !account.payExternalPending && (account.state == nil || account.state.Recharge == nil) {
+		return
+	}
+	active := c.WindowActive()
+	if !account.payExternalPending {
+		return
+	}
+	if !active {
+		account.payExternalBlurred = true
+		return
+	}
+	if account.payExternalBlurred {
+		account.payExternalPending = false
+		account.payExternalBlurred = false
+		r.refreshCheapAccount(true)
+	}
+}
+
+func (r *Runtime) refreshCheapAccount(force bool) {
+	r.refreshCheapAccountWith(cheapAccountRefreshOptions{force: force})
+}
+
+func (r *Runtime) refreshCheapAccountWith(opts cheapAccountRefreshOptions) {
+	account := r.cheapAuth
+	if account == nil || account.service == nil || account.generation == nil ||
+		!account.state.SignedIn() || account.state.LoggingOut {
+		return
+	}
+	if !opts.force && !account.accountRefreshedAt.IsZero() && account.nowTime().Sub(account.accountRefreshedAt) < cheapAccountRefreshDebounce {
+		return
+	}
+	if account.accountRefreshing {
+		if opts.force {
+			queued := opts
+			if account.accountQueuedRefresh != nil && queued.onError == nil {
+				queued.onError = account.accountQueuedRefresh.onError
+			}
+			account.accountQueuedRefresh = &queued
+		}
+		return
+	}
+	generation := account.generation
+	account.accountRefreshing = true
+	r.async(func() {
+		user, err := account.service.Account(generation.ctx)
+		r.enqueue(func(c *ui.Context) {
+			if account.generation != generation || generation.ctx.Err() != nil {
+				return
+			}
+			account.accountRefreshing = false
+			queued := account.accountQueuedRefresh
+			account.accountQueuedRefresh = nil
+			if !account.state.SignedIn() || account.state.LoggingOut {
+				return
+			}
+			if err != nil {
+				slog.Warn("cheaprouter account refresh failed", "error", err)
+				if opts.onError != nil {
+					opts.onError(c, err)
+				}
+			} else if opts.accountID == 0 || opts.accountID == user.ID {
+				account.state.Account = user
+				account.state.AccountFailure = ""
+				account.accountRefreshedAt = account.nowTime()
+			}
+			if queued != nil {
+				r.refreshCheapAccountWith(*queued)
 			}
 		})
 	})

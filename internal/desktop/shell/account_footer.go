@@ -78,8 +78,13 @@ func (a *App) accountFooter(c *ui.Context) {
 			a.accountOpen = opening
 			a.accountGroupLane = ""
 			a.accountNodesOpen = false
-			if opening && state.SignedIn() && state.RefreshGroups != nil {
-				state.RefreshGroups()
+			if opening && state.SignedIn() {
+				if state.RefreshGroups != nil {
+					state.RefreshGroups()
+				}
+				if state.RefreshAccount != nil {
+					state.RefreshAccount()
+				}
 			}
 		})
 	})

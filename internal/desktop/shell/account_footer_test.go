@@ -374,3 +374,79 @@ func TestSidebarAccountPopoverGatewayOriginSubmenu(t *testing.T) {
 		t.Fatalf("管理节点… did not open SettingsPage cleanly: page=%v open=%v nodes=%v", a.Page, a.accountOpen, a.accountNodesOpen)
 	}
 }
+
+func TestSidebarAccountPopoverRefreshAccountOnOpenOnly(t *testing.T) {
+	data := &viewmodel.Data{
+		Workspace: &viewmodel.Workspace{
+			Hosts: []viewmodel.Host{{ID: "local", Name: "local_host_name", Platform: "macos", Local: true}},
+		},
+		Projects: []*viewmodel.Project{{
+			ID: "proj-1", Host: "local", Name: "my-workspace", Path: "/tmp/my-workspace", Branch: "main",
+			Conversations: []*viewmodel.Conversation{{ID: "conv-1", Title: "Demo session"}},
+		}},
+	}
+	a := NewLive(data)
+	a.Sidebar.Selected = "conv-1"
+	state := cheapauthui.NewState()
+	a.Settings.CheapRouter = state
+
+	accountRefreshes, groupRefreshes := 0, 0
+	state.RefreshAccount = func() { accountRefreshes++ }
+	state.RefreshGroups = func() { groupRefreshes++ }
+
+	tt := ui.NewTesterWith(a.View, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true, ReduceMotion: true}})
+	tt.SetLocale("zh-CN")
+	tt.Frame()
+
+	// Signed-out open must not trigger account or group refresh.
+	signedOutTrigger, ok := tt.AccessByRole(ui.RoleButton, "登录 CheapRouter")
+	if !ok {
+		t.Fatalf("missing signed-out footer button: %q", tt.Texts())
+	}
+	tt.ClickAt(signedOutTrigger.Bounds.X+signedOutTrigger.Bounds.W/2, signedOutTrigger.Bounds.Y+signedOutTrigger.Bounds.H/2)
+	tt.Frame()
+	if accountRefreshes != 0 || groupRefreshes != 0 {
+		t.Fatalf("signed-out popover open triggered refresh: account=%d groups=%d", accountRefreshes, groupRefreshes)
+	}
+
+	// Switch to signed-in state with popover closed.
+	a.accountOpen = false
+	state.Stage = cheapauthui.Ready
+	state.Account = core.User{Email: "dev@example.test", Username: "Dev", PlanName: "Pro", Balance: 12.5}
+	tt.Frame()
+
+	clickTrigger := func() {
+		trigger, ok := tt.AccessByRole(ui.RoleButton, "dev@example.test")
+		if !ok {
+			t.Fatalf("missing signed-in footer button: %q", tt.Texts())
+		}
+		tt.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+		tt.Frame()
+		tt.Frame()
+	}
+
+	// 1. Opening signed-in popover triggers RefreshAccount and RefreshGroups once.
+	clickTrigger()
+	if !a.accountOpen || accountRefreshes != 1 || groupRefreshes != 1 {
+		t.Fatalf("after first open: open=%v account=%d groups=%d", a.accountOpen, accountRefreshes, groupRefreshes)
+	}
+
+	// 2. Closing via trigger click does nothing.
+	clickTrigger()
+	if a.accountOpen || accountRefreshes != 1 || groupRefreshes != 1 {
+		t.Fatalf("after close click: open=%v account=%d groups=%d", a.accountOpen, accountRefreshes, groupRefreshes)
+	}
+
+	// 3. Reopening triggers RefreshAccount again.
+	clickTrigger()
+	if !a.accountOpen || accountRefreshes != 2 || groupRefreshes != 2 {
+		t.Fatalf("after reopen: open=%v account=%d groups=%d", a.accountOpen, accountRefreshes, groupRefreshes)
+	}
+
+	// 4. Closing via Escape does nothing.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.accountOpen || accountRefreshes != 2 {
+		t.Fatalf("after Escape dismiss: open=%v account=%d", a.accountOpen, accountRefreshes)
+	}
+}
