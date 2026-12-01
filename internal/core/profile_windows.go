@@ -111,16 +111,28 @@ func openProfileLock(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Check the handle we will lock, not just the path checked before opening.
+	if _, err := windowsStorageInformation(lockPath, handle, false); err != nil {
+		_ = windows.CloseHandle(handle)
+		return nil, err
+	}
 	lock := os.NewFile(uintptr(handle), lockPath)
-	if err := windows.LockFileEx(handle, windows.LOCKFILE_FAIL_IMMEDIATELY|windows.LOCKFILE_EXCLUSIVE_LOCK,
-		0, ^uint32(0), ^uint32(0), new(windows.Overlapped)); err != nil {
+	if err := lockWindowsProfile(path, handle); err != nil {
 		_ = lock.Close()
-		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-			return nil, &ProfileInUseError{Path: path}
-		}
 		return nil, err
 	}
 	return lock, nil
+}
+
+func lockWindowsProfile(path string, handle windows.Handle) error {
+	if err := windows.LockFileEx(handle, windows.LOCKFILE_FAIL_IMMEDIATELY|windows.LOCKFILE_EXCLUSIVE_LOCK,
+		0, ^uint32(0), ^uint32(0), new(windows.Overlapped)); err != nil {
+		if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+			return &ProfileInUseError{Path: path}
+		}
+		return err
+	}
+	return nil
 }
 
 func unlockProfile(lock *os.File) error {
@@ -193,35 +205,38 @@ func validateWindowsStorage(path string, directory bool) error {
 }
 
 func openWindowsStorage(path string, directory bool, access uint32) (windows.Handle, windows.ByHandleFileInformation, error) {
-	var information windows.ByHandleFileInformation
 	name, err := windowsName(path)
 	if err != nil {
-		return 0, information, err
+		return 0, windows.ByHandleFileInformation{}, err
 	}
 	handle, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES|access,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
 		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
 	if err != nil {
-		return 0, information, err
+		return 0, windows.ByHandleFileInformation{}, err
 	}
-	if err := windows.GetFileInformationByHandle(handle, &information); err != nil {
+	information, err := windowsStorageInformation(path, handle, directory)
+	if err != nil {
 		_ = windows.CloseHandle(handle)
 		return 0, information, err
-	}
-	reason := ""
-	switch {
-	case information.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
-		reason = "profile storage must not be a reparse point"
-	case (information.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory:
-		reason = "profile storage has an unexpected file type"
-	case !directory && information.NumberOfLinks != 1:
-		reason = "profile storage must not be hard-linked"
-	}
-	if reason != "" {
-		_ = windows.CloseHandle(handle)
-		return 0, information, invalidProfile(path, reason)
 	}
 	return handle, information, nil
+}
+
+func windowsStorageInformation(path string, handle windows.Handle, directory bool) (windows.ByHandleFileInformation, error) {
+	var information windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &information); err != nil {
+		return information, err
+	}
+	switch {
+	case information.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
+		return information, invalidProfile(path, "profile storage must not be a reparse point")
+	case (information.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory:
+		return information, invalidProfile(path, "profile storage has an unexpected file type")
+	case !directory && information.NumberOfLinks != 1:
+		return information, invalidProfile(path, "profile storage must not be hard-linked")
+	}
+	return information, nil
 }
 
 // restrictWindowsStorage reopens the same object with WRITE_DAC, which its owner

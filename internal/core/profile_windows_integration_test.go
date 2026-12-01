@@ -175,6 +175,38 @@ func TestWindowsProfileSecurity(t *testing.T) {
 			t.Fatal("hard-linked database accepted")
 		}
 	})
+	t.Run("reject hard-linked profile lock", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "profile")
+		profile, err := AcquireProfile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := profile.Close(); err != nil {
+			t.Fatal(err)
+		}
+		lockPath := filepath.Join(profile.Path, "node.lock")
+		alias := filepath.Join(profile.Path, "alias.lock")
+		if err := os.Link(lockPath, alias); err != nil {
+			t.Fatalf("hard-link fixture unavailable: %v", err)
+		}
+		linked, err := AcquireProfile(profile.Path)
+		if err == nil {
+			_ = linked.Close()
+			t.Fatal("hard-linked profile lock accepted")
+		}
+		var invalid *InvalidProfileError
+		if !errors.As(err, &invalid) || invalid.Path != lockPath || invalid.Reason != "profile storage must not be hard-linked" {
+			t.Fatalf("hard-link refusal did not identify the profile lock: %v", err)
+		}
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+		reopened, err := AcquireProfile(profile.Path)
+		if err != nil {
+			t.Fatalf("profile with a single-link lock was not accepted: %v", err)
+		}
+		defer reopened.Close()
+	})
 	t.Run("restrict null access list", func(t *testing.T) {
 		user, err := windows.GetCurrentProcessToken().GetTokenUser()
 		if err != nil {
