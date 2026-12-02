@@ -106,8 +106,8 @@ jobs:
           # Proxies in front of an S3 store commonly cap a single body at 100 MB
           # (Cloudflare returns 413), while release artifacts are ~100-130 MB.
           # Force multipart and path-style so large assets upload reliably.
-          export RCLONE_CONFIG_R2_CHUNK_SIZE="${RCLONE_CONFIG_R2_CHUNK_SIZE:-10Mi}"
-          export RCLONE_CONFIG_R2_UPLOAD_CUTOFF="${RCLONE_CONFIG_R2_UPLOAD_CUTOFF:-10Mi}"
+          export RCLONE_CONFIG_R2_CHUNK_SIZE="${RCLONE_CONFIG_R2_CHUNK_SIZE:-10M}"
+          export RCLONE_CONFIG_R2_UPLOAD_CUTOFF="${RCLONE_CONFIG_R2_UPLOAD_CUTOFF:-10M}"
           export RCLONE_CONFIG_R2_FORCE_PATH_STYLE="${RCLONE_CONFIG_R2_FORCE_PATH_STYLE:-true}"
           export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
           export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
@@ -118,7 +118,7 @@ jobs:
           fresh="Cache-Control: public, max-age=300, must-revalidate"
 
           # 1. Upload immutable first-hop assets to bucket root before updating pointers.
-          rclone copy assets "$destination" \
+          rclone copy assets "$destination" --retries 5 --low-level-retries 10 \
             --s3-no-check-bucket \
             --exclude appcast.xml \
             --exclude latest-windows.txt \
@@ -139,7 +139,7 @@ jobs:
           )
           for archive in "${mygo_archives[@]}"; do
             name=$(basename "$archive")
-            rclone copyto "$archive" "${mygo_destination}/${name}" \
+            rclone copyto "$archive" "${mygo_destination}/${name}" --retries 5 --low-level-retries 10 \
               --s3-no-check-bucket \
               --header-upload "$immutable" \
               --progress
@@ -149,7 +149,7 @@ jobs:
           for pointer in appcast.xml appcast-windows-x86_64.xml \
             appcast-windows-aarch64.xml latest-windows.txt; do
             if [ -f "assets/$pointer" ]; then
-              rclone copyto "assets/$pointer" "${destination}/${pointer}" \
+              rclone copyto "assets/$pointer" "${destination}/${pointer}" --retries 5 --low-level-retries 10 \
                 --s3-no-check-bucket \
                 --header-upload "$fresh" \
                 --progress
@@ -160,7 +160,7 @@ jobs:
           mygo_manifests=(assets/update-*.json)
           for manifest in "${mygo_manifests[@]}"; do
             name=$(basename "$manifest")
-            rclone copyto "$manifest" "${mygo_destination}/${name}" \
+            rclone copyto "$manifest" "${mygo_destination}/${name}" --retries 5 --low-level-retries 10 \
               --s3-no-check-bucket \
               --header-upload "$fresh" \
               --progress
