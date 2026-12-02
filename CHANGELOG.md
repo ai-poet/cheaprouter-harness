@@ -3,6 +3,34 @@
 Release entries supply the corresponding GitHub Release notes. A version is
 released only after its entry is here.
 
+## [0.5.6](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.6) — 2026-12-02
+
+账号余额与套餐现在会在打开账号弹层、充值或兑换后自动刷新；更新内置模型目录，并同步上游 0.3.1–0.3.3 的 Windows 配置目录锁加固。
+
+Account balances and plans now refresh when the account popover opens and after recharges or redemptions; this release also refreshes the bundled model catalog and brings in the Windows profile-lock hardening from upstream 0.3.1–0.3.3.
+
+### 改进 / Improved
+
+- 打开左下角账号弹层会刷新余额与套餐，5 秒内重复打开不重复请求；充值状态变化、兑换成功或从浏览器支付返回后强制刷新。刷新失败保留现有数据，已退出或切换账号后的迟到响应不会写回
+
+  Opening the bottom-left account popover refreshes the balance and plan, with a five-second debounce; hosted payment changes, successful redemptions and returning from browser payment force a refresh. Failures preserve the current data, and late responses cannot write back after signing out or switching accounts
+
+- 刷新内置模型目录，提供最新模型元数据
+
+  Refreshed the bundled model catalog with the latest model metadata
+
+### 修复 / Fixed
+
+- Windows 配置目录锁现在检查实际打开的文件句柄，拒绝重解析点、异常文件类型和多硬链接锁文件，保留独占锁行为
+
+  Windows profile locks now validate the opened handle itself, rejecting reparse points, unexpected file types and multiply hard-linked lock files while preserving exclusive locking
+
+### 说明 / Notes
+
+- 移动端 App 本版无变化
+
+  The mobile app is unchanged in this release
+
 ## [0.5.5](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.5) — 2026-11-27
 
 修复每轮对话都让提示词缓存失效的问题，GPT 与 Claude 系列的速度和费用恢复正常；工作区可以读取稀疏检出、过滤克隆和其他账户拥有的 Git 仓库，读取持续失败时不再反复弹出提示；另含上游 0.3.0 的稳定性、沙箱与模型请求恢复修复。
