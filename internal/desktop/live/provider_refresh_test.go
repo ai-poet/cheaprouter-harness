@@ -25,7 +25,7 @@ func providerReadFixture(t *testing.T, transport *conversationTestTransport) *Ru
 		t.Fatal(err)
 	}
 	r := &Runtime{controller: controller, ctx: t.Context(),
-		App: &shell.App{Settings: settings.New()}, media: mediaState{reading: true},
+		App: &shell.App{Data: &viewmodel.Data{}, Settings: settings.New()}, media: mediaState{reading: true},
 		authorizations: &authorizationState{}}
 	t.Cleanup(r.workers.Wait)
 	return r
@@ -191,6 +191,9 @@ func TestProviderLoginRefreshesOpenDraft(t *testing.T) {
 			defer r.Close()
 			id := r.App.FocusedConversation()
 			cv, comp := r.App.Data.Find(id), r.App.Composer(id)
+			if cv == nil {
+				t.Fatal("new conversation draft is unavailable")
+			}
 			var offered *composer.Context
 			var toasts []ui.Toast
 			tester := ui.NewTester(func(c *ui.Context) {
@@ -210,32 +213,55 @@ func TestProviderLoginRefreshesOpenDraft(t *testing.T) {
 			toastCount := len(toasts)
 			comp.Draft = "Keep this draft"
 			selected := comp.Model
-			account.Credential = &protocol.CredentialRef{Node: snapshot.Node, ID: protocol.CredentialID{9}}
-			account.Revision++
-			transport.snapshot.Cursor++
-			transport.snapshot.Providers = []protocol.ConversationProvider{provider, account}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			view := r.App.Settings.ProviderAuthorization()
 			view.Open = true
 			attempt := &liveAuthorization{provider: account.ID.String(), ctx: ctx, cancel: cancel, view: view}
 			r.authorizations.provider = attempt
-			r.enqueue(func(c *ui.Context) {
-				r.applyProviderLogin(c, attempt, protocol.ConversationLoginUpdate{
-					State: protocol.ConversationLoginState{Kind: "exchanging"}, Credential: account.Credential,
+			deliver := func(update protocol.ConversationLoginUpdate) {
+				t.Helper()
+				r.workers.Wait()
+				transport.snapshot.Cursor++
+				transport.snapshot.Providers = []protocol.ConversationProvider{provider, account}
+				update.Credential = account.Credential
+				r.enqueue(func(c *ui.Context) { r.applyProviderLogin(c, attempt, update) })
+				// Apply the login update, wait for its snapshot refresh, then
+				// project the result. Cancellation alone doesn't prove refresh,
+				// and failed discovery leaves the offered models unchanged.
+				tester.Frame()
+				r.workers.Wait()
+				tester.Frame()
+				if got, want := controller.Snapshot().Cursor, transport.snapshot.Cursor; got != want {
+					t.Fatalf("%s login refresh used snapshot cursor %d, want %d", update.State.Kind, got, want)
+				}
+			}
+			offers := func(id string) bool {
+				return offered != nil && slices.ContainsFunc(offered.Models, func(model composer.Model) bool {
+					return model.ID == modelKey(account.ID, id)
 				})
-			})
-			settle()
+			}
+			account.Credential = &protocol.CredentialRef{Node: snapshot.Node, ID: protocol.CredentialID{9}}
+			account.Revision++
+			deliver(protocol.ConversationLoginUpdate{State: protocol.ConversationLoginState{Kind: "exchanging"}})
 			if view.Open || view.Busy || ctx.Err() != nil || len(toasts) != toastCount {
 				t.Fatal("saved credential did not dismiss the dialog while keeping discovery active")
 			}
-			update := protocol.ConversationLoginUpdate{State: protocol.ConversationLoginState{Kind: "connected"}, Credential: account.Credential}
+			if !offers(account.Models[0].ID) {
+				t.Fatal("credential-backed models were unavailable before discovery completed")
+			}
+			const discoveredID = "discovered-model"
+			update := protocol.ConversationLoginUpdate{State: protocol.ConversationLoginState{Kind: "connected"}}
 			if modelFailure {
 				update.ModelError = &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "fixture model discovery failed"}
+			} else {
+				model := account.Models[0]
+				model.ID = discoveredID
+				account.Models = append(slices.Clone(account.Models), model)
+				account.Revision++
 			}
-			r.enqueue(func(c *ui.Context) { r.applyProviderLogin(c, attempt, update) })
-			settle()
-			if !slices.ContainsFunc(offered.Models, func(model composer.Model) bool { return model.ID == modelKey(account.ID, account.Models[0].ID) }) {
+			deliver(update)
+			if !offers(account.Models[0].ID) || offers(discoveredID) != !modelFailure {
 				t.Fatal("login did not refresh credential-backed models without a subscription event")
 			}
 			if view.Open || ctx.Err() == nil || comp.Model != selected || comp.Draft != "Keep this draft" {

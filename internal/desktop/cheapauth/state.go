@@ -78,6 +78,7 @@ type State struct {
 	Retry           func()
 	RetryMigration  func()
 	Logout          func()
+	RefreshAccount  func()
 	RefreshGroups   func()
 	SelectGroup     func(groupID *int64)
 	SelectLaneGroup func(lane string, groupID *int64)

@@ -533,6 +533,7 @@ func (r *Runtime) drain(c *ui.Context) {
 	r.networkFrame(c)
 	r.browserFrame()
 	r.aboutFrame(c)
+	r.cheapAuthFrame(c)
 	r.ensureConversationSelection()
 	r.attentionFrame()
 }

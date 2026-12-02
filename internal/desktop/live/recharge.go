@@ -23,6 +23,8 @@ import (
 	"rsc.io/qr"
 )
 
+var hostedPayPollInterval = 15 * time.Second
+
 // Each sheet belongs to one generation. Replacing it cancels the observation,
 // not an order already admitted by the service.
 type rechargeSession struct {
@@ -62,6 +64,7 @@ func (r *Runtime) openPayment(plan *core.SubscriptionPlan, listing bool) {
 	s.CheckStatus = s.checkStatus
 	s.CancelOrder = s.cancelOrder
 	s.OpenCenter = s.openCenter
+	s.OnOpenPayURL = a.markExternalPaymentOpened
 	s.Redeem = s.redeem
 	s.ChoosePlan = func(p core.SubscriptionPlan) { r.openPayment(&p, false) }
 	s.Back = func() { r.openPayment(plan, false) }
@@ -126,6 +129,7 @@ func (s *rechargeSession) redeem(code string) {
 				msg = i18n.T(c, "pay_redeemed", "value", fmt.Sprintf("%.2f", result.Value))
 			}
 			kit.Toast(c, kit.Done, msg)
+			s.refreshAccount()
 		})
 	})
 }
@@ -317,6 +321,7 @@ func (s *rechargeSession) submit(amount float64, method string) {
 			case core.PayFlowRedirect:
 				if s.PayURL != "" {
 					c.OpenURL(s.PayURL)
+					s.cheapAuth.markExternalPaymentOpened()
 				} else {
 					s.Message = i18n.T(c, "pay_redirect_url_missing")
 				}
@@ -515,6 +520,7 @@ func (s *rechargeSession) openCenter() {
 				return
 			}
 			c.OpenURL(link)
+			s.cheapAuth.markExternalPaymentOpened()
 			// There is no browser callback. Observe only the account; never
 			// infer that this specific order settled from a changed balance.
 			s.watchHosted(before, plan, subscriptions)
@@ -524,23 +530,15 @@ func (s *rechargeSession) openCenter() {
 
 func (s *rechargeSession) refreshAccount() {
 	a, g := s.cheapAuth, s.generation
-	if a.generation != g || g.ctx.Err() != nil {
+	if a == nil || a.generation != g || g.ctx.Err() != nil {
 		return
 	}
-	s.async(func() {
-		user, err := a.service.Account(g.ctx)
-		s.enqueue(func(c *ui.Context) {
-			if a.generation != g || g.ctx.Err() != nil || !a.state.SignedIn() {
-				return
-			}
-			if err != nil {
-				kit.Retry(c, i18n.T(c, "recharge_refresh_failed"), s.refreshAccount)
-				return
-			}
-			if s.accountID == 0 || s.accountID == user.ID {
-				a.state.Account, a.state.AccountFailure = user, ""
-			}
-		})
+	s.refreshCheapAccountWith(cheapAccountRefreshOptions{
+		force:     true,
+		accountID: s.accountID,
+		onError: func(c *ui.Context, _ error) {
+			kit.Retry(c, i18n.T(c, "recharge_refresh_failed"), s.refreshAccount)
+		},
 	})
 }
 
@@ -565,7 +563,7 @@ func (s *rechargeSession) watchHosted(before core.User, plan bool, subscriptions
 	a.stopPayRefresh = stop
 	s.async(func() {
 		defer stop()
-		ticker := time.NewTicker(15 * time.Second)
+		ticker := time.NewTicker(hostedPayPollInterval)
 		defer ticker.Stop()
 		attempts := 8
 		if plan {
@@ -593,10 +591,14 @@ func (s *rechargeSession) watchHosted(before core.User, plan bool, subscriptions
 				}
 			}
 			s.enqueue(func(*ui.Context) {
-				if a.generation == g && a.state.SignedIn() && (before.ID == 0 || before.ID == user.ID) {
-					a.state.Account = user
-					if plan && changed {
-						s.refreshCheapGroups()
+				if a.generation == g && g.ctx.Err() == nil && a.state.SignedIn() && (before.ID == 0 || before.ID == user.ID) {
+					a.state.Account, a.state.AccountFailure = user, ""
+					a.accountRefreshedAt = a.nowTime()
+					if changed {
+						if plan {
+							s.refreshCheapGroups()
+						}
+						s.refreshAccount()
 					}
 				}
 			})

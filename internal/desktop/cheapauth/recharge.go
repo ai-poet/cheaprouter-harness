@@ -38,6 +38,7 @@ type RechargeDialog struct {
 	Submit                                                      func(amount float64, method string)
 	CheckStatus                                                 func()
 	Close, Retry, CancelOrder, OpenCenter, BrowsePlans, Back    func()
+	OnOpenPayURL                                                func()
 	Redeem                                                      func(string)
 	RedeemCode                                                  string
 	stableNotice, confirmCancel, promosExpanded, redeemExpanded bool

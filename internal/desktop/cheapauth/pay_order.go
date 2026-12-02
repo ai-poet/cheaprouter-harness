@@ -113,7 +113,12 @@ func orderView(c *ui.Context, d *RechargeDialog) {
 
 		if d.PayURL != "" {
 			ui.Row(c.Key("checkout-links")).FillWidth().Gap(8).Wrap().Children(func() {
-				kit.Secondary(c.Key("checkout"), i18n.T(c, "recharge_checkout")).OnClick(func() { c.OpenURL(d.PayURL) })
+				kit.Secondary(c.Key("checkout"), i18n.T(c, "recharge_checkout")).OnClick(func() {
+					c.OpenURL(d.PayURL)
+					if d.OnOpenPayURL != nil {
+						d.OnOpenPayURL()
+					}
+				})
 				copyValue(c, "copy-url", "pay_copy_url", d.PayURL)
 			})
 		}

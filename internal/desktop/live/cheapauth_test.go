@@ -1415,3 +1415,207 @@ func TestCheapSessionsFollowTheLaneOfTheirModel(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountBalanceRefreshOnPopoverOpenAndDebounce(t *testing.T) {
+	gateway := newCheapGateway(t)
+	var mu sync.Mutex
+	balance := 12.5
+	plan := "Pro"
+	failMe := false
+	var meCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/me" {
+			meCalls.Add(1)
+			mu.Lock()
+			b, p, fail := balance, plan, failMe
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if fail {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":500,"message":"temporary error"}`))
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"code":0,"data":{"id":7,"email":"dev@example.test","username":"Dev","plan":%q,"balance":%.2f}}`, p, b)
+			return
+		}
+		gateway.serve(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	d := openCheapDesktop(t, func(d *cheapDesktop) { d.signedIn(server.URL, cheapTestAccess, time.Hour) })
+	d.await("signed-in account ready", func() bool { return d.account().Stage == cheapauthui.Ready })
+	if got := meCalls.Load(); got != 1 {
+		t.Fatalf("initial /auth/me calls = %d, want 1", got)
+	}
+
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	d.runtime.cheapAuth.now = func() time.Time { return now }
+
+	clickAvatar := func() {
+		t.Helper()
+		trigger, ok := d.tester.AccessByRole(ui.RoleButton, "dev@example.test")
+		if !ok {
+			t.Fatalf("missing signed-in footer button: %q", d.tester.Texts())
+		}
+		d.tester.ClickAt(trigger.Bounds.X+trigger.Bounds.W/2, trigger.Bounds.Y+trigger.Bounds.H/2)
+		d.tester.Frame()
+		d.tester.Frame()
+	}
+
+	// 1. Opening popover triggers an Account refresh and updates displayed balance and plan.
+	mu.Lock()
+	balance, plan = 25.75, "Ultra"
+	mu.Unlock()
+	clickAvatar()
+	d.await("updated balance on popover open", func() bool {
+		return meCalls.Load() == 2 && d.account().Account.Balance == 25.75 && d.account().Account.PlanDisplay() == "Ultra" && !d.runtime.cheapAuth.accountRefreshing
+	})
+	d.tester.Frame()
+	if !d.tester.HasText("余额 $25.75") {
+		t.Fatalf("popover did not render updated balance: %q", d.tester.Texts())
+	}
+
+	// 2. Closing popover does not trigger another Account request.
+	clickAvatar()
+	d.tester.Frame()
+	if got := meCalls.Load(); got != 2 {
+		t.Fatalf("closing popover triggered /auth/me: got %d calls, want 2", got)
+	}
+
+	// 3. Reopening within the 5-second debounce window skips the network request.
+	now = now.Add(4 * time.Second)
+	mu.Lock()
+	balance = 30.0
+	mu.Unlock()
+	clickAvatar()
+	for range 5 {
+		d.tester.Frame()
+	}
+	if got := meCalls.Load(); got != 2 {
+		t.Fatalf("reopening within 5s window called /auth/me: got %d calls, want 2", got)
+	}
+	if d.account().Account.Balance != 25.75 {
+		t.Fatalf("debounced reopen unexpectedly changed balance to %.2f", d.account().Account.Balance)
+	}
+
+	// 4. Closing and reopening after the 5-second window refreshes again.
+	clickAvatar()
+	now = now.Add(2 * time.Second)
+	clickAvatar()
+	d.await("balance refreshed after debounce window", func() bool {
+		return meCalls.Load() == 3 && d.account().Account.Balance == 30.0 && !d.runtime.cheapAuth.accountRefreshing
+	})
+
+	// 5. Refresh failure preserves old balance and leaves AccountFailure/Stage untouched without blocking retry.
+	clickAvatar()
+	now = now.Add(6 * time.Second)
+	mu.Lock()
+	failMe = true
+	mu.Unlock()
+	clickAvatar()
+	d.await("failed refresh settled", func() bool {
+		return meCalls.Load() == 4 && !d.runtime.cheapAuth.accountRefreshing
+	})
+	if d.account().Account.Balance != 30.0 || d.account().AccountFailure != "" || d.account().Stage != cheapauthui.Ready {
+		t.Fatalf("refresh failure clobbered state: balance=%.2f accountFailure=%q stage=%d", d.account().Account.Balance, d.account().AccountFailure, d.account().Stage)
+	}
+	d.tester.Frame()
+	if !d.tester.HasText("余额 $30.00") {
+		t.Fatalf("popover hid preserved balance after failure: %q", d.tester.Texts())
+	}
+
+	// 6. Failure did not advance the debounce timestamp, so reopening immediately retries.
+	clickAvatar()
+	mu.Lock()
+	failMe = false
+	balance = 35.0
+	mu.Unlock()
+	clickAvatar()
+	d.await("retry after failed refresh succeeded", func() bool {
+		return meCalls.Load() == 5 && d.account().Account.Balance == 35.0 && !d.runtime.cheapAuth.accountRefreshing
+	})
+}
+
+func TestAccountBalanceRefreshDiscardsStaleGeneration(t *testing.T) {
+	gateway := newCheapGateway(t)
+	var blockNext atomic.Bool
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/me" && blockNext.Load() {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"id":7,"email":"dev@example.test","username":"Dev","plan":"Stale","balance":999.0}}`))
+			return
+		}
+		gateway.serve(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	d := openCheapDesktop(t, func(d *cheapDesktop) { d.signedIn(server.URL, cheapTestAccess, time.Hour) })
+	d.await("signed-in account ready", func() bool { return d.account().Stage == cheapauthui.Ready && d.account().Account.Balance == 12.5 })
+
+	// Case 1: Generation advances (simulating account switch / re-login) while refresh is in flight.
+	blockNext.Store(true)
+	d.account().RefreshAccount()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for in-flight /auth/me request")
+	}
+
+	d.runtime.cheapAuth.advance(d.runtime.ctx)
+	close(release)
+	for range 10 {
+		d.tester.Frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	if d.account().Account.Balance != 12.5 || d.account().Account.PlanDisplay() != "Pro" {
+		t.Fatalf("stale generation response overwrote account: %+v", d.account().Account)
+	}
+
+	// Case 2: Logout while refresh is in flight discards the stale response.
+	release2 := make(chan struct{})
+	started2 := make(chan struct{}, 1)
+	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/me" && blockNext.Load() {
+			select {
+			case started2 <- struct{}{}:
+			default:
+			}
+			<-release2
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"code":0,"data":{"id":7,"email":"dev@example.test","username":"Dev","plan":"Stale","balance":777.0}}`))
+			return
+		}
+		gateway.serve(w, r)
+	}))
+	t.Cleanup(server2.Close)
+
+	blockNext.Store(false)
+	d2 := openCheapDesktop(t, func(d *cheapDesktop) { d.signedIn(server2.URL, cheapTestAccess, time.Hour) })
+	d2.await("second desktop signed-in ready", func() bool { return d2.account().Stage == cheapauthui.Ready })
+
+	blockNext.Store(true)
+	d2.account().RefreshAccount()
+	select {
+	case <-started2:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for second in-flight /auth/me request")
+	}
+
+	d2.account().Logout()
+	d2.await("signed out", func() bool { return d2.account().Stage == cheapauthui.SignedOut && !d2.account().LoggingOut })
+	close(release2)
+	for range 10 {
+		d2.tester.Frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	if d2.account().Account.Balance != 0 || d2.account().Stage != cheapauthui.SignedOut {
+		t.Fatalf("stale response after logout overwrote account: stage=%d account=%+v", d2.account().Stage, d2.account().Account)
+	}
+}
