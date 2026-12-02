@@ -103,6 +103,12 @@ jobs:
 
           bucket="${R2_BUCKET:-cheaprouter-releases}"
           export RCLONE_CONFIG_R2_PROVIDER="${R2_PROVIDER:-Cloudflare}"
+          # Proxies in front of an S3 store commonly cap a single body at 100 MB
+          # (Cloudflare returns 413), while release artifacts are ~100-130 MB.
+          # Force multipart and path-style so large assets upload reliably.
+          export RCLONE_CONFIG_R2_CHUNK_SIZE="${RCLONE_CONFIG_R2_CHUNK_SIZE:-10Mi}"
+          export RCLONE_CONFIG_R2_UPLOAD_CUTOFF="${RCLONE_CONFIG_R2_UPLOAD_CUTOFF:-10Mi}"
+          export RCLONE_CONFIG_R2_FORCE_PATH_STYLE="${RCLONE_CONFIG_R2_FORCE_PATH_STYLE:-true}"
           export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
           export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
           export RCLONE_CONFIG_R2_ENDPOINT="${R2_ENDPOINT:-https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com}"
