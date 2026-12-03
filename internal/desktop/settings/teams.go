@@ -333,7 +333,7 @@ func roleRows(c *ui.Context, m *Model) {
 				desc += " · " + i18n.T(c, "teams_read_only")
 			}
 			kit.Entry(c, r.ID, func() {
-				kit.MediaRow(c, r.Name, desc, func() { kit.RoleAvatar(c, r.ID, r.Avatar, kit.TileSize) }, nil)
+				kit.MediaRow(c, r.Name, desc, func() { roleAvatarTile(c, r.Name, r.Avatar) }, nil)
 			}, nil, func() {
 				kit.Action(c.Key("edit"), icons.Pencil, i18n.T(c, "settings_edit"), false).Disabled(r.ConfigurationReadOnly).OnClick(func() { m.roleEdit = roleEditor{open: true, role: *r} })
 				kit.Action(c.Key("delete"), icons.Trash, i18n.T(c, "settings_delete"), false).Disabled(r.ConfigurationReadOnly).OnClick(func() { m.roleRemoving = r.ID })

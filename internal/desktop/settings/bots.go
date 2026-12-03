@@ -57,7 +57,7 @@ func bots(c *ui.Context, m *Model) {
 		kit.Card(c, func() {
 			for _, role := range listed {
 				kit.Entry(c, role.ID, func() {
-					kit.MediaRow(c, role.Name, role.Description, func() { kit.RoleAvatar(c, role.ID, role.Avatar, kit.TileSize) }, nil)
+					kit.MediaRow(c, role.Name, role.Description, func() { roleAvatarTile(c, role.Name, role.Avatar) }, nil)
 				}, nil, func() {
 					if role.ConfigurationReadOnly {
 						kit.Tag(c, t("configuration_follow_from_source"))

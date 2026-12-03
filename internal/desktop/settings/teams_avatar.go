@@ -20,6 +20,14 @@ const (
 	avatarRows    = 4
 )
 
+// roleAvatarTile distinguishes a saved portrait from the roster's initial
+// when no portrait was chosen or the saved ID cannot be resolved.
+func roleAvatarTile(c *ui.Context, name, avatar string) {
+	if _, drawn := kit.Avatar(c, avatar, kit.TileSize); !drawn {
+		kit.Tile(c, name, nil)
+	}
+}
+
 // avatarKind is what an avatar picker chooses for: a role's faces or a
 // team's pictures. draw draws an avatar, or the default for ""; known reports
 // whether an identifier has a picture of this kind.
