@@ -64,6 +64,7 @@ type Runtime struct {
 	attachments              *attachmentState
 	workspace                *workspaceState
 	workspaceSettings        workspaceSettingsState
+	promptSettings           promptSettingsState
 	workspaceSettingsOwner   *Runtime
 	settingsShown            *Runtime // the Node the settings pages hold, once settingsGeneration > 0 (settings_target.go)
 	settingsGeneration       uint64
@@ -529,6 +530,7 @@ func (r *Runtime) drain(c *ui.Context) {
 	r.memoryMapFrame(c)
 	r.permissionsFrame()
 	r.nodeSettingsFrame()
+	r.promptSettingsFrame()
 	r.settingsKnowledgeFrame()
 	r.packagesFrame(c)
 	r.pluginViewsFrame(c)

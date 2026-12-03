@@ -432,6 +432,7 @@ type ConversationRun struct {
 	Silent       bool                           `json:"silent,omitempty"`
 	Notices      []ConversationBackgroundNotice `json:"notices"`
 	Input        *ConversationSentInput         `json:"input,omitempty"`
+	Suggestions  []string                       `json:"suggestions,omitempty"`
 	Waiting      *ConversationRunWaiting        `json:"waiting,omitempty"`
 }
 

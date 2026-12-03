@@ -149,6 +149,10 @@ func listedRoleProvider(ctx context.Context, db *sql.Conn, id protocol.ProviderI
 	return *stored.Provider, nil
 }
 func putRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expected uint64) (protocol.RoleProfile, error) {
+	return saveRole(ctx, db, role, expected, "")
+}
+
+func saveRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expected uint64, templateKey string) (protocol.RoleProfile, error) {
 	if err := ValidateRole(role); err != nil {
 		return role, err
 	}
@@ -164,10 +168,12 @@ func putRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expec
 		return role, err
 	}
 	revision := uint64(0)
-	// Skill summaries come from the private skill store, not role drafts.
+	// Install origin and private skill summaries are not editable fields.
+	role.TemplateKey = templateKey
 	role.BotSkills = nil
 	if current != nil {
 		revision = current.Revision
+		role.TemplateKey = current.TemplateKey
 		role.BotSkills = current.BotSkills
 	}
 	if err = checkRevision(revision, expected); err != nil {
@@ -242,6 +248,10 @@ func ValidateTeam(team protocol.TeamProfile) error {
 	return nil
 }
 func putTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expected uint64) (protocol.TeamProfile, error) {
+	return saveTeam(ctx, db, team, expected, "")
+}
+
+func saveTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expected uint64, templateKey string) (protocol.TeamProfile, error) {
 	if err := ValidateTeam(team); err != nil {
 		return team, err
 	}
@@ -257,8 +267,10 @@ func putTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expec
 		return team, err
 	}
 	revision := uint64(0)
+	team.TemplateKey = templateKey
 	if current != nil {
 		revision = current.Revision
+		team.TemplateKey = current.TemplateKey
 	}
 	if err = checkRevision(revision, expected); err != nil {
 		return team, err

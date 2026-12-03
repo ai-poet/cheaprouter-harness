@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
 func personalSettingKind(kind string) bool {
 	switch kind {
-	case "media", "compaction", "search", "terminal":
+	case "media", "compaction", "search", "terminal", "suggestions":
 		return true
 	}
 	return false
@@ -28,11 +30,9 @@ func readPersonalSetting[T any](ctx context.Context, db *sql.Conn, kind string) 
 	if err != nil {
 		return nil, err
 	}
-	legacy, err := LegacyStorageUser(ctx, db)
-	if err != nil {
+	if singleton, err := usesLegacyPersonalSetting(ctx, db, kind, user.ID); err != nil {
 		return nil, err
-	}
-	if user.ID == legacy {
+	} else if singleton {
 		return readBody[T](ctx, db, "SELECT body FROM "+kind+"_settings WHERE singleton=1")
 	}
 	return readBody[T](ctx, db, "SELECT body FROM user_personal_settings WHERE user=?1 AND kind=?2", user.ID.String(), kind)
@@ -50,16 +50,23 @@ func writePersonalSetting(ctx context.Context, db *sql.Conn, kind string, body [
 	if err != nil {
 		return err
 	}
-	legacy, err := LegacyStorageUser(ctx, db)
-	if err != nil {
+	if singleton, err := usesLegacyPersonalSetting(ctx, db, kind, user.ID); err != nil {
 		return err
-	}
-	if user.ID == legacy {
+	} else if singleton {
 		_, err = db.ExecContext(ctx, "INSERT INTO "+kind+"_settings(singleton,body) VALUES(1,?1) ON CONFLICT(singleton) DO UPDATE SET body=excluded.body", body)
 		return err
 	}
 	_, err = db.ExecContext(ctx, "INSERT INTO user_personal_settings(user,kind,body) VALUES(?1,?2,?3) ON CONFLICT(user,kind) DO UPDATE SET body=excluded.body", user.ID.String(), kind, body)
 	return err
+}
+
+// New settings use user rows even for the original profile owner.
+func usesLegacyPersonalSetting(ctx context.Context, db *sql.Conn, kind string, user protocol.UserID) (bool, error) {
+	if kind == "suggestions" {
+		return false, nil
+	}
+	legacy, err := LegacyStorageUser(ctx, db)
+	return user == legacy, err
 }
 
 // Legacy singleton ownership is fixed to the original local user. Snapshot it

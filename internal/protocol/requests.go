@@ -126,6 +126,7 @@ func (command Command) Durable() bool {
 		"list_roles",
 		"list_teams",
 		"read_compaction_settings",
+		"read_suggestion_settings",
 		"read_team_settings",
 		"read_bot_memory",
 		"read_role_skills",

@@ -27,6 +27,8 @@ type Context struct {
 	Activity Activity
 	// Queue is the messages waiting for the reply to end, oldest first.
 	Queue []Queued
+	// Prompts contains either welcome starters or the latest reply's follow-ups.
+	Prompts []string
 	// Hosts are execution choices for a projectless draft. A project supplies
 	// its own host; admitted conversations keep their captured location.
 	Hosts []Host

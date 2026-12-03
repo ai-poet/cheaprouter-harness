@@ -350,6 +350,12 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 			return false, err
 		}
 		snapshot.SearchSettingsRevision = change.Revision
+	case "suggestion_settings_changed":
+		change, err := payload[protocol.EventSuggestionSettingsChangedPayload](event.Data)
+		if err != nil {
+			return false, err
+		}
+		snapshot.SuggestionSettingsRevision = change.Revision
 	case "compaction_settings_changed":
 		change, err := payload[protocol.EventCompactionSettingsChangedPayload](event.Data)
 		if err != nil {

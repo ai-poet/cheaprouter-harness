@@ -484,8 +484,11 @@ Save bodies are digested in the request ledger. Mutation receipts and canonical
 tool history contain metadata, not notebook text; tool reads materialize the
 text only in the live turn's model input, not on resident agent transports.
 Team templates install an ordered roster and reuse existing Bots by key in
-the current user's catalog. Skill commands are declared on the wire but do not
-have Node handlers yet.
+the current user's catalog. New template installs record the bundled template
+key on each newly created profile, not on reused or custom profiles. Desktop
+uses that provenance to show localized welcome starters alongside the user's
+pinned prompts; it never guesses a template from a name or catalog key.
+Skill commands are declared on the wire but do not have Node handlers yet.
 
 The personal Bot roster projects saved roles without changing how delegation
 selects them. The untouched legacy delegation presets remain on the Roles tab.
@@ -610,6 +613,16 @@ A stopped or failed parent settles its cancelled children and consumes their
 completion records before ending normally. Settlement retries only storage work,
 without replaying the model, tools or hooks. On shutdown, recovery handles any
 owners whose settlement could not finish.
+
+After an eligible interactive turn completes, a Node-owned background worker
+may request two to four optional follow-up prompts from the model that answered.
+It sends only bounded excerpts of the user input and final reply, without tools,
+and does not use the turn's retry budget. The controller user's revisioned
+suggestion setting defaults to on; connected execution Nodes follow its
+switch without receiving personalized welcome text. The worker checks it
+before requesting and again before saving on the completed run. Desktop shows
+only the latest completed reply's suggestions, and clicking one or a pinned
+welcome starter fills the draft without submitting a turn.
 
 The model boundary supports provider SDK adapters, package-declared translations
 and Agent Client Protocol programs. Fantasy supplies the per-step

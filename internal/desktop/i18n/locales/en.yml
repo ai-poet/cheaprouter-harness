@@ -1003,6 +1003,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: Message display
 settings_message_display_description: Compact mode hides reasoning and groups adjacent tools
 settings_message_text_size: Text size
+settings_prompt_suggestions: Follow-up suggestions
+settings_prompt_suggestions_description: Request suggested replies after a completed turn.
+settings_pinned_starters: Pinned starters
+settings_pinned_starters_description: Add one prompt per line to the conversation welcome page.
+suggestion_settings_failed: Could not save prompt settings.
+suggestion_settings_conflict: Prompt settings changed. Review and save again.
+suggestion_settings_unknown: Could not confirm whether prompt settings were saved.
+starter_template_assistant: Help me make a plan.
+starter_template_explore: Show me where to start in this codebase.
+starter_template_research: Research this topic and cite the strongest sources.
+starter_template_research_team: Map the relevant code and supporting evidence.
+starter_template_delivery_team: Plan the change and how to verify it.
+starter_template_bugfix_team: Help me reproduce and diagnose this bug.
 settings_messages: Messages
 settings_name: Name
 settings_notifications: Notifications

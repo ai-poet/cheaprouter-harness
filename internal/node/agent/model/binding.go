@@ -161,18 +161,23 @@ func SummaryOutputLimit(selected protocol.ConversationModel) uint32 {
 	}
 	return min(limit, uint32(compact.Output(uint64(selected.Context))))
 }
-func Summary(binding Binding) Binding {
-	result := binding
-	result.Config.Effort = protocol.Effort{Kind: "default"}
+func lowestEffort(binding Binding) protocol.Effort {
+	result := protocol.Effort{Kind: "default"}
 	if model := metadata(binding); model != nil && model.Reasoning {
 		rank := int64(1 << 62)
 		for _, effort := range model.Efforts {
 			if value, ok := effortRank(effort); ok && value < rank {
 				rank = value
-				result.Config.Effort = effort
+				result = effort
 			}
 		}
 	}
+	return result
+}
+
+func Summary(binding Binding) Binding {
+	result := binding
+	result.Config.Effort = lowestEffort(binding)
 	if result.Config.Effort.Kind == "budget" {
 		budget := effortBudget(result.Config.Effort)
 		if max := OutputLimit(binding, true) / 2; budget > max {
@@ -183,6 +188,24 @@ func Summary(binding Binding) Binding {
 	}
 	return result
 }
+
+// ForSuggestions reuses the model route but does not identify the main session
+// or carry optional features into the lightweight, text-only auxiliary call.
+func ForSuggestions(binding Binding, output int64) (Binding, int64) {
+	binding.Session = protocol.SessionID{}
+	binding.Config.Features = nil
+	binding.Config.Effort = lowestEffort(binding)
+	if binding.Config.Effort.Kind == "budget" {
+		budget := int32(min(effortBudget(binding.Config.Effort), 1024))
+		binding.Config.Effort.Data = &budget
+		output += int64(budget)
+	}
+	if limit := OutputLimit(binding, false); limit > 0 {
+		output = min(output, limit)
+	}
+	return binding, output
+}
+
 func effortBudget(e protocol.Effort) int64 {
 	switch v := e.Data.(type) {
 	case int32:

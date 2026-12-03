@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/moduleapi"
@@ -87,7 +88,7 @@ func TestModuleProjectTaskJSON(t *testing.T) {
 		t.Fatalf("marshal work = %s; want %s", data, want)
 	}
 	var decoded protocol.ProjectTaskWork
-	if err := json.Unmarshal(data, &decoded); err != nil || decoded != work {
+	if err := json.Unmarshal(data, &decoded); err != nil || !reflect.DeepEqual(decoded, work) {
 		t.Fatalf("unmarshal work = %+v, %v; want %+v", decoded, err, work)
 	}
 }

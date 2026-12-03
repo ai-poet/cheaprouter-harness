@@ -27,7 +27,7 @@ func installBotTemplate(ctx context.Context, db *sql.Conn, key string) (protocol
 			draft.Key = key + "-" + strconv.Itoa(suffix)
 		}
 		draft.ID = protocol.NewRoleID()
-		return putRole(ctx, db, draft, 0)
+		return saveRole(ctx, db, draft, 0, key)
 	}
 	return protocol.RoleProfile{}, invalid("unknown Bot template")
 }

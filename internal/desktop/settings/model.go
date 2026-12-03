@@ -47,6 +47,12 @@ func (s *Stored[T]) Commit() kit.Outcome {
 // none, as the reference's switches show no success toast.
 type Messages struct{ Done, Failed, Conflict, Uncertain string }
 
+// PromptSettings holds the follow-up switch and the welcome editor's lines.
+type PromptSettings struct {
+	Enabled  bool
+	Starters string
+}
+
 // report shows a save's outcome as a toast, the only place outcomes show.
 func report(c *ui.Context, o kit.Outcome, m Messages) {
 	key := map[kit.Outcome]string{kit.Done: m.Done, kit.Failed: m.Failed, kit.Conflict: m.Conflict, kit.Uncertain: m.Uncertain}[o]
@@ -176,6 +182,9 @@ type Model struct {
 	Sandbox Stored[bool]
 	// CodeIndex is whether the Node indexes project code for its code tools.
 	CodeIndex      Stored[bool]
+	Prompts        *Stored[PromptSettings]
+	SavePrompts    func(enabledOnly bool)
+	RetryPrompts   func()
 	SessionOrder   int     // 0 created, 1 updated, 2 name: a sidebar.Sort
 	MessageDisplay int     // 0 detailed, 1 compact
 	TextSize       float64 // 12..18, a pixel a step; DefaultTextSize unless chosen
@@ -359,7 +368,7 @@ func NewModel(d *preview.Settings) *Model {
 		Notify: [4]bool{true, true, true, true}, Toast: 1,
 		Power:     stored(d.PreventSleep),
 		Telemetry: stored(Telemetry{Errors: d.Errors, Metrics: d.Metrics}),
-		Sandbox:   stored(d.Sandbox), CodeIndex: stored(true), TextSize: DefaultTextSize, SessionOrder: 1,
+		Sandbox:   stored(d.Sandbox), CodeIndex: stored(true), Prompts: new(stored(PromptSettings{Enabled: true})), TextSize: DefaultTextSize, SessionOrder: 1,
 		Keys:   NewKeys(),
 		Host:   stored(TerminalHost{Env: d.Env}),
 		Shells: d.Shells, PasteProtection: true, FontSize: 13,

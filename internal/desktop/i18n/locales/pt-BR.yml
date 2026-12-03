@@ -1003,6 +1003,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: Exibição de mensagem
 settings_message_display_description: O modo compacto oculta o raciocínio e agrupa ferramentas adjacentes
 settings_message_text_size: Tamanho do texto
+settings_prompt_suggestions: Sugestões de continuação
+settings_prompt_suggestions_description: Solicita sugestões para continuar após concluir um turno.
+settings_pinned_starters: Sugestões iniciais fixadas
+settings_pinned_starters_description: Adicione uma sugestão por linha à tela de boas-vindas da conversa.
+suggestion_settings_failed: Não foi possível salvar as configurações de sugestões.
+suggestion_settings_conflict: As configurações de sugestões mudaram. Revise e salve novamente.
+suggestion_settings_unknown: Não foi possível confirmar se as configurações de sugestões foram salvas.
+starter_template_assistant: Ajude-me a fazer um plano.
+starter_template_explore: Mostre por onde começar neste código.
+starter_template_research: Pesquise este tema e cite as fontes mais sólidas.
+starter_template_research_team: Mapeie o código relevante e as evidências de apoio.
+starter_template_delivery_team: Planeje a mudança e como verificá-la.
+starter_template_bugfix_team: Ajude-me a reproduzir e diagnosticar este erro.
 settings_messages: Mensagens
 settings_name: Nome
 settings_notifications: Notificações

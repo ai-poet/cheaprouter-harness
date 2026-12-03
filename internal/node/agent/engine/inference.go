@@ -335,6 +335,13 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 				x.failedInferenceRecord, x.inferenceCause = record.ID, err
 				return r.save(x.ctx, x.inv.Session.ID, record)
 			}
+			if r.followUps && !x.sessionRoute && x.inv.Session.Delegation == nil && x.inv.Assistant == nil &&
+				!x.inv.Run.Notice && !x.inv.Run.Silent && x.inv.Run.Module == "" && x.inv.Run.Continuation == nil {
+				x.suggestion = suggestionCandidate{}
+				if !empty && keepReply && out.record.Metadata.Runtime.UserVisible {
+					x.suggestion = suggestionCandidate{reply: suggestionReply(message), binding: binding, transport: languageModel}
+				}
+			}
 			return nil
 		}
 		if len(billing) > 0 {

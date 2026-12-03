@@ -1003,6 +1003,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: 메시지 표시
 settings_message_display_description: 컴팩트 모드는 추론을 숨기고 인접한 도구를 그룹화합니다
 settings_message_text_size: 글자 크기
+settings_prompt_suggestions: 후속 제안
+settings_prompt_suggestions_description: 턴이 완료되면 다음 입력 제안을 요청합니다.
+settings_pinned_starters: 고정 시작 문구
+settings_pinned_starters_description: 대화 환영 화면에 표시할 문구를 한 줄에 하나씩 입력하세요.
+suggestion_settings_failed: 프롬프트 설정을 저장하지 못했습니다.
+suggestion_settings_conflict: 프롬프트 설정이 변경되었습니다. 확인 후 다시 저장하세요.
+suggestion_settings_unknown: 프롬프트 설정이 저장되었는지 확인할 수 없습니다.
+starter_template_assistant: 계획을 세우는 데 도움을 주세요.
+starter_template_explore: 이 코드베이스에서 어디부터 살펴봐야 하는지 알려 주세요.
+starter_template_research: 이 주제를 조사하고 가장 신뢰할 만한 출처를 인용해 주세요.
+starter_template_research_team: 관련 코드와 근거를 정리해 주세요.
+starter_template_delivery_team: 변경 사항과 검증 방법을 계획해 주세요.
+starter_template_bugfix_team: 이 버그를 재현하고 진단하도록 도와주세요.
 settings_messages: 메시지
 settings_name: 이름
 settings_notifications: 알림

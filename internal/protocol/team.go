@@ -92,6 +92,7 @@ type TeamProfile struct {
 	ID           TeamID               `json:"id"`
 	Revision     uint64               `json:"revision"`
 	Key          string               `json:"key"`
+	TemplateKey  string               `json:"template_key,omitempty"` // Set by Node when creating a Team from a built-in template.
 	Name         string               `json:"name"`
 	Appearance   *ProjectsAppearance  `json:"appearance"`
 	Description  string               `json:"description"`

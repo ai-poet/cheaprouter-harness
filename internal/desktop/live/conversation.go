@@ -702,6 +702,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	actions := &conversationActions{r: r, c: c, cv: cv, comp: comp}
 	r.projectComposerModes(c, cv, comp, ctx)
 	r.projectComposerQueue(actions, ctx)
+	ctx.Prompts = r.conversationPrompts(c, cv, page, ctx)
 	ctx.Compact = actions.compact
 	ctx.Stale = func(reference composer.Reference) bool { return staleReference(ctx, reference) }
 	r.bindComposerAttachments(actions)

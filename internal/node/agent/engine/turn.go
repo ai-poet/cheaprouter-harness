@@ -240,10 +240,16 @@ func (r *Runtime) execute(x *execution) {
 			r.RefreshCommitted(parent, run.Turn)
 		}
 	}
-	// Packages observe every ended main task turn, whatever its status, once
-	// its end is stored and published. A stopping Node calls none.
 	unlock()
 	unlock = nil
+	if mainTask && run.Status == protocol.ConversationStatusCompleted && run.Error == nil &&
+		r.ctx.Err() == nil && x.suggestion.reply != "" {
+		candidate, user, storageUser := x.suggestion, x.inv.User, x.inv.StorageUser
+		input := clipSuggestionText(strings.TrimSpace(x.inv.Message.Text), suggestionUserBytes)
+		r.workers.Go(func() { r.suggestFollowUps(user, storageUser, run, candidate, input) })
+	}
+	// Packages observe every ended main task turn, whatever its status, once
+	// its end is stored and published. A stopping Node calls none.
 	if mainTask && r.ctx.Err() == nil && (completion.Settle != nil || completion.Observe != nil || r.afterTurn != nil) {
 		x.observedMu.Lock()
 		observed := x.observed

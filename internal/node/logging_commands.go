@@ -68,7 +68,7 @@ var transientCommands = func() map[string]observation {
 			"search_plugin_catalog", "read_catalog_plugin", "read_catalog_plugin_info", "inspect_plugin_source", "check_plugin_update", "check_plugin_updates",
 			"inspect_plugin_upload", "read_plugin", "read_plugin_version", "read_plugin_settings", "read_plugin_mcp", "list_plugin_keys",
 			"search_plugin_values", "resolve_plugin_model", "read_plugin_connection", "read_plugin_view", "list_roles", "list_teams",
-			"read_compaction_settings", "read_team_settings", "list_providers", "read_provider_key", "list_channel_presets",
+			"read_compaction_settings", "read_suggestion_settings", "read_team_settings", "list_providers", "read_provider_key", "list_channel_presets",
 			"read_bot_memory", "read_role_skills",
 			"request_provider_http", "discover_models", "list_associated_sessions", "read_usage", "read_usage_v2", "read_activity",
 			"search_conversation", "list_conversation_assets", "list_file_checkpoints", "read_turn_diff", "read_turn_hunks",

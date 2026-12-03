@@ -44,7 +44,7 @@ func installTeamTemplate(ctx context.Context, db *sql.Conn, key string) (protoco
 		id, found := ids[role.Key]
 		if !found {
 			role.ID = protocol.NewRoleID()
-			saved, err := putRole(ctx, db, role, 0)
+			saved, err := saveRole(ctx, db, role, 0, role.Key)
 			if err != nil {
 				return protocol.Output{}, nil, err
 			}
@@ -55,7 +55,7 @@ func installTeamTemplate(ctx context.Context, db *sql.Conn, key string) (protoco
 		team.Members = append(team.Members, id)
 	}
 	team.Lead = team.EffectiveLead()
-	saved, err := putTeam(ctx, db, team, 0)
+	saved, err := saveTeam(ctx, db, team, 0, template.Key)
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
