@@ -17,6 +17,7 @@ type Round struct {
 	Outcome, Failure, End, Gateway          string
 	FirstUs, ElapsedUs, Output, Input, Read *uint64
 	HasUsage, AfterCompaction, DialTimeout  bool
+	Forbidden                               bool
 	RetryAfterMs, RetryDelayMs              *uint64
 	RetrySequence                           []string
 	Segments                                []segment
@@ -39,6 +40,8 @@ func Diagnose(r Round, predecessor *Round) Verdict {
 		v = finding("quota", "error", "balance")
 	case r.Failure == "context_overflow":
 		v = finding("context_overflow", "error", "compact")
+	case r.Forbidden:
+		v = finding("authentication", "error", "route")
 	case r.Status == 401 || r.Failure == "authentication":
 		v = finding("authentication", "error", "credential")
 	case r.Status == 429 || r.Failure == "rate_limited":
@@ -70,7 +73,7 @@ func Diagnose(r Round, predecessor *Round) Verdict {
 			v = cache
 		}
 	}
-	if r.Status == 403 {
+	if r.Forbidden || r.Status == 403 {
 		v.Actions = append(v.Actions, "diagnosis_action_account")
 	}
 	if r.Gateway != "" && r.Gateway != "[redacted]" {

@@ -272,3 +272,82 @@ func TestResponsesStreamFailureKeepsProviderMessage(t *testing.T) {
 		}
 	}
 }
+
+const sseForbiddenError = `{"type":"error","error":{"type":"upstream_error","message":"Upstream access forbidden, please contact administrator"}}`
+
+func anthropicErrorSSE(payload string) string {
+	return "event: ping\ndata: {\"type\":\"ping\"}\n\n" + "event: error\ndata: " + payload + "\n\n"
+}
+
+func TestClassifySSEError(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, payload        string
+		kind                 FailureKind
+		forbidden, retryable bool
+	}{
+		{"captured forbidden", sseForbiddenError, Authentication, true, true},
+		{"upstream code only", `{"type":"error","error":{"type":"upstream_error"}}`, Authentication, true, true},
+		{"top level permission", `{"type":"permission_denied","message":"The account was refused"}`, Authentication, true, true},
+		{"forbidden message", `{"type":"error","error":{"message":"Upstream account is blocked."}}`, Authentication, true, true},
+		{"unauthorized message overrides generic code", `{"type":"error","error":{"type":"upstream_error","message":"Invalid API key."}}`, Authentication, false, false},
+		{"authentication code", `{"type":"error","error":{"type":"authentication_error","message":"Credential rejected."}}`, Authentication, false, false},
+		{"balance code overrides permission", `{"type":"error","error":{"code":"insufficient_balance","type":"permission_denied","message":"Forbidden"}}`, Quota, false, false},
+		{"quota message", `{"type":"error","error":{"type":"upstream_error","message":"Quota exceeded."}}`, Quota, false, false},
+		{"pool exhausted keeps quota", `{"type":"error","error":{"type":"upstream_error","message":"All available accounts exhausted"}}`, Quota, false, false},
+		{"rate limit message", `{"type":"error","error":{"type":"upstream_error","message":"Upstream: too many requests."}}`, RateLimited, false, true},
+		{"bad request", `{"type":"error","error":{"code":400,"type":"invalid_request_error","message":"Forbidden field in request."}}`, InvalidRequest, false, false},
+		{"unknown with echoed request", `{"type":"error","error":{"type":"other_error","message":"Unexpected event."},"request":{"input":"Forbidden, invalid API key"}}`, InvalidResponse, false, false},
+		{"content block is not an account block", `{"type":"error","error":{"type":"other_error","message":"Blocked by moderation."}}`, InvalidResponse, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := serverFixture(t, anthropicErrorSSE(test.payload))
+			language, err := newSDK(t.Context(), transportConfig{Kind: "anthropic", Model: "fixture", Endpoint: server.URL, Key: "fixture-key"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = language.Generate(t.Context(), requestCall(t, "anthropic"))
+			failure := Classify(err)
+			if failure == nil || failure.status == nil || *failure.status != http.StatusOK {
+				t.Fatalf("expected a stream error with HTTP 200, got %+v", failure)
+			}
+			if failure.Kind != test.kind || failure.forbidden != test.forbidden || failure.Retryable() != test.retryable {
+				t.Fatalf("kind=%s forbidden=%t retryable=%t; want %s/%t/%t", failure.Kind, failure.forbidden, failure.Retryable(), test.kind, test.forbidden, test.retryable)
+			}
+		})
+	}
+}
+
+func TestSSEForbiddenUsesSharedRetry(t *testing.T) {
+	t.Parallel()
+	refused := anthropicErrorSSE(sseForbiddenError)
+	server := serverFixture(t, refused, refused, string(fixture(t, "anthropic-text.sse")))
+	language, err := newSDK(t.Context(), transportConfig{Kind: "anthropic", Model: "fixture", Endpoint: server.URL, Key: "fixture-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts []Attempt
+	err = Run(t.Context(), language, requestCall(t, "anthropic"), Main, &policyClock{}, func(attempt Attempt) error {
+		attempts = append(attempts, attempt)
+		return nil
+	}, func(fantasy.StreamPart) bool { return true }, nil)
+	requests := server.captured()
+	if err != nil || len(requests) != 3 || len(attempts) != 3 || attempts[2].Failure != nil {
+		t.Fatalf("expected recovery after two refusals: requests=%d attempts=%d err=%v", len(requests), len(attempts), err)
+	}
+	for _, attempt := range attempts[:2] {
+		if attempt.Failure == nil || !attempt.Failure.forbidden || attempt.RetryDelay == nil ||
+			attempt.Verdict == nil || attempt.Verdict.Code != "authentication" ||
+			!slices.Contains(attempt.Verdict.Actions, "diagnosis_action_route") ||
+			!slices.Contains(attempt.Verdict.Actions, "diagnosis_action_account") ||
+			attempt.Status == nil || *attempt.Status != http.StatusOK ||
+			attempt.EndKind == nil || *attempt.EndKind != protocol.ConversationObservationEndKindStreamError {
+			t.Fatalf("retry lost its classification or wire facts: %+v", attempt)
+		}
+	}
+	for _, request := range requests[1:] {
+		if string(request.Raw) != string(requests[0].Raw) {
+			t.Fatal("retry changed the captured request body")
+		}
+	}
+}

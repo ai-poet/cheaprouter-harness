@@ -786,7 +786,12 @@ requests buffer their output. Cancellation interrupts waits. Actual HTTP 4xx or
 5xx responses not covered by transient recovery and invalid responses (even
 with HTTP 200 or no status) get one resend within the same budgets, respecting
 Retry-After. A repeated rejection retains its diagnosis, including unauthorized
-and context overflow. Recovery of a malformed response does not stack with
+and context overflow. Explicit SSE errors can diagnose a provider refusal
+independently of the wire status. A 403-like stream refusal uses the same
+bounded retry as HTTP 403 so a gateway can rotate accounts; invalid credentials
+and exhausted quota do not use that retry. The trace keeps the original HTTP
+status and stream ending, while its verdict points to the channel and upstream
+account. Recovery of a malformed response does not stack with
 recovery of a completed but empty response in the same model step. Completed
 tools are not replayed.
 The Node shares throttle windows across model calls using the same upstream
