@@ -132,6 +132,13 @@ func Badge(name string) string {
 	return string(b)
 }
 
+func (s *State) displayModel(ctx *Context, model Model) Model {
+	if s.Model == "" && ctx.DefaultModelLabel != "" {
+		return Model{Name: ctx.DefaultModelLabel}
+	}
+	return model
+}
+
 // modelDisplayName returns the user-facing model label, falling back to its ID.
 func modelDisplayName(m Model) string {
 	if name := strings.TrimSpace(m.Name); name != "" {
@@ -173,7 +180,7 @@ func modelChipWidth(toolbarWidth float32) float32 {
 // narrows.
 func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 	p := theme.Of(c)
-	m := s.Chosen(ctx.Models)
+	m := s.displayModel(ctx, s.Chosen(ctx.Models))
 	compact := s.width > 0 && s.width < compactWidth
 	narrow := s.width > 0 && s.width < iconWidth
 	tight := s.width > 0 && s.width < tightWidth
@@ -192,6 +199,9 @@ func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 		// model_label without a configuration: the chip reads Select model
 		// and opens the Node's model settings.
 		label := i18n.T(c, "composer_select_model")
+		if ctx.DefaultModelLabel != "" {
+			label = ctx.DefaultModelLabel
+		}
 		chip := kit.GhostLook(c, ui.ButtonBase(c.Key("model")), false).Label(label).Height(32).PaddingX(padX).Gap(gap).Radius(16).
 			MaxWidth(width).MinWidth(0).Shrink(1).Disabled(ctx.Readonly || ctx.SelectModel == nil)
 		if compact {
@@ -254,7 +264,7 @@ func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 		}
 	}
 	chip.HasPopup(ui.PopupDialog).Expanded(s.picker).Children(func() {
-		if team == nil && !compact {
+		if team == nil && !compact && m.Provider != "" {
 			kit.Tooltip(c, kit.Tag(c, Badge(m.Provider)).Shrink(0), m.Provider)
 		}
 		if !tight {
@@ -372,12 +382,15 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 	// team list is as tall as its rows, the model picker the full height.
 	h := float32(108 + teamRow + 9)
 	if s.layer == layerMain {
-		m := s.controlModel(s.controlModels(ctx))
+		m := s.displayModel(ctx, s.controlModel(s.controlModels(ctx)))
 		if len(efforts(m)) == 0 {
 			h = float32(68 + teamRow + 9)
 		}
 		if m.Group != nil {
 			h += 24
+		}
+		if ctx.FixedTeam {
+			h -= teamRow + 9
 		}
 	}
 	switch s.layer {
@@ -424,10 +437,12 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 // another, and the effort track.
 func (s *State) mainPanel(c *ui.Context, ctx *Context) {
 	p := theme.Of(c)
-	m := s.controlModel(s.controlModels(ctx))
+	m := s.displayModel(ctx, s.controlModel(s.controlModels(ctx)))
 	effortIndex := s.controlEffort()
 	list := efforts(m)
-	s.teamRow(c, ctx)
+	if !ctx.FixedTeam {
+		s.teamRow(c, ctx)
+	}
 	hasReasoning := len(list) > 0
 	effort := ""
 	if hasReasoning {

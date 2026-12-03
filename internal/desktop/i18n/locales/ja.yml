@@ -1361,6 +1361,8 @@ role_avatar_seed: アバター %{seed}
 role_avatar_shuffle: シャッフル
 role_avatar_none: デフォルト
 settings_bots: ボット
+directory_new_chat: 新しいチャット
+backup_open_archived: 開く
 bots_empty: ボットがありません
 bot_from_template: テンプレートから作成
 bot_new: 新しいボット

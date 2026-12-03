@@ -88,18 +88,18 @@ type State struct {
 	References              []Reference // chipped into the draft
 	recovery                draftRecovery
 
-	view       kit.Viewer[*Attachment] // the image viewer over the draft's pictures
-	picker     bool                    // the model controls are open
-	layer      layer
-	member     string // the team member whose model the controls set
+	view              kit.Viewer[*Attachment] // the image viewer over the draft's pictures
+	picker            bool                    // the model controls are open
+	layer             layer
+	member            string // the team member whose model the controls set
 	family            string // the vendor or recent list open in the picker
 	modelQuery        string
 	expandedProviders map[string]bool
 	efforts           effortState // the model picker's effort column
-	settings   bool        // the compact settings popover
-	stats      bool        // the compact usage popover
-	page       settingsPage
-	width      float32 // the toolbar's width last frame
+	settings          bool        // the compact settings popover
+	stats             bool        // the compact usage popover
+	page              settingsPage
+	width             float32 // the toolbar's width last frame
 
 	menus         map[string]string // this composer's menu IDs (menuID)
 	projectPicker bool
@@ -222,7 +222,7 @@ func (s *State) sendable() bool {
 // start a turn needs a model to run it; one that joins the running reply
 // uses that turn's.
 func (s *State) deliverable(ctx *Context) bool {
-	return s.hasInput() && s.sendable() && !ctx.Readonly && !ctx.SendBlocked && (s.Running || len(ctx.Models) > 0)
+	return s.hasInput() && s.sendable() && !ctx.Readonly && !ctx.SendBlocked && (s.Running || len(ctx.Models) > 0 || ctx.DefaultModelLabel != "")
 }
 
 // View builds the composer: the capsules of what the run waits on, the

@@ -423,7 +423,7 @@ func (x *conversationActions) pageControls() func(protocol.TurnID) conversation.
 }
 
 func (x *conversationActions) controlsFrom(session protocol.Session, state protocol.ConversationSnapshot, ok bool) func(protocol.TurnID) conversation.Controls {
-	if !ok || delegated(session) {
+	if !ok || delegated(session) || session.Archived && session.Association.IsDirectoryDiscussion() {
 		return func(protocol.TurnID) conversation.Controls {
 			return conversation.Controls{ReadOnly: true, NoEdit: true, NoFork: true, NoRewind: true, NoWorktree: true}
 		}
@@ -766,5 +766,5 @@ func (x *conversationActions) readonly() bool {
 		return true
 	}
 	session, ok := x.r.session(x.cv.ID)
-	return !x.r.controller.Connected() || ok && delegated(session)
+	return !x.r.controller.Connected() || ok && (delegated(session) || session.Archived && session.Association.IsDirectoryDiscussion())
 }

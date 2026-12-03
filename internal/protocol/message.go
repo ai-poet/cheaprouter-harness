@@ -7918,9 +7918,11 @@ func (value CommandRemoveProjectPayload) MarshalJSON() ([]byte, error) {
 }
 
 type CommandCreateSessionPayload struct {
-	Project  *ProjectID     `json:"project"`
-	Worktree *WorktreeID    `json:"worktree,omitempty"`
-	Config   *SessionConfig `json:"config"`
+	Association   *ConversationAssociation `json:"association,omitempty"`
+	ReuseExisting bool                     `json:"reuse_existing,omitempty"`
+	Project       *ProjectID               `json:"project"`
+	Worktree      *WorktreeID              `json:"worktree,omitempty"`
+	Config        *SessionConfig           `json:"config"`
 }
 
 func DefaultCommandCreateSessionPayload() CommandCreateSessionPayload {
@@ -7970,11 +7972,13 @@ func (value CommandReadWorktreeCatalogPayload) MarshalJSON() ([]byte, error) {
 }
 
 type CommandCreateSessionAtPayload struct {
-	Target           NodeID         `json:"target"`
-	Project          *ProjectID     `json:"project"`
-	Worktree         *WorktreeID    `json:"worktree"`
-	Config           *SessionConfig `json:"config"`
-	ProviderRevision uint64         `json:"provider_revision"`
+	Association      *ConversationAssociation `json:"association,omitempty"`
+	ReuseExisting    bool                     `json:"reuse_existing,omitempty"`
+	Target           NodeID                   `json:"target"`
+	Project          *ProjectID               `json:"project"`
+	Worktree         *WorktreeID              `json:"worktree"`
+	Config           *SessionConfig           `json:"config"`
+	ProviderRevision uint64                   `json:"provider_revision"`
 }
 
 func DefaultCommandCreateSessionAtPayload() CommandCreateSessionAtPayload {

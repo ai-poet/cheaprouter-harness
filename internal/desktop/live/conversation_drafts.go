@@ -35,7 +35,11 @@ func (r *Runtime) openDraftOn(node string) {
 func (r *Runtime) openDraft(p *viewmodel.Project, node string) *composer.State {
 	r = r.localRuntime()
 	r.pendingSession = ""
-	cv := r.draftIn(p, node)
+	cv := r.draftIn(p, node, nil, false)
+	return r.showDraft(cv, p)
+}
+
+func (r *Runtime) showDraft(cv *viewmodel.Conversation, p *viewmodel.Project) *composer.State {
 	if p != nil && r.App.Data.ProjectOf(cv.ID) != nil {
 		r.App.Sidebar.Reveal(p.ID)
 	}
@@ -44,7 +48,7 @@ func (r *Runtime) openDraft(p *viewmodel.Project, node string) *composer.State {
 	return r.App.Composer(cv.ID)
 }
 
-func (r *Runtime) draftIn(p *viewmodel.Project, node string) *viewmodel.Conversation {
+func (r *Runtime) draftIn(p *viewmodel.Project, node string, contact *viewmodel.DirectoryContact, fresh bool) *viewmodel.Conversation {
 	list := &r.App.Data.Unassigned
 	if p != nil {
 		if node == "" {
@@ -61,7 +65,12 @@ func (r *Runtime) draftIn(p *viewmodel.Project, node string) *viewmodel.Conversa
 	}
 	for _, current := range *list {
 		// A submitted draft is becoming its session.
-		if unsentDraft(current) && (node == "" || current.Node == node) && !r.draftSubmitted(current) {
+		if unsentDraft(current) && (node == "" || current.Node == node) &&
+			(current.Directory == nil && contact == nil || current.Directory.Matches(contact)) && !r.draftSubmitted(current) {
+			if contact != nil {
+				current.Directory, current.Title = contact, contact.Name
+				current.FreshDirectory = fresh || current.FreshDirectory
+			}
 			return current
 		}
 	}
@@ -70,6 +79,9 @@ func (r *Runtime) draftIn(p *viewmodel.Project, node string) *viewmodel.Conversa
 	}
 	r.drafts++
 	cv := &viewmodel.Conversation{Node: node, ID: fmt.Sprintf("draft/%d", r.drafts), Updated: time.Now(), Created: int(^uint(0) >> 1)}
+	if contact != nil {
+		cv.Directory, cv.FreshDirectory, cv.Title = contact, fresh, contact.Name
+	}
 	if r.openDrafts == nil {
 		r.openDrafts = map[string]bool{}
 	}
@@ -131,6 +143,7 @@ func (r *Runtime) applyConversationData(data *viewmodel.Data) {
 			peers, terminals = workspace.Members(target), layout.WorkspaceTerminals
 		}
 	}
+	r.rememberDirectory(previous)
 	app.ApplyData(data)
 	// A background selection change would make the shell leave the current
 	// resource page or terminal. Keep it until a conversation needs selection.
@@ -158,7 +171,11 @@ func (r *Runtime) applyConversationData(data *viewmodel.Data) {
 		}
 	}
 	if old := previous.Find(focused); old != nil && !unsentDraft(old) && focused == selected {
-		r.openDraft(previous.ProjectOf(old.ID), old.Node).Focus()
+		if old.Directory != nil {
+			r.openDirectoryDraft(*old.Directory, false)
+		} else {
+			r.openDraft(previous.ProjectOf(old.ID), old.Node).Focus()
+		}
 		return
 	}
 	r.ensureConversationSelection()
@@ -210,7 +227,7 @@ func (r *Runtime) listSidebar() {
 		collect(owner)
 	}
 	excluded := func(cv *viewmodel.Conversation) bool {
-		return unsentDraft(cv) || owned[key{cv.Node, cv.ID}]
+		return unsentDraft(cv) || cv.Directory != nil || owned[key{cv.Node, cv.ID}]
 	}
 	data := r.App.Data
 	listed := *data

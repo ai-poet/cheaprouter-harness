@@ -26,8 +26,13 @@ func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data
 		bot := conversation.Bot{ID: role.ID.String(), Name: role.Name, Avatar: roleAvatar(role.Appearance)}
 		roles[role.ID] = bot
 		if !delegationPreset(role) {
-			d.Bots = append(d.Bots, bot)
+			d.Directory = append(d.Directory, viewmodel.DirectoryContact{Node: owner, Kind: protocol.DirectoryBot, ID: bot.ID, Name: bot.Name, Avatar: bot.Avatar})
 		}
+	}
+	teams := make(map[protocol.TeamID]string, len(snapshot.Teams))
+	for _, team := range snapshot.Teams {
+		teams[team.ID] = team.Name
+		d.Directory = append(d.Directory, viewmodel.DirectoryContact{Node: owner, Kind: protocol.DirectoryTeam, ID: team.ID.String(), Name: team.Name})
 	}
 	projects := map[protocol.ProjectID]*viewmodel.Project{}
 	var pinOrders []uint64
@@ -63,6 +68,17 @@ func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data
 		if s.Association != nil && s.Association.Bot != nil {
 			if bot, ok := roles[*s.Association.Bot]; ok {
 				cv.Bot = &bot
+			}
+		}
+		if contact := directoryContact(owner, s.Association); contact != nil {
+			if contact.Kind == protocol.DirectoryBot && cv.Bot != nil {
+				contact.Name, contact.Avatar = cv.Bot.Name, cv.Bot.Avatar
+			} else if contact.Kind == protocol.DirectoryTeam {
+				contact.Name = teams[*s.Association.Team]
+			}
+			cv.Directory = contact
+			if cv.Title == "" {
+				cv.Title = contact.Name
 			}
 		}
 		if last := lastRun(s); last != nil {

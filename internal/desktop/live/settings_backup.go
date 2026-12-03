@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -16,6 +15,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // Settings › Backup: the controller's local storage, schedule and archives.
@@ -127,7 +127,10 @@ func backupSessions(sessions []protocol.Session, untitled string) (archived []vi
 		case !session.Archived:
 			active++
 		default:
-			row := viewmodel.Archived{ID: session.ID.String(), Title: session.Activity.Title, Private: session.Project == nil}
+			row := viewmodel.Archived{
+				ID: session.ID.String(), Title: session.Activity.Title, Private: session.Project == nil,
+				Directory: session.Association.IsDirectoryDiscussion(),
+			}
 			if row.Title == "" {
 				row.Title = untitled
 			}
@@ -595,6 +598,11 @@ func (r *Runtime) backupActions() *settings.BackupActions {
 			state.restart(target, func(error) {
 				r.enqueue(func(c *ui.Context) { kit.Toast(c, kit.Failed, i18n.T(c, "backup_restart_invalid")) })
 			})
+		},
+		OpenArchived: func(id string) {
+			if owner := state.shown; owner != nil {
+				r.App.OpenConversationOn(owner.controller.Target().String(), id)
+			}
 		},
 		Unarchive: func(id string) {
 			if owner := ready(); owner != nil {

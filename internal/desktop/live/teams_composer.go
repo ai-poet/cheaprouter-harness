@@ -325,6 +325,10 @@ func selectedMemberModels(comp *composer.State, models []composer.Model, roles p
 
 // withComposerTeam serializes exact team writes before admitting user input.
 func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.State, done func(protocol.Session)) {
+	if session.Association.IsDirectoryDiscussion() {
+		done(session)
+		return
+	}
 	if r.teams == nil || delegated(session) {
 		if !delegated(session) {
 			done(session)

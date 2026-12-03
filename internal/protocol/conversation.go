@@ -74,16 +74,17 @@ func (value ConversationInput) MarshalJSON() ([]byte, error) {
 }
 
 type ConversationStart struct {
-	Project     *ProjectID               `json:"project"`
-	Worktree    *WorktreeID              `json:"worktree"`
-	Config      *SessionConfig           `json:"config"`
-	Title       string                   `json:"title"`
-	Message     ConversationInput        `json:"message"`
-	Execution   ConversationExecution    `json:"execution"`
-	Association *ConversationAssociation `json:"association,omitempty"`
-	Team        *TeamSelection           `json:"team,omitempty"`
-	Role        *RoleReference           `json:"role,omitempty"`
-	Models      map[RoleID]RoleModel     `json:"models,omitempty"`
+	Project       *ProjectID               `json:"project"`
+	Worktree      *WorktreeID              `json:"worktree"`
+	Config        *SessionConfig           `json:"config"`
+	Title         string                   `json:"title"`
+	Message       ConversationInput        `json:"message"`
+	Execution     ConversationExecution    `json:"execution"`
+	Association   *ConversationAssociation `json:"association,omitempty"`
+	ReuseExisting bool                     `json:"reuse_existing,omitempty"`
+	Team          *TeamSelection           `json:"team,omitempty"`
+	Role          *RoleReference           `json:"role,omitempty"`
+	Models        map[RoleID]RoleModel     `json:"models,omitempty"`
 	// Model selects a provider and model for model execution.
 	Model *RoleModel `json:"model,omitempty"`
 	// UseExplicitConfig keeps Config instead of applying the team or role model.
@@ -425,6 +426,7 @@ type ConversationRun struct {
 	Guidance     *TurnID                        `json:"guidance,omitempty"`
 	Joined       *TurnID                        `json:"joined,omitempty"`
 	Notice       bool                           `json:"notice"`
+	Module       string                         `json:"module,omitempty"`
 	Notices      []ConversationBackgroundNotice `json:"notices"`
 	Input        *ConversationSentInput         `json:"input,omitempty"`
 	Waiting      *ConversationRunWaiting        `json:"waiting,omitempty"`

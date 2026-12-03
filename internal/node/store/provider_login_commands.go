@@ -10,6 +10,16 @@ import (
 )
 
 func StartSessionProvider(ctx context.Context, db *sql.Conn, draft protocol.ConversationStart) (protocol.ProviderID, error) {
+	if requestsDirectory(draft.Association) {
+		id, err := prepareContactStart(ctx, db, &draft, draft.ReuseExisting)
+		if err != nil {
+			return protocol.ProviderID{}, err
+		}
+		if id != (protocol.SessionID{}) {
+			session, err := ReadSession(ctx, db, id)
+			return session.Config.Provider, err
+		}
+	}
 	config, err := startSessionConfig(ctx, db, draft)
 	return config.Provider, err
 }

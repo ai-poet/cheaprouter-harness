@@ -10,8 +10,11 @@ const RequestRetention = 7 * 24 * time.Hour
 
 // NewRequest captures one command identity for dispatch and later reconciliation.
 func NewRequest(target NodeID, command Command) Request {
-	return Request{Version: VERSION, ID: RequestID(uuid.Must(uuid.NewV7())), Target: target, Command: command}
+	return Request{Version: VERSION, ID: NewOrderedRequestID(), Target: target, Command: command}
 }
+
+// NewOrderedRequestID creates a durable admission identity without a wire command.
+func NewOrderedRequestID() RequestID { return RequestID(uuid.Must(uuid.NewV7())) }
 
 // CreatedAt reports the capture time encoded in new request identifiers.
 // Opaque identifiers remain valid for dispatch and exact replay.

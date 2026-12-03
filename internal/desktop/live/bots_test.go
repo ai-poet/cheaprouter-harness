@@ -23,14 +23,15 @@ func TestBotRosterAndWelcomeProjection(t *testing.T) {
 		{ID: associated, Association: &protocol.ConversationAssociation{Bot: &installed.ID}},
 		{ID: ordinary},
 	}}
-	if d := Sidebar(snapshot, preferences.Default()); len(d.Bots) != 0 || d.Find(associated.String()).Bot != nil {
-		t.Fatalf("pristine preset or unavailable association populated roster: %+v", d.Bots)
+	if d := Sidebar(snapshot, preferences.Default()); len(d.Directory) != 0 || d.Find(associated.String()).Bot != nil {
+		t.Fatalf("pristine preset or unavailable association populated roster: %+v", d.Directory)
 	}
 	snapshot.Roles = append(snapshot.Roles, installed)
 	d := Sidebar(snapshot, preferences.Default())
 	want := conversation.Bot{ID: installed.ID.String(), Name: installed.Name, Avatar: "avatar-fox"}
-	if len(d.Bots) != 1 || d.Bots[0] != want {
-		t.Fatalf("Bot roster = %+v, want %+v", d.Bots, want)
+	if len(d.Directory) != 1 || d.Directory[0].ID != want.ID || d.Directory[0].Name != want.Name ||
+		d.Directory[0].Avatar != want.Avatar || d.Directory[0].Kind != protocol.DirectoryBot {
+		t.Fatalf("Bot roster = %+v, want %+v", d.Directory, want)
 	}
 	if bot := d.Find(associated.String()).Bot; bot == nil || *bot != want || d.Find(ordinary.String()).Bot != nil {
 		t.Fatalf("wrong hero identity: %+v", bot)

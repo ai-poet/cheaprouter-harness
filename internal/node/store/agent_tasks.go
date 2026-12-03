@@ -10,42 +10,39 @@ import (
 )
 
 func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, caller protocol.NodeID, request protocol.Request) (protocol.Output, []protocol.Event, error) {
-	draft := request.Command.Data.(*protocol.ConversationStart)
-	effective, err := startSessionConfig(ctx, db, *draft)
-	if err != nil {
-		return protocol.Output{}, nil, err
-	}
-	if draft.Association != nil {
-		if err := validateSessionAssociation(*draft.Association); err != nil {
+	draft := *request.Command.Data.(*protocol.ConversationStart)
+	var session protocol.Session
+	var changes []protocol.Event
+	var err error
+	if requestsDirectory(draft.Association) {
+		id, err := prepareContactStart(ctx, db, &draft, draft.ReuseExisting)
+		if err != nil {
 			return protocol.Output{}, nil, err
 		}
-	}
-	var roles protocol.RoleSnapshot
-	if draft.Role != nil {
-		initial := protocol.DefaultRoleSnapshot()
-		initial.Models = draft.Models
-		roles, err = SelectSessionRoles(ctx, db, node, initial, []protocol.RoleReference{*draft.Role})
+		if id != (protocol.SessionID{}) {
+			session, err = ReadSession(ctx, db, id)
+			if err != nil {
+				return protocol.Output{}, nil, err
+			}
+		} else {
+			effective, err := startSessionConfig(ctx, db, draft)
+			if err != nil {
+				return protocol.Output{}, nil, err
+			}
+			session, changes, err = createContactSession(ctx, db, node, profile, draft, effective, nil)
+			if err != nil {
+				return protocol.Output{}, nil, err
+			}
+		}
 	} else {
-		roles, err = CaptureSessionRoles(ctx, db, node, draft.Execution, draft.Team, draft.Models)
-	}
-	if err != nil {
-		return protocol.Output{}, nil, err
-	}
-	output, _, err := createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: draft.Project, Worktree: draft.Worktree, Config: &effective}, roles)
-	if err != nil {
-		return protocol.Output{}, nil, err
-	}
-	session := output.Data.(protocol.Session)
-	if draft.Association != nil {
-		if err := insertSessionAssociation(ctx, db, session.ID, *draft.Association); err != nil {
+		if draft.ReuseExisting {
+			return protocol.Output{}, nil, invalid("session reuse requires a directory discussion")
+		}
+		session, err = createOrdinaryStartSession(ctx, db, node, profile, draft)
+		if err != nil {
 			return protocol.Output{}, nil, err
 		}
 	}
-	output, _, err = renameSession(ctx, db, protocol.CommandRenameSessionPayload{Session: session.ID, ExpectedRevision: session.Revision, Title: draft.Title})
-	if err != nil {
-		return protocol.Output{}, nil, err
-	}
-	session = output.Data.(protocol.Session)
 	if err = validateAgentInput(draft.Message); err != nil {
 		return protocol.Output{}, nil, err
 	}
@@ -63,7 +60,49 @@ func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profi
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
-	return protocol.Output{Kind: "queued_turn", Data: turn}, []protocol.Event{{Kind: "task_started", Data: protocol.EventTaskStartedPayload{Session: &session, Turn: turn}}}, nil
+	return protocol.Output{Kind: "queued_turn", Data: turn}, append(changes, protocol.Event{Kind: "task_started", Data: protocol.EventTaskStartedPayload{Session: &session, Turn: turn}}), nil
+}
+
+func createOrdinaryStartSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, draft protocol.ConversationStart) (protocol.Session, error) {
+	effective, err := startSessionConfig(ctx, db, draft)
+	if err != nil {
+		return protocol.Session{}, err
+	}
+	if draft.Association != nil {
+		if err := validateSessionAssociation(*draft.Association); err != nil {
+			return protocol.Session{}, err
+		}
+	}
+	roles, err := captureStartRoles(ctx, db, node, draft)
+	if err != nil {
+		return protocol.Session{}, err
+	}
+	output, _, err := createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: draft.Project, Worktree: draft.Worktree, Config: &effective}, roles)
+	if err != nil {
+		return protocol.Session{}, err
+	}
+	session := output.Data.(protocol.Session)
+	if draft.Association != nil {
+		association := *draft.Association
+		association.Directory = ""
+		if err := insertSessionAssociation(ctx, db, session.ID, association); err != nil {
+			return protocol.Session{}, err
+		}
+	}
+	output, _, err = renameSession(ctx, db, protocol.CommandRenameSessionPayload{Session: session.ID, ExpectedRevision: session.Revision, Title: draft.Title})
+	if err != nil {
+		return protocol.Session{}, err
+	}
+	return output.Data.(protocol.Session), nil
+}
+
+func captureStartRoles(ctx context.Context, db *sql.Conn, node protocol.NodeID, draft protocol.ConversationStart) (protocol.RoleSnapshot, error) {
+	if draft.Role != nil {
+		initial := protocol.DefaultRoleSnapshot()
+		initial.Models = draft.Models
+		return SelectSessionRoles(ctx, db, node, initial, []protocol.RoleReference{*draft.Role})
+	}
+	return CaptureSessionRoles(ctx, db, node, draft.Execution, draft.Team, draft.Models)
 }
 
 func submitTask(ctx context.Context, db *sql.Conn, node, caller protocol.NodeID, request protocol.Request) (protocol.Output, []protocol.Event, error) {

@@ -17,6 +17,9 @@ func squadRecipient(input protocol.ConversationInput) *protocol.ConversationRefe
 }
 
 func validateSquadRecipient(session protocol.Session, target protocol.ConversationReferenceTarget) error {
+	if session.Association.IsDirectoryDiscussion() {
+		return fault(protocol.ErrorCodePermissionDenied, "the directory recipient is fixed")
+	}
 	ref, ok := dispatchValue[protocol.TeamReference](target.Data)
 	if !ok || ref.ID == (protocol.TeamID{}) || ref.Revision == 0 {
 		return invalid("team recipient requires a team ID and revision")

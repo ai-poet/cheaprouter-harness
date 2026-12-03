@@ -24,13 +24,19 @@ func isBotMemoryTool(name string) bool {
 }
 
 func (x *execution) botModelContext(ctx context.Context) context.Context {
-	// Resolve the actor from its frozen delegation, not a roster candidate
-	// or a target named by a conversation association.
+	// A frozen delegation or a verified personal Bot discussion fixes the actor.
 	var role protocol.RoleID
-	if x.childRole != nil {
-		role = x.childRole.ID
+	if bot := x.actingBot(); bot != nil {
+		role = bot.ID
 	}
 	return store.WithExecutingBot(ctx, role)
+}
+
+func (x *execution) actingBot() *protocol.RoleProfile {
+	if x.childRole != nil {
+		return x.childRole
+	}
+	return x.directoryBot
 }
 
 func (r *Runtime) botMemoryTools(x *execution) []Tool {

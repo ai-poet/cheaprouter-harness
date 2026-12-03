@@ -169,9 +169,17 @@ func (r *Runtime) openChatLink(c *ui.Context, session, link string) bool {
 		node := r.controller.Target().String()
 		if cv != nil {
 			node = cv.Node
-			if target := root.App.Data.Find(id); owner != nil && (target == nil || target.Node != node) {
-				owner.openLiveChild(cv, id)
-				return true
+			if target := root.App.Data.Find(id); target == nil || target.Node != node {
+				if parent, err := protocol.ParseSessionID(cv.ID); owner != nil && err == nil {
+					if _, _, ok := owner.childSession(parent, id); ok {
+						owner.openLiveChild(cv, id)
+						return true
+					}
+				}
+				if _, known := root.directorySessions[directorySessionKey{node, id}]; !known && cv.Directory != nil {
+					root.openDirectoryDraft(*cv.Directory, false)
+					return true
+				}
 			}
 		}
 		root.App.OpenConversationOn(node, id)

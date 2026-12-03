@@ -474,8 +474,9 @@ removed configuration.
 Bot notes and private skills in Node storage belong to the owner of the
 canonical role, not to its conversation or team. A directory hint on a wire
 request is not a Node-verified directory binding. The model invocation's
-executing Bot context comes from the frozen role of a named delegation, not
-from a roster or association. Only that Bot's active, non-plugin turn can use
+executing Bot context comes from a named delegation or the matching frozen
+role of a verified Bot directory discussion. A roster or an unverified
+association cannot grant that context. Only that Bot's active, non-plugin turn can use
 its private memory tools. The authenticated owner can edit the same notebook
 from Bot settings. Saves and restores compare the notebook revision; restore
 consumes the previous text and advances the revision without deleting the row.
@@ -492,8 +493,19 @@ selects them. The untouched legacy delegation presets remain on the Roles tab.
 a fresh role through the same revision and event path as `put_role`. Bot
 portraits are validated identifiers in `RoleProfile.Appearance.Icon`. Desktop
 resolves legacy seeds to gallery portraits at display time without rewriting
-stored records. An accessible session's existing Bot association names its
-welcome hero; the roster does not create or grant access to directory chats.
+stored records. The sidebar projects one entry per directory contact. The
+entry opens the latest active discussion on that Node or an editable draft;
+explicit New chat opens a draft that will create a fresh discussion. Desktop
+keeps the existing creation receipt and separate first-turn admission.
+
+The execution Node verifies directory bindings against the authenticated user's
+Bot or Team catalog and stores them in `session_associations`. Reuse is scoped
+to that user, Node and verified contact. A fresh discussion archives older idle
+discussions for the same contact in the creation transaction; it leaves busy
+sessions and their work untouched. Links still address concrete session IDs,
+including archived history. Missing sessions use the normal same-Node draft
+fallback. The registered native module host can queue a local Bot turn using
+the same reuse path, with durable request identity and module provenance.
 
 Source builds default to `~/.sailry-go`. Release packaging sets `core.Default` to
 `~/.sailry` at link time. Development checks use isolated profiles as described in

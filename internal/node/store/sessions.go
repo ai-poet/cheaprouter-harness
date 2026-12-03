@@ -385,6 +385,9 @@ func reviseSession(ctx context.Context, db *sql.Conn, value protocol.Session) (p
 }
 
 func createSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, input protocol.CommandCreateSessionPayload, capturedRoles ...protocol.RoleSnapshot) (protocol.Output, []protocol.Event, error) {
+	if input.Association != nil || input.ReuseExisting {
+		return createDirectorySession(ctx, db, node, profile, input, nil)
+	}
 	if len(capturedRoles) > 0 {
 		return createProfiledSession(ctx, db, node, profile, input, nil, &capturedRoles[0])
 	}

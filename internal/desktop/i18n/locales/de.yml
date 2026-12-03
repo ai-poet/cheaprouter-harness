@@ -1361,6 +1361,8 @@ role_avatar_seed: Avatar %{seed}
 role_avatar_shuffle: Neu mischen
 role_avatar_none: Standard
 settings_bots: Bots
+directory_new_chat: Neuer Chat
+backup_open_archived: Öffnen
 bots_empty: Noch keine Bots
 bot_from_template: Mit einer Vorlage starten
 bot_new: Neuer Bot

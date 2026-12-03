@@ -158,6 +158,30 @@ func admitAgentTurn(ctx context.Context, db *sql.Conn, node, caller protocol.Nod
 
 // captureTurnSettings validates and freezes the session's current settings.
 func captureTurnSettings(ctx context.Context, db *sql.Conn, node protocol.NodeID, session protocol.Session, kind protocol.ConversationRunKind) (turnSettings, error) {
+	if session.Association.IsDirectoryDiscussion() {
+		if session.Archived {
+			return turnSettings{}, fault(protocol.ErrorCodePermissionDenied, "archived directory discussions are read-only")
+		}
+		a := session.Association
+		var present bool
+		var err error
+		switch a.Directory {
+		case protocol.DirectoryBot:
+			var role *protocol.RoleProfile
+			role, err = readUserConfiguration[protocol.RoleProfile](ctx, db, "roles", a.ID)
+			present = role != nil
+		case protocol.DirectoryTeam:
+			var team *protocol.TeamProfile
+			team, err = readUserConfiguration[protocol.TeamProfile](ctx, db, "teams", a.ID)
+			present = team != nil
+		}
+		if err != nil {
+			return turnSettings{}, err
+		}
+		if !present {
+			return turnSettings{}, fault(protocol.ErrorCodeNotFound, "directory contact does not exist")
+		}
+	}
 	value := protocol.DefaultQueuedTurn()
 	value.Session = session.ID
 	value.Revision = session.Revision

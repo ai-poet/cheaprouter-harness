@@ -252,10 +252,10 @@ func (r *Runtime) reportCreation(c *ui.Context, err error) {
 	r.report(c, err, "session_changed")
 }
 
-// adoptForwarded shows a forwarded session's own configuration, whose
-// provider is the private copy the execution Node made.
-func (r *Runtime) adoptForwarded(comp *composer.State, session protocol.Session) {
-	if session.Profile != nil {
+// adoptCreatedConfig reflects the Node's resolved directory model or the
+// execution Node's private provider for a forwarded session.
+func (r *Runtime) adoptCreatedConfig(comp *composer.State, session protocol.Session) {
+	if session.Profile != nil || session.Association.IsDirectoryDiscussion() {
 		r.applyComposer(comp, session.Config)
 	}
 }
@@ -340,7 +340,22 @@ func (r *Runtime) resumeCreation(before string, pending conversationCreation, fi
 				r.reportCreation(c, fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result is unavailable"))
 				return
 			}
+			if contact := x.cv.Directory; contact != nil && !contact.Matches(directoryContact(x.cv.Node, session.Association)) {
+				r.discardUnsubmitted(before)
+				r.reportCreation(c, fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result does not match the directory contact"))
+				return
+			}
 			delete(r.conversationCreations, before)
+			if r.reusedDirectoryHasInput(x.cv, session) {
+				r.discardUnsubmitted(before)
+				err := fileActionFault(protocol.ErrorCodeConflict, "the directory session already has unsent input")
+				if x.restore != nil && x.restoreDraft != composerFingerprint(x.comp) {
+					x.restoreFailedDraft(c, err)
+				} else {
+					r.report(c, err, "session_changed")
+				}
+				return
+			}
 			x.adoptCreation(before, session, pending.finish, !pending.detached)
 		})
 	}) {
@@ -366,7 +381,7 @@ func (x *conversationActions) adoptCreation(before string, session protocol.Sess
 	x.r.composerInitialized[x.cv.ID] = true
 	x.r.composerRevisions[x.cv.ID] = session.Revision
 	x.r.composerBases[x.comp] = session.Config
-	x.r.adoptForwarded(x.comp, session)
+	x.r.adoptCreatedConfig(x.comp, session)
 	key, _ := json.Marshal(session.Config)
 	x.r.composerObserved[x.cv.ID] = string(key)
 	// The created session stays selected only where its draft still is.

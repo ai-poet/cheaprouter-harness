@@ -1373,6 +1373,8 @@ role_avatar_seed
 role_avatar_shuffle
 role_avatar_none
 settings_bots
+directory_new_chat
+backup_open_archived
 bots_empty
 bot_from_template
 bot_new

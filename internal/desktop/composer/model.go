@@ -43,6 +43,10 @@ type Context struct {
 	Readonly bool
 	// LocationLocked keeps an admitted session on its captured project.
 	LocationLocked bool
+	// FixedTeam leaves the captured directory recipient out of the team picker.
+	FixedTeam bool
+	// DefaultModelLabel allows the Node to choose a model when none is selected.
+	DefaultModelLabel string
 	// Docked is a package's assistant panel: it draws no context bar, as
 	// its location is captured and its session's usage shows on its page.
 	Docked bool

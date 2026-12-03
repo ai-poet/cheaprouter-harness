@@ -6,6 +6,20 @@ import (
 	"encoding/json"
 )
 
+const (
+	DirectoryNamespace = "sailry"
+	DirectoryBot       = "bot"
+	DirectoryTeam      = "team"
+)
+
+func NewBotDiscussion(id RoleID) *ConversationAssociation {
+	return &ConversationAssociation{Namespace: DirectoryNamespace, Kind: DirectoryBot, ID: id.String(), Bot: &id, RequestedDirectory: DirectoryBot}
+}
+
+func NewTeamDiscussion(id TeamID) *ConversationAssociation {
+	return &ConversationAssociation{Namespace: DirectoryNamespace, Kind: DirectoryTeam, ID: id.String(), Team: &id, RequestedDirectory: DirectoryTeam}
+}
+
 type ConversationAssociation struct {
 	Namespace string  `json:"namespace"`
 	Kind      string  `json:"kind"`
@@ -14,7 +28,7 @@ type ConversationAssociation struct {
 	Team      *TeamID `json:"team_id,omitempty"`
 	// RequestedDirectory is a draft hint, not a Node-verified association.
 	RequestedDirectory string `json:"directory,omitempty"`
-	// Directory is bound by the Node and restored from storage, never from JSON.
+	// Directory is bound by the Node. Only Session responses serialize it.
 	Directory string `json:"-"`
 }
 

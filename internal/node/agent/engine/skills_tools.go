@@ -30,13 +30,23 @@ func (r *Runtime) captureResources(x *execution) error {
 	if mode != nil && x.inv.Session.Delegation == nil {
 		x.modeContext = mode.Declaration.Instructions
 	}
+	a := x.inv.Session.Association
+	if a.IsDirectoryDiscussion() && a.Directory == protocol.DirectoryBot && a.Bot != nil {
+		for i := range x.inv.Turn.Roles.Profiles {
+			role := &x.inv.Turn.Roles.Profiles[i]
+			if role.ID == *a.Bot {
+				x.directoryBot = role
+				break
+			}
+		}
+	}
 	err = r.db.Read(x.ctx, func(db *sql.Conn) error {
 		var err error
 		x.childRole, err = store.ReadChildRole(x.ctx, db, x.inv.Run.Turn)
 		if err != nil {
 			return err
 		}
-		if x.childRole != nil {
+		if x.actingBot() != nil {
 			x.botMemoryScoped = x.inv.Turn.Config.Assistant != nil
 			if !x.botMemoryScoped {
 				x.botMemoryScoped, err = store.BotMemoryTurnScoped(x.ctx, db, x.inv.Run.Turn)
@@ -52,9 +62,9 @@ func (r *Runtime) captureResources(x *execution) error {
 	if err != nil {
 		return err
 	}
-	if x.childRole != nil {
-		x.rolePolicy = x.childRole.Instructions
-		for _, key := range x.childRole.Skills {
+	if role := x.actingBot(); role != nil {
+		x.rolePolicy = role.Instructions
+		for _, key := range role.Skills {
 			text, err := x.resources.Read(x.ctx, key, "SKILL.md")
 			if err != nil {
 				return err

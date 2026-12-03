@@ -383,9 +383,12 @@ func (a *App) tabClosable() bool {
 func (a *App) OpenConversationOn(node, id string) bool {
 	a.Page = ConversationPage
 	cv := a.Data.Find(id)
-	if id == "" || cv == nil || node != "" && cv.Node != node {
+	if id == "" || cv == nil || node != "" && cv.Node != node || cv.Directory != nil && cv.Offline {
 		if a.Hooks.OpenDraftOn != nil && !a.sampled() {
-			a.Hooks.OpenDraftOn(node)
+			if node == "" && cv != nil {
+				node = cv.Node
+			}
+			a.Hooks.OpenDraftOn(node, id)
 		} else {
 			a.Sidebar.NewChat()
 		}

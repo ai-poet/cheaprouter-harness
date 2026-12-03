@@ -271,7 +271,7 @@ func View(c *ui.Context, s *State) {
 				})
 			})
 		}
-		botRows(c, s)
+		directoryRows(c, s)
 		section(c, s, "unassigned", i18n.T(c, "sessions_unassigned"), &add{"workspace_new_session", s.NewChat}, func() {
 			ui.Column(c).Gap(rowGap).Children(func() {
 				s.limited(c, "unassigned", s.sessions(s.Data.Unassigned), func(cv *preview.Conversation) {

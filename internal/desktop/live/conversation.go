@@ -428,7 +428,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
 		r.App.Messages.CloseImages(cv.ID)
 		// An unadmitted draft can choose another execution host while offline.
-		return &composer.Context{Readonly: !unsentDraft(cv), SendBlocked: true, LocationLocked: r.draftSubmitted(cv), Interactions: cv.Waiting, Queue: cv.Queue, Projects: r.composerProjects(), Hosts: r.composerHosts(c)},
+		return &composer.Context{Readonly: !unsentDraft(cv), SendBlocked: true, LocationLocked: cv.Directory != nil || r.draftSubmitted(cv), Interactions: cv.Waiting, Queue: cv.Queue, Projects: r.composerProjects(), Hosts: r.composerHosts(c)},
 			&conversationActions{r: r, c: c, cv: cv, comp: comp}
 	} else if owner != r {
 		return owner.conversation(c, cv, comp)
@@ -506,7 +506,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 			r.composerRevisions[cv.ID] = s.Revision
 		} else {
 			comp.Model = ""
-			if saved := r.Preferences.Data.Composer; saved != nil {
+			if saved := r.Preferences.Data.Composer; saved != nil && cv.Directory == nil {
 				comp.Mode = modeChoice(saved.Mode)
 				comp.Permission = permissionChoice(saved.Permission)
 				applySaved := func(providerID protocol.ProviderID, modelID string, effort protocol.Effort, features map[string]string) bool {
@@ -543,7 +543,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		}
 		r.composerInitialized[cv.ID] = true
 	}
-	if comp.Model == "" {
+	if comp.Model == "" && !(cv.Directory != nil && unsentDraft(cv)) {
 		r.defaultComposer(comp)
 	}
 	if s, ok := r.session(cv.ID); ok && s.Revision != r.composerRevisions[cv.ID] && !r.composerSaving[cv.ID] {
@@ -567,6 +567,12 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		}
 	}
 	ctx.Models = r.offeredModels(cv.ID, ctx.Models)
+	if cv.Directory != nil {
+		ctx.FixedTeam = true
+		if unsentDraft(cv) {
+			ctx.DefaultModelLabel = i18n.T(c, "provider_model_default")
+		}
+	}
 	// A group switch or lane unbind may remove a draft's model. Do not rewrite an
 	// admitted conversation or a captured draft submission.
 	providerKey, oldModelID, _ := strings.Cut(comp.Model, "/")
@@ -604,7 +610,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	if unsentDraft(cv) {
 		ctx.Readonly = false
 		ctx.SendBlocked = !r.controller.Connected()
-		ctx.LocationLocked = r.draftSubmitted(cv)
+		ctx.LocationLocked = cv.Directory != nil || r.draftSubmitted(cv)
 	}
 	ctx.Hosts = r.composerHosts(c)
 	ctx.Projects = r.composerProjects()
@@ -614,7 +620,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		if s.Project != nil {
 			comp.Project = s.Project.String()
 		}
-		ctx.Readonly = ctx.Readonly || delegated(s)
+		ctx.Readonly = ctx.Readonly || delegated(s) || s.Archived && s.Association.IsDirectoryDiscussion()
 		for _, w := range snapshot.Worktrees {
 			if w.ID == s.Worktree {
 				comp.Worktree = w.Path
@@ -645,7 +651,9 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	// A new turn needs a configured model and no creation under way; the
 	// running reply's guidance uses that turn's.
 	outgoing := r.composerOutgoing[cv.ID]
-	ctx.SendBlocked = ctx.SendBlocked || !comp.Running && (err != nil || r.conversationCreating[cv.ID] || outgoing != nil && outgoing.transcript)
+	nodeChoosesModel := ctx.DefaultModelLabel != "" && comp.Model == ""
+	ctx.SendBlocked = ctx.SendBlocked || !comp.Running &&
+		(err != nil && !nodeChoosesModel || r.conversationCreating[cv.ID] || outgoing != nil && outgoing.transcript)
 	ctx.SelectModel = func() {
 		// The providers are those of the Node this conversation runs on.
 		root := r.localRuntime()
@@ -669,7 +677,9 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	r.projectWorkspaceComposer(cv, comp, ctx)
 	r.projectComposerFiles(cv, comp, ctx)
 	r.projectCommands(cv.ID, comp, &ctx.Activity)
-	r.projectTeamComposer(cv, comp, ctx, c.Locale())
+	if cv.Directory == nil {
+		r.projectTeamComposer(cv, comp, ctx, c.Locale())
+	}
 	r.projectChildComposer(cv, comp, ctx, c.Locale())
 	r.projectInteractionStates(cv, ctx, c.Locale())
 	r.projectPluginComposer(c, cv, comp, ctx)
@@ -1156,23 +1166,14 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 			return
 		}
 	}
-	config, revision, err := x.r.composerConfig(x.cv.ID, x.comp, m)
-	if err != nil {
-		x.r.discardUnsubmitted(x.cv.ID)
-		if _, exists := x.r.session(x.cv.ID); exists {
-			x.r.report(x.c, err, "session_changed")
-		} else {
-			providers := x.r.snapshot().Providers
-			if x.r.parent != nil {
-				providers = slices.Concat(providers, x.r.parent.snapshot().Providers)
-			}
-			logDraftModelRejection(m.Model, providers)
-			x.r.reportCreation(x.c, err)
-		}
-		return
-	}
-	x.r.rememberConfig(config, x.comp.Team)
 	if exists {
+		config, _, err := x.r.composerConfig(x.cv.ID, x.comp, m)
+		if err != nil {
+			x.r.discardUnsubmitted(x.cv.ID)
+			x.r.report(x.c, err, "session_changed")
+			return
+		}
+		x.r.rememberConfig(config, x.comp.Team)
 		submit := func(session protocol.Session) {
 			kind := "submit_turn"
 			var data any = protocol.CommandSubmitTurnPayload{Session: session.ID, ExpectedRevision: session.Revision, Message: input}
@@ -1195,17 +1196,27 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 		x.unavailable()
 		return
 	}
-	var project *protocol.ProjectID
-	if x.comp.Project != "" {
-		if id, err := protocol.ParseProjectID(x.comp.Project); err == nil {
-			project = &id
-		} else {
-			x.r.discardUnsubmitted(x.cv.ID)
-			x.unavailable()
-			return
+	command, err := x.r.draftCreationCommand(x.cv, x.comp, m)
+	if err != nil {
+		x.r.discardUnsubmitted(x.cv.ID)
+		if m.Model != "" {
+			providers := x.r.snapshot().Providers
+			if x.r.parent != nil {
+				providers = slices.Concat(providers, x.r.parent.snapshot().Providers)
+			}
+			logDraftModelRejection(m.Model, providers)
 		}
+		x.r.reportCreation(x.c, err)
+		return
 	}
-	command := x.r.creationCommand(project, x.r.draftWorktree(x.comp, project), config, revision)
+	switch input := command.Data.(type) {
+	case protocol.CommandCreateSessionPayload:
+		if input.Config != nil {
+			x.r.rememberConfig(*input.Config, x.comp.Team)
+		}
+	case protocol.CommandCreateSessionAtPayload:
+		x.r.rememberConfig(*input.Config, x.comp.Team)
+	}
 	ownerRuntime := x.r.creationOwner(command)
 	if !x.r.controller.Connected() || !ownerRuntime.controller.Connected() {
 		x.r.discardUnsubmitted(x.cv.ID)

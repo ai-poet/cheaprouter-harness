@@ -1361,6 +1361,8 @@ role_avatar_seed: Аватар %{seed}
 role_avatar_shuffle: Другие
 role_avatar_none: По умолчанию
 settings_bots: Боты
+directory_new_chat: Новый чат
+backup_open_archived: Открыть
 bots_empty: Ботов пока нет
 bot_from_template: Начать с шаблона
 bot_new: Новый бот

@@ -337,6 +337,9 @@ func sessionTeamCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID,
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
+	if session.Association.IsDirectoryDiscussion() && command.Kind != "set_session_member_model" {
+		return protocol.Output{}, nil, invalid("the directory recipient is fixed")
+	}
 	switch v := command.Data.(type) {
 	case *protocol.CommandSetSessionRolesPayload:
 		session.Roles, err = SelectSessionRoles(ctx, db, node, session.Roles, v.Roles)

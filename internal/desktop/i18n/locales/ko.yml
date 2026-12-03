@@ -1361,6 +1361,8 @@ role_avatar_seed: 아바타 %{seed}
 role_avatar_shuffle: 다른 아바타
 role_avatar_none: 기본 아바타
 settings_bots: 봇
+directory_new_chat: 새 채팅
+backup_open_archived: 열기
 bots_empty: 봇이 없습니다
 bot_from_template: 템플릿에서 시작
 bot_new: 새 봇

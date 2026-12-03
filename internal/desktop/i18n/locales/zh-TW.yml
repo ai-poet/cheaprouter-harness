@@ -1361,6 +1361,8 @@ role_avatar_seed: 頭像 %{seed}
 role_avatar_shuffle: 換一批
 role_avatar_none: 預設頭像
 settings_bots: Bot
+directory_new_chat: 新聊天
+backup_open_archived: 開啟
 bots_empty: 還沒有 Bot
 bot_from_template: 從範本開始
 bot_new: 新增 Bot

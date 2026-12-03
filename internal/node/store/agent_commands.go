@@ -46,7 +46,7 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 				return protocol.Output{}, nil, err
 			}
 		}
-		return createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: v.Project, Worktree: v.Worktree, Config: v.Config})
+		return createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: v.Project, Worktree: v.Worktree, Config: v.Config, Association: v.Association, ReuseExisting: v.ReuseExisting})
 	case "set_session_config":
 		v := request.Command.Data.(*protocol.CommandSetSessionConfigPayload)
 		session, err := checkedSession(ctx, db, v.Session, v.ExpectedRevision)

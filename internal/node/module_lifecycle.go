@@ -41,11 +41,16 @@ func registerModules(modules []moduleapi.Module) ([]registeredModule, error) {
 func (node *Node) openModuleServices() error {
 	for i := range node.registeredModules {
 		entry := &node.registeredModules[i]
-		provider, ok := node.modules.Modules[i].(moduleapi.ModuleServiceProvider)
-		if !ok {
+		var service moduleapi.ModuleService
+		var err error
+		switch provider := node.modules.Modules[i].(type) {
+		case moduleapi.DirectoryTurnServiceProvider:
+			service, err = provider.OpenDirectoryTurnService(node.ctx, node.profile.Ownership.Path, nodeModuleHost{node: node, moduleID: entry.id})
+		case moduleapi.ModuleServiceProvider:
+			service, err = provider.OpenModuleService(node.ctx, node.profile.Ownership.Path)
+		default:
 			continue
 		}
-		service, err := provider.OpenModuleService(node.ctx, node.profile.Ownership.Path)
 		if err != nil {
 			return fmt.Errorf("open native module %q: %w", entry.id, err)
 		}

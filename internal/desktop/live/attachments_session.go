@@ -45,21 +45,11 @@ func (x *conversationActions) ensureAttachmentSession(done func(*ui.Context, pro
 	if chosen := x.comp.Chosen(r.models()); chosen.Reasoning {
 		message.Effort = x.comp.EffortName(x.c, chosen)
 	}
-	config, revision, err := r.composerConfig(before, x.comp, message)
+	command, err := r.draftCreationCommand(x.cv, x.comp, message)
 	if err != nil {
 		done(x.c, protocol.Session{}, err)
 		return
 	}
-	var project *protocol.ProjectID
-	if x.comp.Project != "" {
-		id, err := protocol.ParseProjectID(x.comp.Project)
-		if err != nil {
-			done(x.c, protocol.Session{}, err)
-			return
-		}
-		project = &id
-	}
-	command := r.creationCommand(project, r.draftWorktree(x.comp, project), config, revision)
 	r.attachmentSessionWaiters[before] = []attachmentSessionWaiter{done}
 	r.conversationCreating[before] = true
 	r.executeCreation("create/"+before, command, func(c *ui.Context, out protocol.Output, err error) {
@@ -72,6 +62,10 @@ func (x *conversationActions) ensureAttachmentSession(done func(*ui.Context, pro
 			session, ok = detail[protocol.Session](out.Data)
 			if !ok {
 				err = fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result is unavailable")
+			} else if contact := x.cv.Directory; contact != nil && !contact.Matches(directoryContact(x.cv.Node, session.Association)) {
+				err = fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result does not match the directory contact")
+			} else if r.reusedDirectoryHasInput(x.cv, session) {
+				err = fileActionFault(protocol.ErrorCodeConflict, "the directory session already has unsent input")
 			}
 		}
 		if err == nil {
@@ -82,7 +76,7 @@ func (x *conversationActions) ensureAttachmentSession(done func(*ui.Context, pro
 			r.composerInitialized[x.cv.ID] = true
 			r.composerRevisions[x.cv.ID] = session.Revision
 			r.composerBases[x.comp] = session.Config
-			r.adoptForwarded(x.comp, session)
+			r.adoptCreatedConfig(x.comp, session)
 			key, _ := json.Marshal(session.Config)
 			r.composerObserved[x.cv.ID] = string(key)
 			r.project()
