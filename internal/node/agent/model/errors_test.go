@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -158,6 +159,35 @@ func TestClassifyHTTPRetryUsesOnlyTheDiagnostic(t *testing.T) {
 			throttled := test.kind == RateLimited
 			if failure.Kind != test.kind || failure.Retryable() != throttled || failure.ConcurrencyLimited() != throttled {
 				t.Fatalf("kind=%s retryable=%t concurrency limited=%t", failure.Kind, failure.Retryable(), failure.ConcurrencyLimited())
+			}
+		})
+	}
+}
+
+func TestHTTP503UpstreamRateLimitClassification(t *testing.T) {
+	for _, test := range []struct {
+		name, body, message string
+		status              int
+		kind                FailureKind
+	}{
+		{"structured", `{"error":{"message":"Gateway: Upstream rate limit exceeded, please retry later"}}`, "", 503, RateLimited},
+		{"JSON string", `"Upstream rate limit exceeded"`, "", 503, RateLimited},
+		{"plain text", `UPSTREAM RATE LIMIT EXCEEDED`, "", 503, RateLimited},
+		{"provider message", "", "Upstream rate limit exceeded", 503, RateLimited},
+		{"other status", `{"error":{"message":"Upstream rate limit exceeded"}}`, "", 502, Unavailable},
+		{"generic 503", `{"error":{"message":"Service unavailable"}}`, "", 503, Unavailable},
+		{"echoed request", `{"error":{"message":"Service unavailable"},"request":{"input":"Upstream rate limit exceeded"}}`, "", 503, Unavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			failure := Classify(&fantasy.ProviderError{
+				StatusCode: test.status, ResponseBody: []byte(test.body), Message: test.message,
+				ResponseHeaders: map[string]string{"Retry-After": "45"},
+			})
+			if failure.Kind != test.kind || !failure.Retryable() || failure.ConcurrencyLimited() {
+				t.Fatalf("kind=%s retryable=%t concurrency limited=%t", failure.Kind, failure.Retryable(), failure.ConcurrencyLimited())
+			}
+			if got := retryHint(failure, time.Time{}); got != 45*time.Second {
+				t.Fatalf("retry hint = %s, want 45s", got)
 			}
 		})
 	}

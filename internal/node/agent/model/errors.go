@@ -272,6 +272,14 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			f.Message += ": " + cause
 		}
 		concurrencyLimit := anyCode(codes, concurrencyLimitCodes...) || concurrencyLimitMessage(diagnostic)
+		upstreamRateLimit := false
+		if status == http.StatusServiceUnavailable {
+			rateDiagnostic := diagnostic
+			if len(provider.ResponseBody) == 0 {
+				rateDiagnostic = strings.ToLower(provider.Message)
+			}
+			upstreamRateLimit = strings.Contains(rateDiagnostic, "upstream rate limit exceeded")
+		}
 		switch {
 		case status >= 300 && status <= 399:
 			f.Kind = InvalidRequest
@@ -287,7 +295,7 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			f.Kind = Authentication
 			// A 403 that names a credential failure is not an account rotation.
 			f.forbidden = status == 403 && !invalidKey && !anyCode(codes, "authentication_error", "unauthorized", "AccessDeniedException")
-		case status == 429 || anyCode(codes, rateLimitCodes...) || concurrencyLimit:
+		case status == 429 || anyCode(codes, rateLimitCodes...) || concurrencyLimit || upstreamRateLimit:
 			f.Kind = RateLimited
 			f.concurrencyLimited = concurrencyLimit
 		// Bedrock reports stream exceptions by type after a 200 response.
