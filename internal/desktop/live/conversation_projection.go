@@ -134,6 +134,15 @@ func projectTranscript(state client.ConversationState, language string) ([]conve
 		return cmp.Compare(a.Sequence, b.Sequence)
 	})
 	owners := turnOwners(runs)
+	var participantInputs map[protocol.TurnID]conversation.Speaker
+	for _, run := range runs {
+		if run.InputSpeaker != nil {
+			if participantInputs == nil {
+				participantInputs = make(map[protocol.TurnID]conversation.Speaker)
+			}
+			participantInputs[run.Turn] = projectSpeaker(run.InputSpeaker)
+		}
+	}
 	pending := map[protocol.TurnID]bool{}
 	for _, p := range page.Queue.Items {
 		pending[p.Turn] = true
@@ -148,7 +157,10 @@ func projectTranscript(state client.ConversationState, language string) ([]conve
 		if r.Status == "continued" && r.Continuation != nil && !slices.ContainsFunc(page.Entries, func(e protocol.ConversationEntry) bool { return e.Turn == r.Turn && e.Author != "user" }) {
 			continue
 		}
-		t := conversation.Turn{ID: r.Turn.String(), Reply: conversation.Reply{Status: runStatus(r.Status), Notice: r.Notice}}
+		t := conversation.Turn{
+			ID: r.Turn.String(), InputSpeaker: participantInputs[r.Turn],
+			Reply: conversation.Reply{Status: runStatus(r.Status), Notice: r.Notice, Speaker: projectSpeaker(r.Speaker)},
+		}
 		if r.StartedMs != nil {
 			t.Sent = time.UnixMilli(*r.StartedMs)
 		}
@@ -216,7 +228,7 @@ func projectTranscript(state client.ConversationState, language string) ([]conve
 	}
 	// started is the background task each call started, by the call's row.
 	started := map[string]string{}
-	inputs := client.TranscriptInputs(page)
+	inputs := participantTranscriptInputs(page, owners)
 	type inputPosition struct {
 		turn     protocol.TurnID
 		sequence uint64
@@ -235,7 +247,7 @@ func projectTranscript(state client.ConversationState, language string) ([]conve
 			t.Segments = []conversation.Segment{{}}
 		}
 		for _, value := range values {
-			input := conversation.Input{ID: value.Turn.String(), User: value.Message.Text}
+			input := conversation.Input{ID: value.Turn.String(), User: value.Message.Text, Speaker: participantInputs[value.Turn]}
 			if value.TimestampMs != 0 {
 				input.Sent = time.UnixMilli(value.TimestampMs)
 			} else {
@@ -567,7 +579,7 @@ func projectTranscript(state client.ConversationState, language string) ([]conve
 		}) || slices.ContainsFunc(page.Entries, func(e protocol.ConversationEntry) bool { return e.Turn == item.Turn && e.Author == "user" }) {
 			continue
 		}
-		q := composer.Queued{ID: item.Turn.String(), Text: item.Preview, Revision: item.Revision, Notice: item.Notice, Compaction: item.Kind == "compaction", Guided: item.Guidance != nil}
+		q := composer.Queued{ID: item.Turn.String(), Text: item.Preview, Revision: item.Revision, Notice: item.Notice, Compaction: item.Kind == "compaction", Guided: item.Guidance != nil, NoEdit: externalInput(item.InputSpeaker)}
 		// A queued continuation is an automatic row named by its marker: its
 		// prompt is not a message to read, edit or send ahead.
 		if index := slices.IndexFunc(page.Runs, func(r protocol.ConversationRun) bool { return r.Turn == item.Turn && r.Continuation != nil }); index >= 0 {
@@ -580,6 +592,48 @@ func projectTranscript(state client.ConversationState, language string) ([]conve
 		queue = append(queue, q)
 	}
 	return turns, session, interactions, queue, clocks
+}
+
+func projectSpeaker(source *protocol.ConversationSpeaker) conversation.Speaker {
+	if source == nil {
+		return conversation.Speaker{}
+	}
+	return conversation.Speaker{Kind: source.Kind, ID: source.ID, Name: source.Name, Portrait: source.Portrait}
+}
+
+func externalInput(speaker *protocol.ConversationSpeaker) bool {
+	return speaker != nil && speaker.Kind != "user"
+}
+
+// The Client groups consumed inputs by the canonical execution. Desktop
+// draws a distinct reply speaker on its own row, so move only the inputs
+// of those runs to their displayed owner, without changing Client state.
+func participantTranscriptInputs(page protocol.ConversationPage, owners map[protocol.TurnID]protocol.TurnID) map[protocol.TurnID][]client.TranscriptInput {
+	inputs := client.TranscriptInputs(page)
+	var moved map[protocol.TurnID][]client.TranscriptInput
+	for owner, values := range inputs {
+		kept := values[:0]
+		for _, input := range values {
+			if row := owners[input.Turn]; row != owner {
+				if moved == nil {
+					moved = make(map[protocol.TurnID][]client.TranscriptInput)
+				}
+				moved[row] = append(moved[row], input)
+			} else {
+				kept = append(kept, input)
+			}
+		}
+		if len(kept) == 0 {
+			delete(inputs, owner)
+		} else {
+			inputs[owner] = kept
+		}
+	}
+	for row, values := range moved {
+		// The moved inputs belong to this row's own run and precede its guidance.
+		inputs[row] = append(values, inputs[row]...)
+	}
+	return inputs
 }
 
 // continuationMarker is the label a package declared for its continuation;
@@ -1291,16 +1345,29 @@ func projectSteps(p protocol.ConversationProgress) []conversation.Step {
 	return out
 }
 
-// turnOwners maps each run's turn to the turn it is drawn under: the turn it
-// joined when that turn is on the page, itself otherwise.
+// turnOwners maps each run's turn to the row it is drawn under. Joined
+// guidance shares the recipient's row, but a distinct reply speaker cannot.
 func turnOwners(runs []protocol.ConversationRun) map[protocol.TurnID]protocol.TurnID {
 	owners := make(map[protocol.TurnID]protocol.TurnID, len(runs))
+	var speakers map[protocol.TurnID]*protocol.ConversationSpeaker
 	for _, run := range runs {
 		owners[run.Turn] = run.Turn
+		if run.Speaker != nil {
+			if speakers == nil {
+				speakers = make(map[protocol.TurnID]*protocol.ConversationSpeaker)
+			}
+			speakers[run.Turn] = run.Speaker
+		}
 	}
 	for _, run := range runs {
 		if run.Joined == nil {
 			continue
+		}
+		if speaker := run.Speaker; speaker != nil {
+			recipient := speakers[*run.Joined]
+			if recipient == nil || recipient.Kind != speaker.Kind || recipient.ID != speaker.ID {
+				continue
+			}
 		}
 		if _, listed := owners[*run.Joined]; listed {
 			owners[run.Turn] = *run.Joined

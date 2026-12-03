@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/host"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
@@ -20,6 +21,19 @@ import (
 func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data {
 	owner := hex.EncodeToString(snapshot.Node[:])
 	d := &viewmodel.Data{Workspace: &viewmodel.Workspace{Hosts: []viewmodel.Host{{ID: owner, Name: "local_host_name", Platform: hostOS(runtime.GOOS), Local: true}}}}
+	roles := make(map[protocol.RoleID]conversation.Bot, len(snapshot.Roles))
+	for _, role := range snapshot.Roles {
+		bot := conversation.Bot{ID: role.ID.String(), Name: role.Name, Avatar: roleAvatar(role.Appearance)}
+		roles[role.ID] = bot
+		if !delegationPreset(role) {
+			d.Directory = append(d.Directory, viewmodel.DirectoryContact{Node: owner, Kind: protocol.DirectoryBot, ID: bot.ID, Name: bot.Name, Avatar: bot.Avatar})
+		}
+	}
+	teams := make(map[protocol.TeamID]string, len(snapshot.Teams))
+	for _, team := range snapshot.Teams {
+		teams[team.ID] = team.Name
+		d.Directory = append(d.Directory, viewmodel.DirectoryContact{Node: owner, Kind: protocol.DirectoryTeam, ID: team.ID.String(), Name: team.Name})
+	}
 	projects := map[protocol.ProjectID]*viewmodel.Project{}
 	var pinOrders []uint64
 	if prefs.Pins != nil {
@@ -51,6 +65,23 @@ func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data
 			continue
 		}
 		cv := &viewmodel.Conversation{Node: owner, ID: s.ID.String(), Title: s.Activity.Title, Archived: s.Archived, Created: int(s.CreationOrder), Revision: s.Revision, AttentionRevision: s.Activity.Attention.Revision}
+		cv.OwnerReview = s.Project == nil && s.Config.Assistant == nil && s.Association.IsOwnerReview()
+		if s.Association != nil && s.Association.Bot != nil {
+			if bot, ok := roles[*s.Association.Bot]; ok {
+				cv.Bot = &bot
+			}
+		}
+		if contact := directoryContact(owner, s.Association); contact != nil {
+			if contact.Kind == protocol.DirectoryBot && cv.Bot != nil {
+				contact.Name, contact.Avatar = cv.Bot.Name, cv.Bot.Avatar
+			} else if contact.Kind == protocol.DirectoryTeam {
+				contact.Name = teams[*s.Association.Team]
+			}
+			cv.Directory = contact
+			if cv.Title == "" {
+				cv.Title = contact.Name
+			}
+		}
 		if last := lastRun(s); last != nil {
 			cv.Updated = time.UnixMilli(*last)
 		}
@@ -128,6 +159,9 @@ func Notices(list []client.Notice) []*viewmodel.Notice {
 		}
 		if n.Session != nil {
 			v.Session = n.Session.String()
+		}
+		if n.Discussion != nil {
+			v.Session, v.Title, v.Bot = n.Discussion.Session.String(), n.Discussion.Title, n.Discussion.Bot
 		}
 		if n.Details != nil {
 			v.Details = n.Details

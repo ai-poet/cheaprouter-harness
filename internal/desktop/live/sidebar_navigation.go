@@ -13,6 +13,13 @@ import (
 
 func (r *Runtime) initSidebarNavigation() {
 	r.App.Sidebar.Actions.Overview = r.openProjectOverview
+	r.App.Sidebar.Actions.OpenDirectory = r.openDirectory
+	r.App.Sidebar.Actions.DirectoryOf = func(id string) *viewmodel.DirectoryContact {
+		if cv := r.App.Data.Find(id); cv != nil {
+			return cv.Directory
+		}
+		return nil
+	}
 	r.App.Sidebar.Actions.ProjectMenu = r.projectPluginMenu
 	r.App.Sidebar.Actions.OpenWorkspace = func(project *viewmodel.Project, session *viewmodel.Conversation) {
 		owner := session.Node
@@ -159,6 +166,7 @@ func (r *Runtime) openProjectOverviewAt(project *viewmodel.Project, selectedPath
 			done(ok)
 		})
 	}
+	actions.Tasks = root.projectTaskActions(project, selectedPath)
 	currentWorkspace()
 	root.App.OpenProject(project, actions)
 }

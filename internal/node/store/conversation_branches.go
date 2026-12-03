@@ -244,7 +244,7 @@ func replaceConversationTurn(ctx context.Context, db *sql.Conn, node, caller pro
 	if target.Kind != protocol.ConversationRunKindTask {
 		return protocol.Output{}, nil, invalid("only task turns can be edited")
 	}
-	if target.Notice {
+	if target.InputReadOnly() {
 		return protocol.Output{}, nil, invalid("notice turns cannot be edited")
 	}
 	if target.Joined != nil {

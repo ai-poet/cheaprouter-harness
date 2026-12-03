@@ -440,6 +440,11 @@ func TestControllerLoginExplicitRecoveryContinuesAfterCompletedTool(t *testing.T
 	}}
 	node.modelFactory = func(context.Context, model.Binding) (fantasy.LanguageModel, error) { return script, nil }
 	if err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+		// This fixture counts only the remote turn's own requests.
+		if _, err := db.ExecContext(ctx, `INSERT INTO configuration_cache(user,category,id,revision,digest,body)
+VALUES(?1,'personal:suggestions','default',2,'suggestion-fixture',?2)`, invocation.User.ID.String(), []byte(`{"revision":1,"enabled":false}`)); err != nil {
+			return err
+		}
 		run, err := store.ReadAgentRun(ctx, db, invocation.Run.Turn)
 		if err != nil {
 			return err

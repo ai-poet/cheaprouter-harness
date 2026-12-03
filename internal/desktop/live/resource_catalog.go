@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // The Node owns durable directory recovery. The window observes that same
@@ -174,6 +174,11 @@ func markOfflineConversation(cv *viewmodel.Conversation) {
 }
 
 func (r *Runtime) appendResourceDirectory(data *viewmodel.Data) {
+	appendPart := func(part *viewmodel.Data) {
+		data.Projects = append(data.Projects, part.Projects...)
+		data.Unassigned = append(data.Unassigned, part.Unassigned...)
+		data.Directory = append(data.Directory, part.Directory...)
+	}
 	seen := map[string]bool{}
 	if r.resourceCatalog != nil {
 		for _, source := range r.resourceCatalog.Sources {
@@ -193,8 +198,7 @@ func (r *Runtime) appendResourceDirectory(data *viewmodel.Data) {
 				connected = bound.controller.Connected()
 			}
 			part := resourceSidebar(source, snapshot, connected, r.Preferences.Data)
-			data.Projects = append(data.Projects, part.Projects...)
-			data.Unassigned = append(data.Unassigned, part.Unassigned...)
+			appendPart(part)
 		}
 	}
 	for id, bound := range r.bindings {
@@ -209,7 +213,6 @@ func (r *Runtime) appendResourceDirectory(data *viewmodel.Data) {
 		snapshot := bound.snapshot()
 		bound.projectAdmission(&snapshot)
 		part := resourceSidebar(protocol.ResourceSource{Node: snapshot.Node, Projects: snapshot.Projects, Worktrees: snapshot.Worktrees}, snapshot, bound.controller.Connected(), r.Preferences.Data)
-		data.Projects = append(data.Projects, part.Projects...)
-		data.Unassigned = append(data.Unassigned, part.Unassigned...)
+		appendPart(part)
 	}
 }

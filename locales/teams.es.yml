@@ -62,3 +62,15 @@ role_avatar: Avatar
 role_avatar_seed: Avatar %{seed}
 role_avatar_shuffle: Otros
 role_avatar_none: Predeterminado
+team_from_template: "Desde plantilla"
+team_lead_auto: "Primer miembro"
+team_member_model: "Modelo para %{name}"
+team_member_model_inherit: "Usar el modelo del bot"
+team_template_research_squad: "Grupo de investigación"
+team_template_research_squad_description: "Explora el código y consulta fuentes de apoyo."
+team_template_delivery_squad: "Grupo de entrega"
+team_template_delivery_squad_description: "Implementa un cambio, revísalo y prueba el resultado."
+team_template_bugfix_squad: "Grupo de corrección"
+team_template_bugfix_squad_description: "Identifica la causa de un error, corrígelo y verifica la solución."
+directory_new_chat: "Nuevo chat"
+backup_open_archived: "Abrir"

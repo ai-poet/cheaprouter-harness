@@ -109,7 +109,7 @@ func (r *Runtime) enrichQueue(cv *viewmodel.Conversation, queue protocol.Convers
 		// The strip leaves out the turns that started, so a row is found by
 		// its turn, not its place.
 		index := slices.IndexFunc(queue.Items, func(item protocol.ConversationPending) bool { return item.Turn.String() == cv.Queue[i].ID })
-		if index < 0 || cv.Queue[i].Notice || cv.Queue[i].Compaction {
+		if index < 0 || cv.Queue[i].Notice || cv.Queue[i].Compaction || cv.Queue[i].NoEdit {
 			continue
 		}
 		item := queue.Items[index]
@@ -122,6 +122,12 @@ func (r *Runtime) enrichQueue(cv *viewmodel.Conversation, queue protocol.Convers
 
 // saveQueued replaces the text of a queued message and keeps the rest of it.
 func (r *Runtime) saveQueued(item protocol.ConversationPending, text string, done func(bool)) {
+	if item.Notice || externalInput(item.InputSpeaker) {
+		if done != nil {
+			done(false)
+		}
+		return
+	}
 	r.readQueued(item, func(value protocol.ConversationQueuedMessage, ok bool) {
 		if ok {
 			value.Message.Text = text

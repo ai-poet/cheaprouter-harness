@@ -33,6 +33,33 @@ activity_waiting: Benötigt Aufmerksamkeit
 notification_unread: Ungelesen
 project_sessions_empty: Keine Sitzungen gefunden
 project_archived: Archiviert
+project_tasks: Aufgaben
+project_tasks_empty: Keine Aufgaben
+project_tasks_new: Neue Aufgabe
+project_tasks_title: Titel
+project_tasks_description: Beschreibung
+project_tasks_criteria: Abnahmekriterien (eins pro Zeile)
+project_tasks_dispatch: Zuweisen und starten
+project_tasks_recipient: Empfänger
+project_tasks_select_recipient: Bot oder Team auswählen
+project_tasks_bot: Bot
+project_tasks_team: Team
+project_tasks_mode: Arbeitsmodus
+project_tasks_worktree: Arbeitsbaum
+project_tasks_default_worktree: Projektstandard
+project_tasks_todo: Offen
+project_tasks_in_progress: In Arbeit
+project_tasks_needs_input: Eingabe erforderlich
+project_tasks_done: Erledigt
+project_tasks_failed: Fehlgeschlagen
+project_tasks_load_failed: Aufgaben konnten nicht geladen werden.
+project_tasks_created: Aufgabe erstellt.
+project_tasks_started: Aufgabe gestartet.
+project_tasks_changed: Aufgabe oder Einstellungen haben sich geändert. Bitte prüfen und erneut versuchen.
+project_tasks_check: Ergebnis prüfen
+project_tasks_uncertain: Ergebnis unbestätigt. Ursprüngliche Anfrage prüfen.
+project_tasks_unconfirmed: Ergebnis konnte nicht bestätigt werden. Vor einem erneuten Versuch die Aufgabenübersicht prüfen.
+project_tasks_more: Mehr laden
 settings_group_app: Anwendung
 settings_group_ai: AI
 settings_group_tools: Werkzeuge und Anschlüsse
@@ -139,6 +166,7 @@ turn_completed: Abgeschlossen
 turn_thinking: Denken
 tool_failed: Werkzeugausführung fehlgeschlagen
 approval_pending: Warten auf Genehmigung
+approval_discussion_source: 'Unterhaltung: %{session} · Bot: %{bot}'
 content_copied: Kopiert
 tool_copy: Kopieren
 tool_rows_earlier: '%{count} frühere Einträge anzeigen'
@@ -263,6 +291,8 @@ content_copy: Kopieren
 workspace_copy_title: Titel kopieren
 session_copy_id: Sitzungs-ID kopieren
 workspace_copy_path: Pfad kopieren
+conversation_participant_user: Benutzer
+conversation_participant_system: System
 conversation_export: Exportieren
 conversation_export_markdown: Markdown
 conversation_export_html: HTML
@@ -682,9 +712,12 @@ composer_effort_reset: Zurücksetzen
 composer_feature_description: Kann mehr kosten
 composer_feature_off: Aus
 composer_feature_fast: Schnell
+composer_feature_ultrafast: Ultraschnell
 composer_feature_fast_unsupported: Von diesem Modell nicht unterstützt
 composer_execution_model: Nur Modell
 composer_team_lead: Leitung
+composer_change_team: Team wechseln
+composer_dispatch_bot: An Bot senden
 composer_team_manage: Teams verwalten
 model_score_overall: Gesamt
 model_score_tested: 'Getestet: %{effort}'
@@ -725,7 +758,7 @@ reference_empty: Keine passenden Referenzen
 reference_host: Host
 reference_project: Projekt
 reference_worktree: Worktree
-reference_one_agent: Nur ein Unteragent pro Nachricht; den ausgewählten Unteragent zuerst entfernen
+reference_one_agent: Nur ein Agent oder Team pro Nachricht. Entferne zuerst den ausgewählten Empfänger.
 composer_commands: Anweisungen
 composer_command_review: Änderungen überprüfen
 composer_command_test: Tests ausführen
@@ -970,6 +1003,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: Meldungsanzeige
 settings_message_display_description: Der kompakte Modus verbirgt Argumente und gruppiert benachbarte Werkzeuge
 settings_message_text_size: Textgröße
+settings_prompt_suggestions: Anschlussvorschläge
+settings_prompt_suggestions_description: Nach einer abgeschlossenen Runde Anschlussfragen anfordern.
+settings_pinned_starters: Angeheftete Einstiege
+settings_pinned_starters_description: Eine Eingabe pro Zeile für die Willkommensseite eingeben.
+suggestion_settings_failed: Die Eingabeeinstellungen konnten nicht gespeichert werden.
+suggestion_settings_conflict: Die Eingabeeinstellungen wurden geändert. Prüfe sie und speichere erneut.
+suggestion_settings_unknown: Es ist unklar, ob die Eingabeeinstellungen gespeichert wurden.
+starter_template_assistant: Hilf mir, einen Plan zu erstellen.
+starter_template_explore: Zeig mir, wo ich in diesem Code anfangen soll.
+starter_template_research: Recherchiere dieses Thema und zitiere die aussagekräftigsten Quellen.
+starter_template_research_team: Finde den relevanten Code und die zugehörigen Belege.
+starter_template_delivery_team: Plane die Änderung und ihre Überprüfung.
+starter_template_bugfix_team: Hilf mir, diesen Fehler zu reproduzieren und zu untersuchen.
 settings_messages: Nachrichten
 settings_name: Name
 settings_notifications: Benachrichtigungen
@@ -1338,6 +1384,16 @@ team_duplicate: Duplizieren
 team_copy_name: '%{name} (Kopie)'
 team_create: Erstellen
 team_saved: Team gespeichert
+team_from_template: Aus Vorlage
+team_lead_auto: Erstes Mitglied
+team_member_model: Modell für %{name}
+team_member_model_inherit: Bot-Modell übernehmen
+team_template_research_squad: Recherchegruppe
+team_template_research_squad_description: Eine Codebasis erkunden und ergänzende Quellen untersuchen.
+team_template_delivery_squad: Entwicklungsgruppe
+team_template_delivery_squad_description: Eine Änderung umsetzen, prüfen und testen.
+team_template_bugfix_squad: Fehlerbehebungsgruppe
+team_template_bugfix_squad_description: Die Fehlerursache finden, den Fehler beheben und die Korrektur überprüfen.
 teams_role_edit: Rolle bearbeiten
 role_presets: Vorlagen
 role_id: Kennung
@@ -1350,6 +1406,39 @@ role_avatar: Avatar
 role_avatar_seed: Avatar %{seed}
 role_avatar_shuffle: Neu mischen
 role_avatar_none: Standard
+settings_bots: Bots
+directory_new_chat: Neuer Chat
+backup_open_archived: Öffnen
+bots_empty: Noch keine Bots
+bot_from_template: Mit einer Vorlage starten
+bot_new: Neuer Bot
+bot_edit: Bot bearbeiten
+bot_delete_prompt: Bot „%{name}“ löschen? Er wird aus den Teams entfernt, die ihn verwenden.
+bot_created: Bot erstellt
+bot_template_assistant: Assistent
+bot_template_assistant_description: Hilft bei Planung, Fragen und alltäglichen Aufgaben
+bot_template_explore: Erkundung
+bot_template_explore_description: Untersucht Code und meldet Ergebnisse mit genauen Pfaden
+bot_template_research: Recherche
+bot_template_research_description: Recherchiert öffentliche Quellen und belegt die Ergebnisse
+bot_avatar_more: Weitere Porträts
+bot_memory: Memory
+bot_notebook: Notebook
+bot_note_revision: 'Saved revision: %{revision}'
+bot_note_empty: No saved text.
+bot_note_refresh: Refresh
+bot_note_refresh_needed: Refresh before saving or restoring.
+bot_note_restore: Restore previous version
+bot_note_restore_prompt: Restore the previous notebook version for “%{name}”? This replaces the saved text.
+bot_note_saved_text: Current saved text
+bot_note_keep_draft: Keep draft on revision %{revision}
+bot_note_check: Check original request
+bot_note_read_failed: Could not read the notebook.
+bot_note_write_failed: Could not update the notebook.
+bot_note_conflict: The notebook changed. Refresh to review the saved version.
+bot_note_unknown: Could not confirm the notebook update.
+bot_note_saved: Notebook saved.
+bot_note_restored: Previous notebook version restored.
 market_plugin_details: Plugin-Details
 market_skill_details: Skill-Details
 market_theme_details: Theme-Details
@@ -1386,10 +1475,12 @@ market_category_entertainment: Unterhaltung
 market_plugins: Plugins
 market_skills: Skills
 market_themes: Designs
+market_bots: Bots
 market_kind: Marktplatztyp
 market_search_plugins: Plugins suchen
 market_search_skills: Skills suchen
 market_search_themes: Designs suchen
+market_search_bots: Bots suchen
 market_all: Alle
 market_installed_only: Nur installierte
 market_theme_current: Aktiv
@@ -1403,6 +1494,8 @@ market_skill_catalog_invalid_response: Ungültige Katalogantwort
 market_skill_catalog_timeout: Zeitüberschreitung bei der Kataloganfrage
 market_theme_apply: Anwenden
 market_no_themes: Keine passenden Designs
+market_no_bots: Keine passenden Bots
+market_bot_conflict: Der Bot wurde geändert. Prüfe den Katalog und versuche es erneut.
 market_theme_builtin: Integriert
 plugins_settings_title: Konfiguration des Plugins
 plugins_failed: Plugin-Operation fehlgeschlagen

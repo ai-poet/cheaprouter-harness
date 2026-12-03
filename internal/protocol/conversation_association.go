@@ -4,14 +4,48 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 )
 
-type ConversationAssociation struct {
-	Namespace string `json:"namespace"`
-	Kind      string `json:"kind"`
-	ID        string `json:"id"`
+const (
+	DirectoryNamespace = "sailry"
+	DirectoryBot       = "bot"
+	DirectoryTeam      = "team"
+)
+
+func NewBotDiscussion(id RoleID) *ConversationAssociation {
+	return &ConversationAssociation{Namespace: DirectoryNamespace, Kind: DirectoryBot, ID: id.String(), Bot: &id, RequestedDirectory: DirectoryBot}
 }
 
+func NewTeamDiscussion(id TeamID) *ConversationAssociation {
+	return &ConversationAssociation{Namespace: DirectoryNamespace, Kind: DirectoryTeam, ID: id.String(), Team: &id, RequestedDirectory: DirectoryTeam}
+}
+
+type ConversationAssociation struct {
+	Namespace string  `json:"namespace"`
+	Kind      string  `json:"kind"`
+	ID        string  `json:"id"`
+	Bot       *RoleID `json:"bot_id,omitempty"`
+	Team      *TeamID `json:"team_id,omitempty"`
+	// RequestedDirectory is a draft hint, not a Node-verified association.
+	RequestedDirectory string `json:"directory,omitempty"`
+	// Directory is bound by the Node. Only Session responses serialize it.
+	Directory string `json:"-"`
+}
+
+func (value *ConversationAssociation) IsDirectoryDiscussion() bool {
+	return value != nil && value.Directory != ""
+}
+
+// IsOwnerReview identifies a native review association without treating it as
+// a directory contact or conferring any access to the associated review.
+func (value *ConversationAssociation) IsOwnerReview() bool {
+	return value != nil && value.Namespace != "" && value.Namespace != "plugin" &&
+		!strings.HasPrefix(value.Namespace, "plugin:") &&
+		(value.Kind == "owner_approval" || value.Kind == "owner_pre_review") &&
+		strings.TrimSpace(value.ID) != "" && value.Bot == nil && value.Team == nil &&
+		!value.IsDirectoryDiscussion()
+}
 func DefaultConversationAssociation() ConversationAssociation {
 	return ConversationAssociation{
 		Namespace: "",

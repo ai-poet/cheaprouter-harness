@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 var backupMessages = Messages{"backup_saved", "backup_failed", "backup_conflict", "backup_unknown"}
@@ -391,6 +391,12 @@ func archivesDialog(c *ui.Context, m *Model) {
 						at = a.At.Format(time.DateOnly)
 					}
 					kit.Entry(c, a.ID, func() { kit.Record(c, a.Title, at) }, nil, func() {
+						if a.Directory && m.BackupActions != nil && m.BackupActions.OpenArchived != nil {
+							kit.TextAction(c.Key("open"), t("backup_open_archived"), false).OnClick(func() {
+								d.archives = false
+								m.BackupActions.OpenArchived(a.ID)
+							})
+						}
 						kit.TextActionBusy(c.Key("unarchive"), t("backup_unarchive"), m.Backup.Pending, m.Busy[BusyBackup+"unarchive/"+a.ID]).OnClick(func() {
 							if x := m.BackupActions; x != nil {
 								x.Unarchive(a.ID)

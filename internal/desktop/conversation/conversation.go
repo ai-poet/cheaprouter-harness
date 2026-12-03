@@ -357,7 +357,8 @@ func (s *State) turn(c *ui.Context, session string, i int, t *Turn, n int, sess 
 			key := fmt.Sprintf("%s-segment-%d", t.ID, index)
 			ui.Column(c.Key(key)).FillWidth().Gap(turnGap).Children(func() {
 				for inputIndex, input := range segment.Inputs {
-					message := Turn{ID: input.ID, User: input.User, Sent: input.Sent, Controls: t.Controls}
+					message := Turn{ID: input.ID, User: input.User, InputSpeaker: input.Speaker, Sent: input.Sent, Controls: t.Controls}
+					message.Reply.Notice = t.Reply.Notice
 					if message.ID == t.ID {
 						message.Editing = t.Editing
 					} else {
@@ -398,24 +399,45 @@ func (s *State) user(c *ui.Context, session string, t *Turn, q string, current i
 	}
 	col := ui.Column(c.Key("user")).Gap(8)
 	over := col.Hovered()
+	local := t.InputSpeaker.localInput()
 	col.Children(func() {
-		if t.Editing != nil {
+		participant(c, t.InputSpeaker, local)
+		if t.Editing != nil && t.editableInput() {
 			s.editor(c, session, t, actions)
 		} else if t.User != "" {
 			var hl []ui.Span
 			if marked {
 				hl = spans(t.User, q, current, theme.Of(c))
 			}
-			text := userMessage(c, t.User, hl, s.references[session][t.ID])
-			s.span(text, text.ID(), 9, 14)
+			refs := s.references[session][t.ID]
+			if local {
+				text := userMessage(c, t.User, hl, refs)
+				if t.editableInput() && !t.Controls.NoEdit {
+					text.ContextMenu(func(m *ui.Menu) {
+						// Keep the platform's selection commands alongside message Edit.
+						m.EditItems()
+						if m.Item(i18n.T(c, "message_edit")).Chosen() {
+							actions.Edit(t.ID)
+						}
+					})
+				}
+				s.span(text, text.ID(), 9, 14)
+			} else {
+				text := inputText(c, t.User, hl, refs).FontSize(textSize(c)).LineHeight(1.6)
+				s.span(text, text.ID(), 0, 0)
+			}
 		}
 		if len(t.Images) > 0 {
-			s.thumbnails(c, "user-images", t.Images, true)
+			s.thumbnails(c, "user-images", t.Images, local)
 		}
 		if len(t.Files) > 0 {
-			ui.Row(c).Justify(ui.End).Children(func() {
-				ui.Column(c).Width(bubbleMax).Children(func() { s.files(c, "user-files", t.Files, actions) })
-			})
+			if local {
+				ui.Row(c).Justify(ui.End).Children(func() {
+					ui.Column(c).Width(bubbleMax).Children(func() { s.files(c, "user-files", t.Files, actions) })
+				})
+			} else {
+				s.files(c, "user-files", t.Files, actions)
+			}
 		}
 		userFooter(c, t, over, actions)
 	})
@@ -428,16 +450,20 @@ func (s *State) user(c *ui.Context, session string, t *Turn, q string, current i
 func userMessage(c *ui.Context, text string, marks []ui.Span, references []Reference) ui.Element {
 	var b ui.Element
 	ui.Row(c).Justify(ui.End).Children(func() {
-		if len(references) > 0 {
-			b = referenceText(c, text, marks, references)
-		} else if marks != nil {
-			b = ui.RichText(c, marks...)
-		} else {
-			b = ui.Text(c, text)
-		}
+		b = inputText(c, text, marks, references)
 		bubble(c, b.FontSize(textSize(c)).LineHeight(1.6).Padding(9, 14).MaxWidth(bubbleMax))
 	})
 	return b
+}
+
+func inputText(c *ui.Context, text string, marks []ui.Span, references []Reference) ui.Element {
+	if len(references) > 0 {
+		return referenceText(c, text, marks, references)
+	}
+	if marks != nil {
+		return ui.RichText(c, marks...)
+	}
+	return ui.Text(c, text)
 }
 
 // bubble gives b the user message's look: the theme's colors, border, radius
@@ -545,6 +571,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 	col := ui.Column(c.Key("reply")).Gap(gap)
 	over := col.Hovered()
 	col.Children(func() {
+		participant(c, r.Speaker, false)
 		// The header: the status, its time, and the work region's trigger.
 		if latest || from > 0 {
 			ui.Column(c).Gap(8).Children(func() {

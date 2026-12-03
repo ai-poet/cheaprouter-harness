@@ -33,6 +33,33 @@ activity_waiting: 待处理
 notification_unread: 未读
 project_sessions_empty: 暂无会话
 project_archived: 归档
+project_tasks: 任务
+project_tasks_empty: 暂无任务
+project_tasks_new: 新建任务
+project_tasks_title: 标题
+project_tasks_description: 描述
+project_tasks_criteria: 验收标准（每行一项）
+project_tasks_dispatch: 派发
+project_tasks_recipient: 执行者
+project_tasks_select_recipient: 选择机器人或团队
+project_tasks_bot: 机器人
+project_tasks_team: 团队
+project_tasks_mode: 工作模式
+project_tasks_worktree: 工作树
+project_tasks_default_worktree: 项目默认
+project_tasks_todo: 待办
+project_tasks_in_progress: 进行中
+project_tasks_needs_input: 需要输入
+project_tasks_done: 已完成
+project_tasks_failed: 失败
+project_tasks_load_failed: 无法加载任务。
+project_tasks_created: 任务已创建。
+project_tasks_started: 任务已启动。
+project_tasks_changed: 任务或派发设置已更改，请检查后重试。
+project_tasks_check: 检查结果
+project_tasks_uncertain: 结果未确认，请检查原请求。
+project_tasks_unconfirmed: 无法确认结果，请先检查任务看板再重试。
+project_tasks_more: 加载更多
 settings_group_app: 应用
 settings_group_ai: AI
 settings_group_tools: 工具与连接
@@ -139,6 +166,7 @@ turn_completed: 已完成
 turn_thinking: 正在思考
 tool_failed: 工具执行失败
 approval_pending: 等待审批
+approval_discussion_source: 会话：%{session} · Bot：%{bot}
 content_copied: 已复制
 tool_copy: 复制
 tool_rows_earlier: 显示更早的 %{count} 项
@@ -263,6 +291,8 @@ content_copy: 复制
 workspace_copy_title: 复制标题
 session_copy_id: 复制会话 ID
 workspace_copy_path: 复制路径
+conversation_participant_user: 用户
+conversation_participant_system: 系统
 conversation_export: 导出
 conversation_export_markdown: Markdown
 conversation_export_html: HTML
@@ -682,9 +712,12 @@ composer_effort_reset: 恢复默认
 composer_feature_description: 可能额外计费
 composer_feature_off: 关闭
 composer_feature_fast: 快速
+composer_feature_ultrafast: 极速
 composer_feature_fast_unsupported: 当前模型不支持
 composer_execution_model: 单模型
 composer_team_lead: 组长
+composer_change_team: 切换团队
+composer_dispatch_bot: 派给 Bot
 composer_team_manage: 管理团队
 model_score_overall: 综合分
 model_score_tested: 实测 %{effort} 档
@@ -725,7 +758,7 @@ reference_empty: 没有匹配的引用
 reference_host: 主机
 reference_project: 项目
 reference_worktree: 工作树
-reference_one_agent: 一条消息只能引用一个子代理，请先移除已选子代理
+reference_one_agent: 每条消息只能选择一个代理或团队，请先移除已选接收方
 composer_commands: 指令
 composer_command_review: 审查变更
 composer_command_test: 运行测试
@@ -970,6 +1003,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: 消息显示
 settings_message_display_description: 简洁模式隐藏思考过程并合并相邻工具
 settings_message_text_size: 文字大小
+settings_prompt_suggestions: 后续建议
+settings_prompt_suggestions_description: 在轮次完成后请求后续提示建议。
+settings_pinned_starters: 固定启动语
+settings_pinned_starters_description: 每行填写一条提示，显示在会话欢迎页。
+suggestion_settings_failed: 无法保存提示设置。
+suggestion_settings_conflict: 提示设置已变更，请检查后重新保存。
+suggestion_settings_unknown: 无法确认提示设置是否已保存。
+starter_template_assistant: 帮我制定一个计划。
+starter_template_explore: 告诉我该从代码库的哪里入手。
+starter_template_research: 研究这个主题，并引用最有力的来源。
+starter_template_research_team: 梳理相关代码和佐证。
+starter_template_delivery_team: 规划这项变更和验证方法。
+starter_template_bugfix_team: 帮我复现并诊断这个问题。
 settings_messages: 消息
 settings_name: 名称
 settings_notifications: 通知
@@ -1338,6 +1384,16 @@ team_duplicate: 复制为新团队
 team_copy_name: '%{name} 副本'
 team_create: 创建
 team_saved: 团队已保存
+team_from_template: 从模板创建
+team_lead_auto: 第一位成员
+team_member_model: '%{name} 的模型'
+team_member_model_inherit: 沿用 Bot 模型
+team_template_research_squad: 调研组
+team_template_research_squad_description: 探索代码库并查找相关资料。
+team_template_delivery_squad: 交付组
+team_template_delivery_squad_description: 实现变更、审查变更并验证结果。
+team_template_bugfix_squad: 缺陷修复组
+team_template_bugfix_squad_description: 定位缺陷原因、修复并验证结果。
 teams_role_edit: 编辑角色
 role_presets: 预设
 role_id: 标识
@@ -1350,6 +1406,39 @@ role_avatar: 头像
 role_avatar_seed: 头像 %{seed}
 role_avatar_shuffle: 换一批
 role_avatar_none: 默认头像
+settings_bots: Bot
+directory_new_chat: 新聊天
+backup_open_archived: 打开
+bots_empty: 还没有 Bot
+bot_from_template: 从模板开始
+bot_new: 新建 Bot
+bot_edit: 编辑 Bot
+bot_delete_prompt: 删除 Bot“%{name}”？它也会从使用它的团队中移除。
+bot_created: 已创建 Bot
+bot_template_assistant: 助手
+bot_template_assistant_description: 协助规划、答疑和处理日常任务
+bot_template_explore: 探索
+bot_template_explore_description: 查阅代码库并报告发现，附上准确路径
+bot_template_research: 研究
+bot_template_research_description: 查阅公开来源并引用证据
+bot_avatar_more: 更多头像
+bot_memory: 记忆
+bot_notebook: 笔记本
+bot_note_revision: 已保存版本：%{revision}
+bot_note_empty: 还没有保存的内容。
+bot_note_refresh: 刷新
+bot_note_refresh_needed: 保存或还原前请先刷新。
+bot_note_restore: 还原上一版本
+bot_note_restore_prompt: 还原“%{name}”的上一版笔记？这将替换已保存的内容。
+bot_note_saved_text: 当前已保存内容
+bot_note_keep_draft: 在版本 %{revision} 上保留草稿
+bot_note_check: 查看原请求结果
+bot_note_read_failed: 无法读取笔记本。
+bot_note_write_failed: 无法更新笔记本。
+bot_note_conflict: 笔记本已变更。请刷新以查看已保存版本。
+bot_note_unknown: 无法确认笔记本是否已更新。
+bot_note_saved: 笔记本已保存。
+bot_note_restored: 笔记本已还原到上一版本。
 market_plugin_details: 插件详情
 market_skill_details: 技能详情
 market_theme_details: 主题详情
@@ -1386,10 +1475,12 @@ market_category_entertainment: 娱乐
 market_plugins: 插件
 market_skills: 技能
 market_themes: 主题
+market_bots: Bot
 market_kind: 市场类型
 market_search_plugins: 搜索插件
 market_search_skills: 搜索技能
 market_search_themes: 搜索主题
+market_search_bots: 搜索 Bot
 market_all: 全部
 market_installed_only: 只看已安装
 market_theme_current: 使用中
@@ -1403,6 +1494,8 @@ market_skill_catalog_invalid_response: 技能目录响应格式无效
 market_skill_catalog_timeout: 技能目录请求超时
 market_theme_apply: 应用
 market_no_themes: 暂无匹配主题
+market_no_bots: 没有匹配的 Bot
+market_bot_conflict: Bot 已变更，请查看目录后重试。
 market_theme_builtin: 内置
 plugins_settings_title: 插件配置
 plugins_failed: 插件操作失败

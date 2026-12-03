@@ -362,3 +362,11 @@ set_session_roles
 set_session_team
 set_session_member_model
 queue_turn
+read_bot_memory
+save_bot_memory
+undo_bot_memory
+read_role_skills
+put_role_skill
+remove_role_skill
+install_team_template
+install_bot_template

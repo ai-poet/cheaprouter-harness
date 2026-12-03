@@ -143,6 +143,8 @@ func (value CredentialRef) MarshalJSON() ([]byte, error) {
 }
 
 type SessionConfig struct {
+	// Silent suppresses automatic turn notifications and unread marks.
+	Silent     bool                                  `json:"silent,omitempty"`
 	Assistant  *PluginConversationBinding            `json:"assistant,omitempty"`
 	Resource   *ConnectionResource                   `json:"resource,omitempty"`
 	Provider   ProviderID                            `json:"provider"`
@@ -219,19 +221,22 @@ func (value Defaults) MarshalJSON() ([]byte, error) {
 }
 
 type Session struct {
-	ID            SessionID                `json:"id"`
-	Association   *ConversationAssociation `json:"association,omitempty"`
-	CreationOrder uint64                   `json:"creation_order"`
-	Archived      bool                     `json:"archived"`
-	Activity      ActivitySummary          `json:"activity"`
-	Project       *ProjectID               `json:"project"`
-	Worktree      WorktreeID               `json:"worktree"`
-	Revision      uint64                   `json:"revision"`
-	Config        SessionConfig            `json:"config"`
-	Roles         RoleSnapshot             `json:"roles"`
-	Profile       *SessionProfile          `json:"profile,omitempty"`
-	Fork          *ConversationFork        `json:"fork,omitempty"`
-	Delegation    **Delegation             `json:"delegation,omitempty"`
+	ID          SessionID                `json:"id"`
+	Association *ConversationAssociation `json:"association,omitempty"`
+	// VerifiedDirectory is the wire form of Association.Directory. It is
+	// consumed on decode and does not belong to association requests.
+	VerifiedDirectory string            `json:"verified_directory,omitempty"`
+	CreationOrder     uint64            `json:"creation_order"`
+	Archived          bool              `json:"archived"`
+	Activity          ActivitySummary   `json:"activity"`
+	Project           *ProjectID        `json:"project"`
+	Worktree          WorktreeID        `json:"worktree"`
+	Revision          uint64            `json:"revision"`
+	Config            SessionConfig     `json:"config"`
+	Roles             RoleSnapshot      `json:"roles"`
+	Profile           *SessionProfile   `json:"profile,omitempty"`
+	Fork              *ConversationFork `json:"fork,omitempty"`
+	Delegation        **Delegation      `json:"delegation,omitempty"`
 }
 
 func DefaultSession() Session {
@@ -255,17 +260,23 @@ func (value *Session) UnmarshalJSON(data []byte) error { return Decode(data, val
 func (value *Session) DecodeJSON(decoder *Decoder) error {
 	type plain Session
 	decoded := plain{}
-	decoded.Association = nil
-	decoded.CreationOrder = 0
 	if err := decoder.Object(&decoded, []string{"id", "archived", "activity", "worktree", "revision", "config", "roles"}, false); err != nil {
 		return err
 	}
 	*value = Session(decoded)
+	if value.Association != nil {
+		value.Association.Directory = decoded.VerifiedDirectory
+	}
+	value.VerifiedDirectory = ""
 	return nil
 }
 func (value Session) MarshalJSON() ([]byte, error) {
 	type plain Session
 	encoded := plain(value)
+	encoded.VerifiedDirectory = ""
+	if value.Association != nil {
+		encoded.VerifiedDirectory = value.Association.Directory
+	}
 	return json.Marshal(encoded)
 }
 
@@ -356,15 +367,17 @@ func (value SessionProfile) MarshalJSON() ([]byte, error) {
 }
 
 type SessionImport struct {
-	Source          NodeID               `json:"source"`
-	Project         *ProjectID           `json:"project"`
-	Worktree        *WorktreeID          `json:"worktree"`
-	Config          SessionConfig        `json:"config"`
-	Provider        ConversationProvider `json:"provider"`
-	Secret          *Secret              `json:"secret"`
-	ExpiresAtMs     *uint64              `json:"expires_at_ms"`
-	Roles           RoleSnapshot         `json:"roles"`
-	RoleCredentials []RoleProviderSecret `json:"role_credentials"`
+	Association     *ConversationAssociation `json:"association,omitempty"`
+	ReuseExisting   bool                     `json:"reuse_existing,omitempty"`
+	Source          NodeID                   `json:"source"`
+	Project         *ProjectID               `json:"project"`
+	Worktree        *WorktreeID              `json:"worktree"`
+	Config          SessionConfig            `json:"config"`
+	Provider        ConversationProvider     `json:"provider"`
+	Secret          *Secret                  `json:"secret"`
+	ExpiresAtMs     *uint64                  `json:"expires_at_ms"`
+	Roles           RoleSnapshot             `json:"roles"`
+	RoleCredentials []RoleProviderSecret     `json:"role_credentials"`
 }
 
 func DefaultSessionImport() SessionImport {
@@ -426,14 +439,16 @@ func (value TurnSummary) MarshalJSON() ([]byte, error) {
 }
 
 type QueuedTurn struct {
-	ID       TurnID              `json:"id"`
-	Kind     ConversationRunKind `json:"kind"`
-	Session  SessionID           `json:"session"`
-	Request  RequestID           `json:"request"`
-	Revision uint64              `json:"revision"`
-	Config   SessionConfig       `json:"config"`
-	Roles    RoleSnapshot        `json:"roles"`
-	Plugins  []PluginReference   `json:"plugins"`
+	InputSpeaker *ConversationSpeaker `json:"input_speaker,omitempty"`
+	Speaker      *ConversationSpeaker `json:"speaker,omitempty"`
+	ID           TurnID               `json:"id"`
+	Kind         ConversationRunKind  `json:"kind"`
+	Session      SessionID            `json:"session"`
+	Request      RequestID            `json:"request"`
+	Revision     uint64               `json:"revision"`
+	Config       SessionConfig        `json:"config"`
+	Roles        RoleSnapshot         `json:"roles"`
+	Plugins      []PluginReference    `json:"plugins"`
 }
 
 func DefaultQueuedTurn() QueuedTurn {

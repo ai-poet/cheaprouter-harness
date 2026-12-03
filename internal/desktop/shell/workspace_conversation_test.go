@@ -24,7 +24,7 @@ func TestWorkspaceConversationHostActionUsesCapturedNode(t *testing.T) {
 	}
 
 	var fallbackNode string
-	a.Hooks.OpenDraftOn = func(node string) { fallbackNode = node }
+	a.Hooks.OpenDraftOn = func(node, _ string) { fallbackNode = node }
 	open(local.ID)
 	if fallbackNode != remote.Node || a.FocusedConversation() == local.ID {
 		t.Fatal("the host action lost its captured Node or opened a session on the wrong Node")

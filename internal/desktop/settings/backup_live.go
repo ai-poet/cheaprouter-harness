@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // BackupRecord is one stored backup and the copies it can be restored from.
@@ -61,6 +61,7 @@ type BackupActions struct {
 	// Desktop's own Node.
 	Restart           func(target string)
 	Restartable       bool
+	OpenArchived      func(id string)
 	Unarchive, Delete func(id string)
 	ArchiveAll        func()
 	DeleteAll         func()

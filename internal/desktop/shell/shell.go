@@ -334,6 +334,14 @@ func (a *App) Composer(id string) *composer.State {
 // View builds the window.
 func (a *App) View(c *ui.Context) {
 	defer a.updateFileSaveMenu(c)
+	defer func() {
+		if state := a.overview; state != nil {
+			if !state.tasks.shown || a.Page != ProjectPage || state.tab != projectTaskTab {
+				state.tasks.hide()
+			}
+			state.tasks.shown = false
+		}
+	}()
 	kit.BindDiffSplit(c, &a.DiffSplit)
 	panel.BindListShare(c, &a.ListShare)
 	kit.SetPreferences(c, kit.Preferences{ToastSeconds: uint64(settings.ToastSeconds[min(max(a.Settings.Toast, 0), len(settings.ToastSeconds)-1)]), MessageTextSize: uint8(a.Settings.TextSize)})
@@ -858,7 +866,7 @@ func (a *App) conversation(c *ui.Context, cv *preview.Conversation, focus ui.Han
 	if len(cv.Turns) == 0 && !cv.Session.Loading && cv.Session.Connection == conversation.Connected {
 		// A new session welcomes with the theme's hero and the mode
 		// cards, whose prompts go to the composer as drafts.
-		conversation.Welcome(c, a.Messages, func() {
+		conversation.Welcome(c, a.Messages, cv.Bot, func() {
 			composer.View(c, comp, ctx, act)
 		}, func(prompt string) { comp.Draft = prompt })
 		return

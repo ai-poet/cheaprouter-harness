@@ -4,12 +4,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 // Code and diffs are MyGo's editor: editor.View for code and text
@@ -119,14 +119,23 @@ type CodeOptions struct {
 	// Fill makes the view as high as box and scroll its own lines, so the
 	// editor's find bar stays at its top: a file's preview.
 	Fill bool
+	// KeepTrailingBreaks keeps trailing line breaks in read-only text.
+	KeepTrailingBreaks bool
+}
+
+// CodePane keeps a bounded editor with its own scrolling, for sources that
+// appear inside a larger scroll surface.
+func CodePane(c *ui.Context, text string, height float32, o CodeOptions) ui.Element {
+	o.Fill = true
+	return Code(c, ui.Column(c).Height(height).Clip(), text, o)
 }
 
 // Code is an editor of text, read-only unless Editable, as high as its
 // lines, inside box:
 // it highlights by Language and keeps its editor while box stays.
-// Trailing line breaks are left out, so no empty last line shows.
+// Read-only previews omit trailing line breaks unless KeepTrailingBreaks is set.
 func Code(c *ui.Context, box ui.Element, text string, o CodeOptions) ui.Element {
-	if o.Changed == nil {
+	if o.Changed == nil && !o.KeepTrailingBreaks {
 		text = strings.TrimRight(text, "\r\n")
 	}
 	v := ui.Local(box, codeView{}, func() codeView {
@@ -153,6 +162,7 @@ func Code(c *ui.Context, box ui.Element, text string, o CodeOptions) ui.Element 
 		look = lookTint
 	}
 	v.st.Theme = codeTheme(c, look)
+	v.st.ReadOnly = !o.Editable
 	if o.Bind != nil {
 		o.Bind(v.st)
 	}

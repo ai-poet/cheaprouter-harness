@@ -28,11 +28,14 @@ type ProjectActions struct {
 	NewTerminal func(*viewmodel.Project)
 	// Controls draws the controls packages add to the page, after its own.
 	Controls func(*ui.Context)
+	Tasks    *ProjectTaskActions
 }
 
 // ProjectTerminal is a running terminal in one of a project's worktrees, the
 // sidebar's row of it.
 type ProjectTerminal = sidebar.Terminal
+
+const projectTaskTab = 2
 
 type projectOverview struct {
 	node, project string
@@ -43,11 +46,15 @@ type projectOverview struct {
 	initialize    bool
 	repositories  []string
 	actions       ProjectActions
+	tasks         projectTaskBoard
 }
 
 func (a *App) OpenProject(project *viewmodel.Project, actions ProjectActions) {
 	if project == nil {
 		return
+	}
+	if a.overview != nil {
+		a.overview.tasks.hide()
 	}
 	a.overview = &projectOverview{node: project.Host, project: project.ID, actions: actions}
 	a.Host = project.Host
@@ -159,19 +166,30 @@ func (a *App) projectView(c *ui.Context) {
 		})
 	})
 	state.initializeDialog(c)
+	if state.tab == projectTaskTab && state.actions.Tasks != nil && !project.Offline {
+		state.tasks.dialog(c.Key("project-task-dialog").Key(state), state.actions.Tasks, project)
+	}
 }
 
-// projectRecordsView is the project's active or archived sessions, searched
-// in the list Settings pages use (kit.List: the filled
-// card, rows apart by hairlines, the empty state inside it).
+// projectRecordsView shows the searchable sessions or the local project board.
 func (a *App) projectRecordsView(c *ui.Context, project *viewmodel.Project, state *projectOverview) {
 	ui.Column(c.Key("project-records")).FillWidth().Gap(12).Padding(16, 0, 0, 0).Children(func() {
 		ui.Row(c.Key("toolbar")).Gap(16).Wrap().Children(func() {
-			kit.Segmented(c, "tabs", &state.tab, []string{i18n.T(c, "workspace_sessions"), i18n.T(c, "project_archived")}, kit.SegmentedProps{})
+			tabs := []string{i18n.T(c, "workspace_sessions"), i18n.T(c, "project_archived")}
+			if state.actions.Tasks != nil {
+				tabs = append(tabs, i18n.T(c, "project_tasks"))
+			}
+			kit.Segmented(c, "tabs", &state.tab, tabs, kit.SegmentedProps{})
 			ui.Spacer(c)
-			label := i18n.T(c, "search")
-			ui.SearchField(c.Key("search"), &state.search).Placeholder(label).Label(label).Width(240).MinWidth(0)
+			if state.tab != projectTaskTab {
+				label := i18n.T(c, "search")
+				ui.SearchField(c.Key("search"), &state.search).Placeholder(label).Label(label).Width(240).MinWidth(0)
+			}
 		})
+		if state.tab == projectTaskTab && state.actions.Tasks != nil {
+			state.tasks.view(c.Key("board"), state.actions.Tasks, project)
+			return
+		}
 		query := strings.ToLower(strings.TrimSpace(state.search))
 		matches := func(title, path string) bool {
 			return query == "" || strings.Contains(strings.ToLower(title), query) || strings.Contains(strings.ToLower(path), query)

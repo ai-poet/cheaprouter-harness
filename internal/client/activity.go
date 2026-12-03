@@ -73,6 +73,7 @@ type Notice struct {
 	Session          *protocol.SessionID                `json:"session"`
 	TimestampMs      *int64                             `json:"timestamp_ms"`
 	Details          *protocol.NotificationDetails      `json:"details"`
+	Discussion       *DiscussionApproval                `json:"-"`
 }
 
 func (notice Notice) MarshalJSON() ([]byte, error) {
@@ -160,6 +161,7 @@ func (feed *activityFeed) observe(snapshot protocol.Snapshot) {
 		if existing >= 0 {
 			feed.notices[existing].Read, feed.notices[existing].Details = entry.Read, entry.Content.Details
 			applyNotificationDetails(&feed.notices[existing], entry)
+			applyDiscussionNotice(&feed.notices[existing], snapshot.Sessions)
 			continue
 		}
 		notice := Notice{ID: id, Title: entry.Content.Title, Message: entry.Content.Message,
@@ -174,6 +176,7 @@ func (feed *activityFeed) observe(snapshot protocol.Snapshot) {
 			}
 		}
 		applyNotificationDetails(&notice, entry)
+		applyDiscussionNotice(&notice, snapshot.Sessions)
 		if notice.Project == nil && notice.Worktree != nil {
 			for _, worktree := range snapshot.Worktrees {
 				if worktree.ID == *notice.Worktree {
@@ -202,25 +205,30 @@ func (feed *activityFeed) observe(snapshot protocol.Snapshot) {
 		if sameAttention(previous, activity) || previous.Run != nil && previous.Run.Sequence > activity.Run.Sequence {
 			continue
 		}
-		if activity.Run.Status != protocol.ConversationStatusRunning || activity.Waiting == nil {
+		if activity.Run.Status != protocol.ConversationStatusRunning || activity.Waiting == nil || activity.Run.Silent {
 			continue
 		}
 		kind := "input"
 		if *activity.Waiting == protocol.ActivityWaitingApproval {
 			kind = "approval"
 		}
+		discussion, botApproval := discussionApproval(session)
+		botApproval = botApproval && kind == "approval"
 		// The Node already told this wait durably; one notice per wait.
 		if slices.ContainsFunc(feed.notices, func(notice Notice) bool {
 			if notice.ID.Target.Kind != "notification" || notice.Kind != kind || notice.Session == nil || *notice.Session != session.ID || notice.Details == nil {
 				return false
 			}
 			task, err := payload[protocol.NotificationDetailsTask](notice.Details.Data)
-			return err == nil && task.FinishedMs == nil
+			return err == nil && task.FinishedMs == nil && (!botApproval || task.Turn == discussion.Turn)
 		}) {
 			continue
 		}
 		notice := Notice{ID: NoticeID{Node: snapshot.Node, Cursor: snapshot.Cursor, Target: NoticeTarget{Kind: "session", Session: session.ID}},
 			Project: session.Project, Worktree: &session.Worktree, Title: activity.Title, Kind: kind, Session: &session.ID}
+		if botApproval {
+			notice.Discussion = &discussion
+		}
 		feed.notices = append([]Notice{notice}, feed.notices...)
 	}
 	for id := range feed.sessions {
@@ -237,6 +245,25 @@ func (feed *activityFeed) observe(snapshot protocol.Snapshot) {
 		return attention > protocol.NotificationLimit
 	})
 	feed.primed = true
+}
+
+func applyDiscussionNotice(notice *Notice, sessions []protocol.Session) {
+	if notice.Kind != "approval" || notice.Session == nil || notice.Details == nil {
+		return
+	}
+	task, err := payload[protocol.NotificationDetailsTask](notice.Details.Data)
+	if err != nil || task.FinishedMs != nil {
+		return
+	}
+	// The durable notice can arrive just before its waiting activity event.
+	for _, session := range sessions {
+		if session.ID == *notice.Session {
+			if wait, ok := discussionApproval(session); ok && task.Turn == wait.Turn {
+				notice.Discussion = &wait
+			}
+			return
+		}
+	}
 }
 
 func applyNotificationDetails(notice *Notice, entry protocol.NotificationNotice) {

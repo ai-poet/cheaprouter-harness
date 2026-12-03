@@ -91,16 +91,16 @@ func teamCatalog(snapshot protocol.Snapshot, roles protocol.RoleSnapshot) []comp
 	all := composer.Team{ID: defaultTeamID, Name: i18n.In("en", "team_default")}
 	for _, role := range snapshot.Roles {
 		_, overridden := roles.Models[role.ID]
-		all.Members = append(all.Members, composer.Member{ID: role.ID.String(), Name: role.Name, Overridden: overridden, Avatar: roleAvatar(role.Appearance)})
+		all.Members = append(all.Members, composerMember(role, overridden))
 	}
 	result := []composer.Team{all}
 	for _, team := range snapshot.Teams {
-		view := composer.Team{ID: team.ID.String(), Name: team.Name, Avatar: teamAvatar(team.Appearance)}
+		view := composer.Team{ID: team.ID.String(), Name: team.Name, Description: team.Description, Avatar: teamAvatar(team.Appearance)}
 		for _, id := range team.Members {
 			for _, role := range snapshot.Roles {
 				if role.ID == id {
 					_, overridden := roles.Models[id]
-					view.Members = append(view.Members, composer.Member{ID: id.String(), Name: role.Name, Overridden: overridden, Avatar: roleAvatar(role.Appearance)})
+					view.Members = append(view.Members, composerMember(role, overridden))
 					break
 				}
 			}
@@ -117,7 +117,7 @@ func teamCatalog(snapshot protocol.Snapshot, roles protocol.RoleSnapshot) []comp
 		result[index].Members = nil
 		for _, role := range roles.Profiles {
 			_, overridden := roles.Models[role.ID]
-			result[index].Members = append(result[index].Members, composer.Member{ID: role.ID.String(), Name: role.Name, Overridden: overridden, Avatar: roleAvatar(role.Appearance)})
+			result[index].Members = append(result[index].Members, composerMember(role, overridden))
 		}
 	}
 	return result
@@ -169,13 +169,17 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 	ctx.Teams = teamCatalog(snapshot, session.Roles)
 	r.teams.locale = language
 	ctx.Teams[0].Name = i18n.In(language, "team_default")
+	fixed := cv.Directory != nil && cv.Directory.Kind == protocol.DirectoryTeam
+	if fixed && !slices.ContainsFunc(ctx.Teams, func(t composer.Team) bool { return t.ID == cv.Directory.ID }) {
+		ctx.Teams = append(ctx.Teams, composer.Team{ID: cv.Directory.ID, Name: cv.Directory.Name, Avatar: cv.Directory.Avatar})
+	}
 	state := r.teams.composers[cv.ID]
 	if state == nil {
 		state = &teamComposer{composer: comp, members: map[string]*composer.MemberModel{}}
 		r.teams.composers[cv.ID] = state
 		if exists {
 			r.applyTeamComposer(comp, session, ctx.Models)
-		} else {
+		} else if !fixed {
 			// A new conversation starts as the last message was sent: with
 			// that team while it exists, else with one model, as a new
 			// profile does.
@@ -198,8 +202,30 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 		}
 		state.revision = session.Revision
 	}
+	if fixed {
+		comp.Team = cv.Directory.ID
+		for _, team := range ctx.Teams {
+			if team.ID == comp.Team {
+				lead := session.Roles.Lead
+				if !exists {
+					for _, entry := range snapshot.Teams {
+						if entry.ID.String() == comp.Team {
+							lead = entry.EffectiveLead()
+							break
+						}
+					}
+				}
+				preferred := ""
+				if lead != nil {
+					preferred = lead.String()
+				}
+				comp.SelectInitialMember(team, preferred)
+				break
+			}
+		}
+	}
 	comp.SelectTeam = func(id string) bool {
-		if ctx.Readonly || state.saving || state.pending != nil || r.composerSaving[cv.ID] {
+		if fixed || ctx.Readonly || state.saving || state.pending != nil || r.composerSaving[cv.ID] {
 			return false
 		}
 		changed := id != comp.Team || exists && teamCatalogChanged(id, snapshot, session.Roles)
@@ -231,21 +257,39 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 	if state.members == nil {
 		state.members = map[string]*composer.MemberModel{}
 	}
+	profiles := snapshot.Roles
+	roles := protocol.DefaultRoleSnapshot()
+	var catalog *protocol.TeamProfile
+	if exists && !state.selecting && selectedTeam(session.Roles) == comp.Team {
+		profiles, roles = session.Roles.Profiles, session.Roles
+	} else if i := slices.IndexFunc(snapshot.Teams, func(team protocol.TeamProfile) bool {
+		return team.ID.String() == comp.Team
+	}); i >= 0 {
+		catalog = &snapshot.Teams[i]
+	}
 	members := map[string]bool{}
 	for _, team := range ctx.Teams {
 		if team.ID == comp.Team {
+			baseComposer := comp
+			if fixed && comp.Model == "" {
+				baseComposer = directoryModelBase(comp, snapshot.Defaults.Config, ctx.Models)
+			}
 			for _, member := range team.Members {
 				members[member.ID] = true
-				profiles := snapshot.Roles
-				roles := protocol.DefaultRoleSnapshot()
-				if exists && !state.selecting && selectedTeam(session.Roles) == comp.Team {
-					profiles, roles = session.Roles.Profiles, session.Roles
-				}
 				for _, role := range profiles {
 					if role.ID.String() != member.ID {
 						continue
 					}
-					base := memberChoice(comp, role, roles, ctx.Models)
+					if catalog != nil {
+						// The Node applies this catalog default when it captures
+						// the team, so it is not a per-session override to send.
+						if model, ok := catalog.MemberModels[role.ID]; ok {
+							role.Model = &model
+						} else if role.Model == nil && fixed {
+							role.Model = catalog.Model
+						}
+					}
+					base := memberChoice(baseComposer, role, roles, ctx.Models)
 					choice := comp.MemberModels[member.ID]
 					if choice == nil || !choice.Overridden || reflect.DeepEqual(choice, state.members[member.ID]) {
 						comp.MemberModels[member.ID] = base
@@ -315,6 +359,10 @@ func selectedMemberModels(comp *composer.State, models []composer.Model, roles p
 
 // withComposerTeam serializes exact team writes before admitting user input.
 func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.State, done func(protocol.Session)) {
+	if session.Association.IsDirectoryDiscussion() && (session.Association.Directory != protocol.DirectoryTeam || comp.Team != selectedTeam(session.Roles)) {
+		done(session)
+		return
+	}
 	if r.teams == nil || delegated(session) {
 		if !delegated(session) {
 			done(session)
@@ -512,9 +560,23 @@ func (r *Runtime) teamSelectionCommand(session protocol.Session, comp *composer.
 
 func (r *Runtime) teamReferences(cv *viewmodel.Conversation, _ *composer.State) []composer.Reference {
 	var agents []composer.Reference
-	roles := r.snapshot().Roles
+	snapshot := r.snapshot()
+	roles := snapshot.Roles
 	if session, ok := r.session(cv.ID); ok {
 		roles = session.Roles.Profiles
+	} else if cv.Directory != nil {
+		contact := cv.Directory
+		roles = slices.DeleteFunc(slices.Clone(roles), func(role protocol.RoleProfile) bool {
+			if contact.Kind == protocol.DirectoryBot {
+				return role.ID.String() != contact.ID
+			}
+			for _, team := range snapshot.Teams {
+				if team.ID.String() == contact.ID {
+					return !slices.Contains(team.Members, role.ID)
+				}
+			}
+			return true
+		})
 	}
 	for _, role := range roles {
 		encoded, _ := json.Marshal(protocol.RoleReference{ID: role.ID, Revision: role.Revision})

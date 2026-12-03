@@ -15,7 +15,7 @@ func TestPluginOpenSessionRetainsExecutionNode(t *testing.T) {
 	localSession.ID, remoteSession.ID = protocol.NewSessionID(), protocol.NewSessionID()
 	local.Sessions, remote.Sessions = []protocol.Session{localSession}, []protocol.Session{remoteSession}
 	root := pluginViewFixture(t, &pluginViewTestNode{snapshot: local})
-	root.App.Hooks.OpenDraftOn = root.openDraftOn
+	root.App.Hooks.OpenDraftOn = root.openDraftForSession
 	bound := root.newBinding(ownershipClient(t, remote))
 	t.Cleanup(func() { _ = bound.Close() })
 	root.bindings = map[string]*Runtime{remote.Node.String(): bound}

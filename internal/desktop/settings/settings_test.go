@@ -1788,7 +1788,7 @@ func TestTeams(t *testing.T) {
 		model, effort := ch.ID+"/"+ch.Models[0].ID, ""
 		var features map[string]string
 		tt := ui.NewTesterWith(func(c *ui.Context) {
-			modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features)
+			modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features, nil)
 		}, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
 		tt.SetLocale("en")
 		choose := func(option string) {

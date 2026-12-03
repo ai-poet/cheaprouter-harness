@@ -62,7 +62,7 @@ func TestModelFields(t *testing.T) {
 		model, effort := "", ""
 		features := map[string]string{"speed": "fast"}
 		w := show(t, func(c *ui.Context) {
-			modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features)
+			modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features, nil)
 		})
 		follow, auto := i18n.In("en", "role_inherit"), i18n.In("en", "role_effort_inherit")
 		if trigger, _ := w.AccessByRole(ui.RoleButton, "Model"); trigger.Value != follow {
@@ -151,7 +151,9 @@ func TestModelFields(t *testing.T) {
 			open string
 		}{
 			"settings-media": {func(c *ui.Context) { mediaModels(c, m) }, i18n.In("en", "media_image")},
-			"settings-role":  {func(c *ui.Context) { modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features) }, "Model"},
+			"settings-role": {func(c *ui.Context) {
+				modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features, nil)
+			}, "Model"},
 		} {
 			tt := ui.NewTesterWith(func(c *ui.Context) {
 				theme.Apply(c, "", mode)

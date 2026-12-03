@@ -64,6 +64,7 @@ type Runtime struct {
 	attachments              *attachmentState
 	workspace                *workspaceState
 	workspaceSettings        workspaceSettingsState
+	promptSettings           promptSettingsState
 	workspaceSettingsOwner   *Runtime
 	settingsShown            *Runtime // the Node the settings pages hold, once settingsGeneration > 0 (settings_target.go)
 	settingsGeneration       uint64
@@ -74,11 +75,13 @@ type Runtime struct {
 	usage                    featureUsage
 	permissions              permissionState
 	knowledgeWanted          string // the citation the knowledge viewer was last asked for
-	pendingSession           string
-	pendingNode              string
-	pendingSelected          string // the draft pendingSession waits behind
-	transferDialogOwner      *Runtime
-	admittedSessions         map[string]protocol.Session
+	// Previously observed directory sessions provide scope for stale links and notices.
+	directorySessions   map[directorySessionKey]viewmodel.DirectoryContact
+	pendingSession      string
+	pendingNode         string
+	pendingSelected     string // the draft pendingSession waits behind
+	transferDialogOwner *Runtime
+	admittedSessions    map[string]protocol.Session
 
 	// acknowledged is the attention revision each shown session was marked
 	// read at (attentionFrame).
@@ -301,7 +304,7 @@ func NewWithPreferences(ctx context.Context, controller *client.Client, prefs *p
 	r.App.Settings.SaveTelemetry = r.saveTelemetry
 	r.App.Settings.ResetTelemetry = r.resetTelemetry
 	r.App.Settings.SendDiagnostics = r.sendDiagnostics
-	r.App.Hooks.OpenDraftOn = r.openDraftOn
+	r.App.Hooks.OpenDraftOn = r.openDraftForSession
 	r.App.Hooks.Conversation = r.conversation
 	r.App.Hooks.DemoConversation = r.demoConversation
 	r.App.Hooks.RenderChild = r.renderLiveChild
@@ -527,6 +530,7 @@ func (r *Runtime) drain(c *ui.Context) {
 	r.memoryMapFrame(c)
 	r.permissionsFrame()
 	r.nodeSettingsFrame()
+	r.promptSettingsFrame()
 	r.settingsKnowledgeFrame()
 	r.packagesFrame(c)
 	r.pluginViewsFrame(c)

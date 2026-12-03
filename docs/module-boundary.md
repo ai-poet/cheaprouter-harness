@@ -33,8 +33,9 @@ explicit optional capabilities on that host such as `SessionApprovalHost`.
 They must not hold a `*node.Node`, use the store directly, or open their own
 SQLite connections. Use `Host` for Node-owned persistence or an explicit
 product-owned storage interface such as `ProjectTaskBoard` for board cards.
-The assembled product owns card storage; Node retains source, project, and
-recipient authorization and owns execution. No board is installed by default.
+Node retains project and recipient authorization and owns execution. Its
+built-in local board implements `ProjectTaskBoard` in the same store transaction
+as turn admission. This does not enable module-scoped task tools.
 
 ## Host freeze
 

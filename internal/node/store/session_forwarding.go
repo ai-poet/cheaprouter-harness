@@ -84,15 +84,18 @@ func PrepareSessionForward(ctx context.Context, db *sql.Conn, node, caller proto
 	}
 	bundle := protocol.DefaultSessionImport()
 	bundle.Source, bundle.Project, bundle.Worktree, bundle.Config = node, input.Project, input.Worktree, *input.Config
+	bundle.Association, bundle.ReuseExisting = input.Association, input.ReuseExisting
 	bundle.Provider, err = CaptureProvider(ctx, db, *saved.Provider)
 	if err != nil {
 		return protocol.Request{}, err
 	}
 	// The explicit selection remains authoritative, including no credential.
 	bundle.Provider.Credential = input.Config.Credential
-	bundle.Roles, err = captureAllSessionRoles(ctx, db, node, nil, input.Config)
-	if err != nil {
-		return protocol.Request{}, err
+	if bundle.Association == nil && !bundle.ReuseExisting {
+		bundle.Roles, err = captureAllSessionRoles(ctx, db, node, nil, input.Config)
+		if err != nil {
+			return protocol.Request{}, err
+		}
 	}
 	forwarded := protocol.Request{Version: request.Version, ID: request.ID, Target: input.Target, Command: protocol.Command{Kind: "import_session", Data: &bundle}}
 	frozen, err = encode(forwarded)
@@ -294,11 +297,16 @@ func importSession(ctx context.Context, db *sql.Conn, node, caller protocol.Node
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
+	input := protocol.CommandCreateSessionPayload{Project: bundle.Project, Worktree: bundle.Worktree, Config: &bundle.Config, Association: bundle.Association, ReuseExisting: bundle.ReuseExisting}
+	forwarded := &protocol.SessionProfile{Source: caller, Provider: provider}
+	if input.Association != nil || input.ReuseExisting {
+		return createDirectorySession(ctx, db, node, profile, input, forwarded)
+	}
 	roles, err := cachedForwardRoles(ctx, db, node, bundle.Roles)
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
-	return createProfiledSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: bundle.Project, Worktree: bundle.Worktree, Config: &bundle.Config}, &protocol.SessionProfile{Source: caller, Provider: provider}, &roles)
+	return createProfiledSession(ctx, db, node, profile, input, forwarded, &roles)
 }
 
 // removePrivateProviders deletes the providers forwarded for removed sessions

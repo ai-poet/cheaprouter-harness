@@ -1,0 +1,3 @@
+conversation_participant_user: "사용자"
+conversation_participant_system: "시스템"
+approval_discussion_source: "대화: %{session} · 봇: %{bot}"

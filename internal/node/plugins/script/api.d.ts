@@ -12,6 +12,7 @@ export type Session = {id: string; revision: string; config: Json} & Record<stri
 export type TeamProfile = {
   id: string; revision: string; key: string; name: string; description: string;
   appearance: Json; model: MemberModel | null; instructions: string; members: string[];
+  readonly template_key?: string;
 };
 /** Requires teams.read. Catalog revisions remain exact decimal strings. */
 export function listTeams(): Promise<TeamProfile[]>;
@@ -110,6 +111,7 @@ export type RoleProfile = {
   id:string; revision:string; key:string; name:string; description:string; instructions:string;
   read_only:boolean; appearance:Json; model:{provider:string;model:string;effort:Json}|null;
   max_turns:number|null; skills:string[];
+  readonly template_key?: string;
 };
 export function listRoles(): Promise<RoleProfile[]>;
 export type WebRequest = { url: string; offset?: number };

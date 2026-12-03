@@ -233,6 +233,14 @@ controller's source. Composite exports, including package settings references,
 retain their own monotonic export revision rather than reusing a connection's
 business revision for changing content. This leaves connection edit CAS intact.
 
+Teams store an ordered Bot roster, an optional Lead, and provider-qualified
+member model overrides in the existing configuration catalog. A team addressed
+in a parent turn contributes a frozen roster to that turn only; it does not
+change the session's selection or the parent's model. The runtime records one
+foreground delegation call per member and uses the existing child scheduler,
+permission boundaries, step limits, and result collection. Team dispatch does
+not start a group conversation or install a coordination workflow.
+
 Remote session creation forwards frozen provider and role metadata under the
 original request identity. The executor resolves their controller cache and
 runtime credentials without remapping IDs or importing account grants. Missing
@@ -463,6 +471,83 @@ preserved when the normal schema update adds per-user configuration tables;
 initialization runs once with those tables so later restarts do not resurrect
 removed configuration.
 
+Bot notes and private skills in Node storage belong to the owner of the
+canonical role, not to its conversation or team. A directory hint on a wire
+request is not a Node-verified directory binding. The model invocation's
+executing Bot context comes from a named delegation or the matching frozen
+role of a verified Bot directory discussion. A roster or an unverified
+association cannot grant that context. Only that Bot's active, non-plugin turn can use
+its private memory tools. The authenticated owner can edit the same notebook
+from Bot settings. Saves and restores compare the notebook revision; restore
+consumes the previous text and advances the revision without deleting the row.
+Save bodies are digested in the request ledger. Mutation receipts and canonical
+tool history contain metadata, not notebook text; tool reads materialize the
+text only in the live turn's model input, not on resident agent transports.
+Team templates install an ordered roster and reuse existing Bots by key in
+the current user's catalog. New template installs record the bundled template
+key on each newly created profile, not on reused or custom profiles. Desktop
+uses that provenance to show localized welcome starters alongside the user's
+pinned prompts; it never guesses a template from a name or catalog key.
+Skill commands are declared on the wire but do not have Node handlers yet.
+
+The personal Bot roster projects saved roles without changing how delegation
+selects them. The untouched legacy delegation presets remain on the Roles tab.
+`install_bot_template` resolves a bundled template on the Node, then commits
+a fresh role through the same revision and event path as `put_role`. Bot
+portraits are validated identifiers in `RoleProfile.Appearance.Icon`. Desktop
+resolves legacy seeds to gallery portraits at display time without rewriting
+stored records. The sidebar projects one entry per directory contact. The
+entry opens the latest active discussion on that Node or an editable draft;
+explicit New chat opens a draft that will create a fresh discussion. Desktop
+keeps the existing creation receipt and separate first-turn admission.
+The standalone Desktop composer can also address a Bot directly. It uses
+the selected Node's directory reuse path and consumes the recipient chip as
+routing, not as a delegation reference. Team references retain their stable
+catalog identity and can follow a display-only rename without accepting a
+different roster. The composer saves a draft Bot's default speed through the
+role catalog, an existing Bot discussion's speed through session configuration,
+and Team member choices through the role-keyed session overrides.
+
+The execution Node verifies directory bindings against the authenticated user's
+Bot or Team catalog and stores them in `session_associations`. Reuse is scoped
+to that user, Node and verified contact. A fresh discussion archives older idle
+discussions for the same contact in the creation transaction; it leaves busy
+sessions and their work untouched. Links still address concrete session IDs,
+including archived history. Missing sessions use the normal same-Node draft
+fallback. The registered native module host can queue a local Bot turn using
+the same reuse path, with durable request identity and module provenance.
+
+The local owner can dispatch a durable project-board card to a Bot or Team.
+The built-in board implements the native card interface using the same Node
+writer transaction as the request receipt, directory discussion and admitted
+turn. Project work reuses the latest active discussion for the same owner,
+contact, project and worktree; it never reuses a standalone discussion.
+The current recipient model and roster are resolved during admission. The
+task's mode and permission set the execution revision before admitting the
+turn without changing the conversation's own settings. Later session changes
+do not rewrite that capture. Plan requests become Code, and an omitted
+executor permission requires approval.
+The card follows the bound turn's durable terminal state, including interrupted
+runs on restart. Board invalidation is local-owner only and contains no card
+content. There is no cross-Node board routing.
+
+Directory turns freeze input and reply speakers on the canonical run before
+entering the queue. The authenticated user supplies the human identity, a native
+module supplies its registered system identity, and a Bot or a frozen Team
+member supplies the reply identity, name and portrait. Team turns address one
+member by structured reference, or use the captured Lead in its absence. They
+execute in the same transcript, not in a delegated session. Their model input
+and history retain their normal ordering. Visible system input uses the
+notice edit guard, without hiding it as model-only background input. Older
+turns without speaker metadata keep their original presentation.
+
+The Node captures `SessionConfig.Silent` per run. A native module wake is silent
+without changing the session default or later user turns. Silent runs still
+publish history and interaction state but do not produce automatic notices or
+unread marks. Their replies do not take over the Desktop composer; new input
+runs separately. Native owner-review associations remain explicitly addressable
+but do not become directory contacts or ordinary chat list entries.
+
 Source builds default to `~/.sailry-go`. Release packaging sets `core.Default` to
 `~/.sailry` at link time. Development checks use isolated profiles as described in
 [CONTRIBUTING.md](CONTRIBUTING.md#setup).
@@ -528,6 +613,16 @@ A stopped or failed parent settles its cancelled children and consumes their
 completion records before ending normally. Settlement retries only storage work,
 without replaying the model, tools or hooks. On shutdown, recovery handles any
 owners whose settlement could not finish.
+
+After an eligible interactive turn completes, a Node-owned background worker
+may request two to four optional follow-up prompts from the model that answered.
+It sends only bounded excerpts of the user input and final reply, without tools,
+and does not use the turn's retry budget. The controller user's revisioned
+suggestion setting defaults to on; connected execution Nodes follow its
+switch without receiving personalized welcome text. The worker checks it
+before requesting and again before saving on the completed run. Desktop shows
+only the latest completed reply's suggestions, and clicking one or a pinned
+welcome starter fills the draft without submitting a turn.
 
 The model boundary supports provider SDK adapters, package-declared translations
 and Agent Client Protocol programs. Fantasy supplies the per-step
@@ -828,8 +923,13 @@ them. Only tools admitted to a turn contribute module presentation and discovery
 labels. A native module can list pending tool approvals in an accessible session
 and deny approvals outside its own turn session. This capability is available to
 local or internal callers only and uses Node's existing approval records and
-publication path. The project task board contract lets a product own its card
-storage without transferring Node's authorization or execution responsibilities.
+publication path. Desktop can also show a waiting directory Bot's tool card in
+another conversation on the local Node. The user's decision identifies both
+sessions and the exact approval; Node checks access and the run's captured
+tenant, then applies the ordinary resolver without remembering a grant. This
+path does not authorize modules to approve on behalf of users. The project task
+board contract lets a product own its card storage without transferring Node's
+authorization or execution responsibilities.
 No board is installed by default. Each approval settles before its effect.
 The batch queues native coding tools by
 their prepared arguments, with up to eight execution slots. Reads and writes to
@@ -988,10 +1088,28 @@ permissions or offering an update, and checks local requirements for packages
 with Desktop contributions. The loader checks those requirements again for
 remote UI code. Bundled installation also honors withdrawals in the embedded
 catalog, including offline fallback and default initialization.
-Desktop Market browses only the official plugin catalog. Node retains the
-third-party catalog protocol for older clients and the agent's plugin tools.
+The Desktop Market's Plugins tab browses only the official plugin catalog.
+Node retains the third-party catalog protocol for older clients and the agent's plugin tools.
 The Skills tab loads one page per source in each round. Desktop follows each
 source's cursor independently and preserves results when another source fails.
+
+The Bots tab reads the controller Node's separate Bot template catalog. The
+built-in entries come from the personal Bot templates. An optional HTTPS
+catalog is fetched only on catalog reads after the operator sets
+`SAILRY_BOTS_CATALOG_URL`; an empty setting makes no request. Node revalidates
+the last successful catalog after its 15-minute TTL or when the Bots tab
+opens, using its ETag when available. A failed refresh returns only built-in
+Bots without discarding the last verified cache. The disk cache is never an
+offline source of remote Bots.
+
+Bot installation resolves the selected ID and digest against the Node's
+available catalog. Catalog IDs are reserved separately from editable role keys.
+The existing personal role installation path, private skill rows, optional team
+membership, events and request receipt commit together. Reinstalling an
+unchanged template is a no-op; changed content updates the same role. A
+recommended model is a hint, not a provider selection. An update only manages
+the private skills it installed and conflicts rather than overwriting an
+independently edited skill.
 
 Installations keep exact content provenance separately from their ongoing update
 source and pinned preference. Official updates continue following the official
@@ -1130,7 +1248,8 @@ with that pane and do not join splits. A terminal ID has one surface at a
 time; moving it keeps its Node attachment. Closing a main surface releases its
 observation while the Node process continues, available through terminal activity.
 Explicitly closing a right-panel terminal stops its shell. Project overview lists
-active and archived conversations separately.
+active and archived conversations separately. The local project's Tasks view
+reads its board while visible and uses the same session navigation for work links.
 
 Client restores the previously loaded history range after a new authoritative
 conversation snapshot, preserving that target even if another reconnect

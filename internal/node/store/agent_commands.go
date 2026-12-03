@@ -12,7 +12,7 @@ func SupportsAgentCommand(kind string) bool {
 	switch kind {
 	case "resume_controller_login", "retry_child_turn":
 		return true
-	case "start_session", "submit_task", "set_session_roles", "set_session_team", "set_session_member_model", "create_session_at", "set_session_config", "submit_turn", "queue_turn", "guide_turn", "stop_turn", "start_queued_turn", "compact_context", "read_conversation", "read_conversation_runs", "read_conversation_run", "read_turn", "read_turn_capture", "read_tool_detail", "read_tool_output", "list_conversation_assets", "read_usage", "read_usage_v2", "search_conversation", "fork_conversation", "fork_conversation_at", "move_conversation", "rewind_conversation", "replace_turn", "resolve_approval", "resolve_question", "read_queued_turn", "edit_queued_turn", "remove_queued_turn", "send_queued_turn", "guide_queued_turn", "withdraw_guidance", "move_queued_turn", "set_queue_paused", "read_compaction_settings", "save_compaction_settings":
+	case "start_session", "submit_task", "set_session_roles", "set_session_team", "set_session_member_model", "create_session_at", "set_session_config", "submit_turn", "queue_turn", "guide_turn", "stop_turn", "start_queued_turn", "compact_context", "read_conversation", "read_conversation_runs", "read_conversation_run", "read_turn", "read_turn_capture", "read_tool_detail", "read_tool_output", "list_conversation_assets", "read_usage", "read_usage_v2", "search_conversation", "fork_conversation", "fork_conversation_at", "move_conversation", "rewind_conversation", "replace_turn", "resolve_approval", "resolve_question", "read_queued_turn", "edit_queued_turn", "remove_queued_turn", "send_queued_turn", "guide_queued_turn", "withdraw_guidance", "move_queued_turn", "set_queue_paused", "read_compaction_settings", "save_compaction_settings", "read_suggestion_settings", "save_suggestion_settings":
 		return true
 	}
 	return false
@@ -24,7 +24,7 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 	case "retry_child_turn":
 		return RetryChildTurn(ctx, db, node, caller, request, request.Command.Data.(*protocol.CommandRetryChildTurnPayload).Turn, now)
 	case "start_session":
-		return startSession(ctx, db, node, profile, caller, request)
+		return startSession(ctx, db, node, profile, caller, request, "")
 	case "submit_task":
 		return submitTask(ctx, db, node, caller, request)
 	case "set_session_roles", "set_session_team", "set_session_member_model":
@@ -46,7 +46,7 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 				return protocol.Output{}, nil, err
 			}
 		}
-		return createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: v.Project, Worktree: v.Worktree, Config: v.Config})
+		return createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: v.Project, Worktree: v.Worktree, Config: v.Config, Association: v.Association, ReuseExisting: v.ReuseExisting})
 	case "set_session_config":
 		v := request.Command.Data.(*protocol.CommandSetSessionConfigPayload)
 		session, err := checkedSession(ctx, db, v.Session, v.ExpectedRevision)
@@ -111,9 +111,15 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 		return protocol.Output{Kind: "queued_turn", Data: turn}, []protocol.Event{{Kind: "turn_queued", Data: protocol.EventTurnQueuedPayload{Activity: &activity, Turn: turn}}}, err
 	case "guide_turn":
 		v := request.Command.Data.(*protocol.CommandGuideTurnPayload)
+		if err := rejectSquadGuidance(v.Message); err != nil {
+			return protocol.Output{}, nil, err
+		}
 		target, err := activeAgentRun(ctx, db, v.Recipient)
 		if err != nil {
 			return protocol.Output{}, nil, err
+		}
+		if target.Speaker != nil || target.Silent {
+			return protocol.Output{}, nil, invalid("discussion and silent turns do not accept guidance")
 		}
 		origin, err := readDelegation(ctx, db, target.Turn)
 		if err != nil {
@@ -168,6 +174,9 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 			return protocol.Output{}, nil, err
 		}
 		events, err := activityEvent(ctx, db, run.Session)
+		if err == nil {
+			events, err = appendProjectTaskTurnEvent(ctx, db, events, run)
+		}
 		return protocol.Output{Kind: "run", Data: run}, events, err
 	case "start_queued_turn":
 		run, err := startQueued(ctx, db, request.Command.Data.(*protocol.CommandStartQueuedTurnPayload).Turn)
@@ -175,6 +184,9 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 			return protocol.Output{}, nil, err
 		}
 		events, err := activityEvent(ctx, db, run.Session)
+		if err == nil {
+			events, err = retryProjectTaskTurn(ctx, db, events, run, now)
+		}
 		return protocol.Output{Kind: "run", Data: run}, events, err
 	case "fork_conversation":
 		value, events, err := forkConversation(ctx, db, *request.Command.Data.(*protocol.CommandForkConversationPayload))
@@ -189,9 +201,15 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 	case "replace_turn":
 		return replaceConversationTurn(ctx, db, node, caller, request)
 	case "resolve_approval":
-		return resolveApproval(ctx, db, *request.Command.Data.(*protocol.CommandResolveApprovalPayload))
+		input := *request.Command.Data.(*protocol.CommandResolveApprovalPayload)
+		if input.FromSession != nil && (caller != node || request.Plugin != nil) {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "cross-session approval requires a local controller")
+		}
+		return resolveApproval(ctx, db, input)
 	case "resolve_question":
 		return resolveQuestion(ctx, db, node, caller, request)
+	case "save_suggestion_settings":
+		return saveSuggestionSettings(ctx, db, *request.Command.Data.(*protocol.ConversationSuggestionSettings))
 	case "save_compaction_settings":
 		return saveCompaction(ctx, db, *request.Command.Data.(*protocol.ConversationCompactionSettings))
 	case "edit_queued_turn", "remove_queued_turn", "send_queued_turn", "guide_queued_turn", "withdraw_guidance", "move_queued_turn", "set_queue_paused":
@@ -226,12 +244,16 @@ func bindAgentAttachments(ctx context.Context, db *sql.Conn, turn protocol.TurnI
 }
 func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request protocol.Request, now time.Time) (protocol.Output, []protocol.Event, error) {
 	var session protocol.SessionID
+	var boardEvents []protocol.Event
 	changed := []protocol.ConversationRun{}
 	switch v := request.Command.Data.(type) {
 	case *protocol.CommandEditQueuedTurnPayload:
 		run, err := checkQueueItem(ctx, db, v.Turn, v.ExpectedRevision)
 		if err != nil {
 			return protocol.Output{}, nil, err
+		}
+		if run.InputReadOnly() || run.Kind != protocol.ConversationRunKindTask {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "queued maintenance input is read-only")
 		}
 		if err = validateAgentInput(v.Message); err != nil {
 			return protocol.Output{}, nil, err
@@ -260,8 +282,17 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err = validateAgentReferences(ctx, db, owner, v.Message, queued.Plugins); err != nil {
 			return protocol.Output{}, nil, err
 		}
-		if run.Notice || run.Kind != protocol.ConversationRunKindTask {
-			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "queued maintenance input is read-only")
+		if queued.Speaker != nil || queued.Roles.Team != nil || squadRecipient(v.Message) != nil {
+			before, err := queuedInvocationInput(ctx, db, v.Turn)
+			if err != nil {
+				return protocol.Output{}, nil, err
+			}
+			if !sameSquadRecipient(before.Message, v.Message) {
+				return protocol.Output{}, nil, invalid("a queued turn's team recipient cannot change; send a new turn")
+			}
+			if queued.Speaker != nil && !sameDiscussionRecipient(before.Message, v.Message) {
+				return protocol.Output{}, nil, invalid("a queued discussion speaker cannot change; send a new turn")
+			}
 		}
 		if err = bindAgentAttachments(ctx, db, v.Turn, run.Worktree, v.Message.Attachments); err != nil {
 			return protocol.Output{}, nil, err
@@ -293,6 +324,10 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
+		boardEvents, err = appendProjectTaskTurnEvent(ctx, db, nil, run)
+		if err != nil {
+			return protocol.Output{}, nil, err
+		}
 		session = run.Session
 		changed = append(changed, run)
 	case *protocol.CommandSendQueuedTurnPayload:
@@ -318,6 +353,9 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 			return protocol.Output{}, nil, err
 		}
 		for _, r := range active {
+			if r.Silent || r.Speaker != nil {
+				continue
+			}
 			// Send now interrupts the running turn like a user stop.
 			stopped, e := interruptAgentTurn(ctx, db, r.Turn, now)
 			if e != nil {
@@ -329,10 +367,21 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
+		boardEvents, err = retryProjectTaskTurn(ctx, db, nil, run, now)
+		if err != nil {
+			return protocol.Output{}, nil, err
+		}
 		changed = append(changed, run)
 	case *protocol.CommandGuideQueuedTurnPayload:
 		run, err := checkQueueItem(ctx, db, v.Turn, v.ExpectedRevision)
 		if err != nil {
+			return protocol.Output{}, nil, err
+		}
+		queued, err := queuedInvocationInput(ctx, db, v.Turn)
+		if err != nil {
+			return protocol.Output{}, nil, err
+		}
+		if err = rejectSquadGuidance(queued.Message); err != nil {
 			return protocol.Output{}, nil, err
 		}
 		if err = tagGuidance(ctx, db, v.Turn, v.Recipient); err != nil {
@@ -436,7 +485,7 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		return protocol.Output{}, nil, err
 	}
 	events, err := activityEvent(ctx, db, session)
-	return protocol.Output{Kind: "queue", Data: protocol.ConversationQueueUpdate{Session: session, Queue: queue, Runs: changed}}, events, err
+	return protocol.Output{Kind: "queue", Data: protocol.ConversationQueueUpdate{Session: session, Queue: queue, Runs: changed}}, append(events, boardEvents...), err
 }
 func ReadAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID, command protocol.Command) (protocol.Output, error) {
 	return ReadAgentCommandForCaller(ctx, db, node, node, command)
@@ -491,6 +540,10 @@ func ReadAgentCommandForCaller(ctx context.Context, db *sql.Conn, node, caller p
 	case *protocol.UsageQuery:
 		value, err := readAgentUsage(ctx, db, node, *v, command.Kind == "read_usage_v2")
 		return protocol.Output{Kind: "usage", Data: value}, err
+	}
+	if command.Kind == "read_suggestion_settings" {
+		value, err := ReadSuggestionSettings(ctx, db)
+		return protocol.Output{Kind: "suggestion_settings", Data: value}, err
 	}
 	if command.Kind == "read_compaction_settings" {
 		value, err := ReadCompaction(ctx, db)

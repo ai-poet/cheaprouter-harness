@@ -9,42 +9,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
-// avatarBody is a point of an avatar's face, as fractions of its side,
-// where its body shows in its own color, and that color: the faces differ
-// in shape, so the point is found on the face drawn on its own.
+// avatarBody samples the expected static portrait for a saved legacy seed.
 func avatarBody(t *testing.T, avatar string) (float32, float32, color.RGBA) {
 	t.Helper()
-	picture := icons.Avatar(avatar)
-	if picture == nil {
-		t.Fatalf("no picture of %q", avatar)
+	seed, ok := protocol.RoleAvatarSeed(avatar)
+	if !ok {
+		t.Fatalf("not a legacy seed: %q", avatar)
 	}
-	const side = 64
-	face := picture.Face.Image(side, side, nil)
-	body := color.RGBA{picture.Body.R, picture.Body.G, picture.Body.B, 255}
-	// Out from the middle, clear of the edges a scaled picture blends.
-	for r := 0; r < side/3; r++ {
-		for _, at := range [][2]int{{side / 2, side/2 + r}, {side / 2, side/2 - r}, {side/2 + r, side / 2}, {side/2 - r, side / 2}} {
-			ok := true
-			for dy := -2; dy <= 2 && ok; dy++ {
-				for dx := -2; dx <= 2 && ok; dx++ {
-					ok = face.RGBAAt(at[0]+dx, at[1]+dy) == body
-				}
-			}
-			if ok {
-				return float32(at[0]) / side, float32(at[1]) / side, body
-			}
-		}
-	}
-	t.Fatalf("no body in the face of %q", avatar)
-	return 0, 0, body
+	const side = 48
+	tt := ui.NewTester(func(c *ui.Context) {
+		kit.RoleAvatar(c, "", protocol.BotAvatarFor(seed), side)
+	}, side, side)
+	tt.Frame()
+	return 0.5, 0.5, tt.Image().RGBAAt(side/2, side/2)
 }
 
 // near reports whether two colors are the same within a scaled picture's

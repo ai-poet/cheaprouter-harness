@@ -27,6 +27,8 @@ type Context struct {
 	Activity Activity
 	// Queue is the messages waiting for the reply to end, oldest first.
 	Queue []Queued
+	// Prompts contains either welcome starters or the latest reply's follow-ups.
+	Prompts []string
 	// Hosts are execution choices for a projectless draft. A project supplies
 	// its own host; admitted conversations keep their captured location.
 	Hosts []Host
@@ -43,6 +45,16 @@ type Context struct {
 	Readonly bool
 	// LocationLocked keeps an admitted session on its captured project.
 	LocationLocked bool
+	// FixedTeam leaves the captured directory recipient out of the team picker.
+	FixedTeam bool
+	// Bot is the fixed or directly addressed recipient shown in model controls.
+	Bot *Member
+	// BotModel is the catalog choice shown before the Node creates a Bot chat.
+	BotModel *MemberModel
+	// SaveBotSpeed updates a Bot's catalog default before its first send.
+	SaveBotSpeed func(string)
+	// DefaultModelLabel allows the Node to choose a model when none is selected.
+	DefaultModelLabel string
 	// Docked is a package's assistant panel: it draws no context bar, as
 	// its location is captured and its session's usage shows on its page.
 	Docked bool
@@ -173,8 +185,8 @@ type FeatureOption struct {
 
 // Team is a team the conversation can run as: its lead model and members.
 type Team struct {
-	ID, Name string
-	Members  []Member
+	ID, Name, Description string
+	Members               []Member
 	// Avatar is the team's picture (icons.TeamAvatar), "" for the one its
 	// ID picks.
 	Avatar string
@@ -182,7 +194,7 @@ type Team struct {
 
 // Member is a team's role, whose model the controls set apart.
 type Member struct {
-	ID, Name string
+	ID, Name, Description string
 	// Overridden marks a member whose model differs from the team's.
 	Overridden bool
 	// Avatar is the role's avatar (icons.Avatar), "" for the bot on its
@@ -202,6 +214,8 @@ type Queued struct {
 	// Notice is a background notice, Compaction a compaction request:
 	// neither is edited, sent ahead or dragged.
 	Notice, Compaction bool
+	// NoEdit protects input authored by another discussion participant.
+	NoEdit bool
 	// Marker names a turn a package continues by itself: an automatic row
 	// as a notice is, with the package's label for its text.
 	Marker *Text
@@ -257,7 +271,7 @@ const (
 	Page          ReferenceKind = iota // opens its Children
 	File                               // a file of the worktree
 	Folder                             // a folder: a page whose first row selects it
-	Agent                              // a subagent: one per message
+	Agent                              // a subagent recipient
 	Session                            // another conversation
 	Location                           // the host, project or worktree
 	Database                           // a database or table
@@ -270,6 +284,8 @@ const (
 	Compact                            // /compact: compacts the conversation
 	AttachFiles                        // opens the window's file picker
 	Element                            // an element picked in the browser: its chip stands for its attachments
+	TeamRecipient                      // a team to dispatch in a separate turn
+	BotRecipient                       // a Bot directory discussion, not a subagent
 )
 
 // Reference is a row of the @ and / pickers (live/references): a page of
@@ -288,6 +304,9 @@ type Reference struct {
 	// Insert is what a command puts in the draft or chooses.
 	Insert   string
 	Children []Reference
+	// RecipientConfig fences a picked Team's configuration independently of
+	// its display name and catalog revision.
+	RecipientConfig string
 	// Group is the i18n key of the heading the picker shows over the
 	// first row of a run of rows sharing it; "" for none.
 	Group string

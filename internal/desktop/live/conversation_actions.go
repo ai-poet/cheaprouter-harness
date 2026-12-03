@@ -48,7 +48,7 @@ func (x *conversationActions) queued(id string) (protocol.ConversationPending, b
 	return pendingQueueItem(state.Page.Queue, id)
 }
 func acceptsGuidance(run protocol.ConversationRun) bool {
-	return run.Kind == protocol.ConversationRunKindTask && run.Status == protocol.ConversationStatusRunning
+	return run.Kind == protocol.ConversationRunKindTask && run.Status == protocol.ConversationStatusRunning && run.Speaker == nil && !run.Silent
 }
 
 func (x *conversationActions) SendQueued(id string) {
@@ -69,7 +69,7 @@ func (x *conversationActions) SendQueued(id string) {
 		x.r.sendQueuedTurn(session.ID, page.Queue.Revision, item)
 		return
 	}
-	if run, active := activeConversationRun(page); active && !page.Queue.Paused && run.Status != protocol.ConversationStatusStopping && !item.Notice && item.Kind == protocol.ConversationRunKindTask {
+	if run, active := activeConversationRun(page); active && !run.Silent && run.Speaker == nil && !page.Queue.Paused && run.Status != protocol.ConversationStatusStopping && !item.Notice && item.InputSpeaker == nil && item.Kind == protocol.ConversationRunKindTask {
 		if !acceptsGuidance(run) {
 			kit.Toast(x.c, kit.Conflict, i18n.T(x.c, "session_changed"))
 			return
@@ -185,8 +185,23 @@ func (x *conversationActions) Decide(id string, decision composer.Decision, reas
 		return
 	}
 	approval, _, ok := x.r.waitingApproval(x.cv.ID, id)
+	var from *protocol.SessionID
+	if !ok {
+		for _, card := range x.r.discussionApprovalCards(x.cv, false) {
+			if card.approval.ID.String() == id {
+				current, present := x.r.session(x.cv.ID)
+				if present {
+					approval, ok, from = card.approval, true, &current.ID
+				}
+				break
+			}
+		}
+	}
 	if !ok || f.settled[id] {
 		kit.Toast(x.c, kit.Conflict, i18n.T(x.c, "approval_closed"))
+		return
+	}
+	if from != nil && (decision != composer.Allow && decision != composer.Deny || reason != "") {
 		return
 	}
 	d := protocol.ConversationDecision{Kind: []string{"approve", "approve_session", "approve_prefix", "deny"}[min(max(int(decision), 0), 3)]}
@@ -201,7 +216,7 @@ func (x *conversationActions) Decide(id string, decision composer.Decision, reas
 	case decision == composer.Deny && strings.TrimSpace(reason) != "":
 		d.Kind, d.Data = "deny_with_reason", reason
 	}
-	attempt := &interactionAttempt{id: id, request: x.r.controller.Prepare(protocol.Command{Kind: "resolve_approval", Data: protocol.CommandResolveApprovalPayload{Session: approval.Session, Approval: approval.ID, Decision: d}})}
+	attempt := &interactionAttempt{id: id, request: x.r.controller.Prepare(protocol.Command{Kind: "resolve_approval", Data: protocol.CommandResolveApprovalPayload{Session: approval.Session, Approval: approval.ID, Decision: d, FromSession: from}})}
 	for _, view := range f.listed {
 		if view.ID == id {
 			attempt.receipt = view
@@ -423,7 +438,7 @@ func (x *conversationActions) pageControls() func(protocol.TurnID) conversation.
 }
 
 func (x *conversationActions) controlsFrom(session protocol.Session, state protocol.ConversationSnapshot, ok bool) func(protocol.TurnID) conversation.Controls {
-	if !ok || delegated(session) {
+	if !ok || delegated(session) || session.Archived && session.Association.IsDirectoryDiscussion() {
 		return func(protocol.TurnID) conversation.Controls {
 			return conversation.Controls{ReadOnly: true, NoEdit: true, NoFork: true, NoRewind: true, NoWorktree: true}
 		}
@@ -437,7 +452,7 @@ func (x *conversationActions) controlsFrom(session protocol.Session, state proto
 	ended, sent, editable := map[protocol.TurnID]bool{}, map[protocol.TurnID]bool{}, map[protocol.TurnID]bool{}
 	for _, run := range page.Runs {
 		ended[run.Turn] = run.Status != protocol.ConversationStatusQueued && run.Status != protocol.ConversationStatusRunning && run.Status != protocol.ConversationStatusStopping
-		editable[run.Turn] = run.Kind == protocol.ConversationRunKindTask && run.Joined == nil
+		editable[run.Turn] = run.Kind == protocol.ConversationRunKindTask && run.Joined == nil && !run.Notice && !externalInput(run.InputSpeaker)
 		if input := run.Input; input != nil && (input.Message.Text != "" || len(input.Message.References) > 0 || len(input.Message.Attachments) > 0) {
 			sent[run.Turn] = true
 		}
@@ -766,5 +781,5 @@ func (x *conversationActions) readonly() bool {
 		return true
 	}
 	session, ok := x.r.session(x.cv.ID)
-	return !x.r.controller.Connected() || ok && delegated(session)
+	return !x.r.controller.Connected() || ok && (delegated(session) || session.Archived && session.Association.IsDirectoryDiscussion())
 }

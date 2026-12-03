@@ -12,6 +12,7 @@ export type Session = {id: string; revision: string; config: Json} & Record<stri
 export type TeamProfile = {
   id: string; revision: string; key: string; name: string; description: string;
   appearance: Json; model: MemberModel | null; instructions: string; members: string[];
+  readonly template_key?: string;
 };
 /** Requires teams.read. Catalog revisions remain exact decimal strings. */
 export function listTeams(): Promise<TeamProfile[]>;

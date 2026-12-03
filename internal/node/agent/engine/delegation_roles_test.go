@@ -1,15 +1,45 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
+	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
+
+func TestExecutingBotBindsFrozenRoleToModelStream(t *testing.T) {
+	t.Parallel()
+	seen := make(chan protocol.RoleID, 1)
+	language := &scriptedModel{scripts: []script{
+		func(ctx context.Context, call fantasy.Call, yield func(fantasy.StreamPart) bool) {
+			role, _ := store.ExecutingBotFromContext(ctx)
+			seen <- role
+			response(text("Checked"), finish())(ctx, call, yield)
+		},
+	}}
+	f, parent := delegationFixture(t, language)
+	_, turn := spawnBudgetChild(t, f, parent, 4, true)
+	want := parent.inv.Turn.Roles.Profiles[0].ID
+	if got, ok := store.ExecutingBotFromContext(parent.botModelContext(parent.ctx)); ok {
+		t.Fatalf("parent roster selected a Bot: %s", got)
+	}
+	f.start()
+	f.waitRun(turn, protocol.ConversationStatusCompleted)
+	select {
+	case got := <-seen:
+		if got != want {
+			t.Fatalf("model stream Bot = %s, want %s", got, want)
+		}
+	default:
+		t.Fatal("child never reached the model stream")
+	}
+}
 
 func TestDelegationRosterAndAdmissionUseInheritedRoleTools(t *testing.T) {
 	t.Parallel()

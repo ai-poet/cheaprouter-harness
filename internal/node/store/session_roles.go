@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sort"
 
@@ -30,31 +31,31 @@ func CaptureSessionRoles(ctx context.Context, db *sql.Conn, node protocol.NodeID
 	if team == nil {
 		return captureAllSessionRoles(ctx, db, node, models, nil)
 	}
-	selected, e := readUserConfiguration[protocol.TeamProfile](ctx, db, "teams", team.ID.String())
+	selected, e := ReadSelectedTeam(ctx, db, *team)
 	if e != nil {
 		return value, e
 	}
-	if selected == nil {
-		return value, fault(protocol.ErrorCodeNotFound, "team does not exist")
+	value, e = readTeamRoster(ctx, db, *selected, models)
+	if e != nil {
+		return value, e
 	}
-	if team.Revision != nil {
-		if e = checkRevision(selected.Revision, *team.Revision); e != nil {
-			return value, e
-		}
-	}
+	return completeRoleSnapshot(ctx, db, node, value, nil)
+}
+
+func readTeamRoster(ctx context.Context, db *sql.Conn, selected protocol.TeamProfile, models map[protocol.RoleID]protocol.RoleModel) (protocol.RoleSnapshot, error) {
+	value := protocol.DefaultRoleSnapshot()
 	value.Team = &protocol.TeamReference{ID: selected.ID, Revision: selected.Revision}
+	value.Lead = selected.EffectiveLead()
 	value.Instructions = selected.Instructions
+	value.Models = teamMemberModels(selected, models)
 	for _, id := range selected.Members {
-		role, e := readUserConfiguration[protocol.RoleProfile](ctx, db, "roles", id.String())
+		role, e := readTeamMember(ctx, db, id)
 		if e != nil {
 			return value, e
 		}
-		if role == nil {
-			return value, fault(protocol.ErrorCodeNotFound, "team role does not exist")
-		}
 		value.Profiles = append(value.Profiles, *role)
 	}
-	return completeRoleSnapshot(ctx, db, node, value, nil)
+	return value, nil
 }
 
 func captureAllSessionRoles(ctx context.Context, db *sql.Conn, node protocol.NodeID, models map[protocol.RoleID]protocol.RoleModel, lead *protocol.SessionConfig) (protocol.RoleSnapshot, error) {
@@ -248,14 +249,8 @@ func SelectSessionRoles(ctx context.Context, db *sql.Conn, node protocol.NodeID,
 			return previous, invalid("session roles must be distinct")
 		}
 		ids[reference.ID] = true
-		role, err := readUserConfiguration[protocol.RoleProfile](ctx, db, "roles", reference.ID.String())
+		role, err := readSelectedRole(ctx, db, reference)
 		if err != nil {
-			return previous, err
-		}
-		if role == nil {
-			return previous, fault(protocol.ErrorCodeNotFound, "role does not exist")
-		}
-		if err = checkRevision(role.Revision, reference.Revision); err != nil {
 			return previous, err
 		}
 		previous.Profiles = append(previous.Profiles, *role)
@@ -343,6 +338,9 @@ func sessionTeamCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID,
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
+	if session.Association.IsDirectoryDiscussion() && command.Kind != "set_session_member_model" {
+		return protocol.Output{}, nil, invalid("the directory recipient is fixed")
+	}
 	switch v := command.Data.(type) {
 	case *protocol.CommandSetSessionRolesPayload:
 		session.Roles, err = SelectSessionRoles(ctx, db, node, session.Roles, v.Roles)
@@ -350,8 +348,18 @@ func sessionTeamCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID,
 		session.Roles, err = AssignSessionMemberModel(ctx, db, node, session.Roles, v.Role, v.Model)
 	case *protocol.CommandSetSessionExecutionPayload:
 		session.Roles, err = CaptureSessionRoles(ctx, db, node, v.Execution, v.Team, v.Models)
-		if err == nil && v.Execution == protocol.ConversationExecutionTeam {
-			session.Config, err = configureSessionTeam(ctx, db, session.Config, v.Team)
+		if err == nil && v.Execution == protocol.ConversationExecutionTeam && v.Team != nil {
+			team, readErr := ReadSelectedTeam(ctx, db, *v.Team)
+			if readErr != nil {
+				return protocol.Output{}, nil, readErr
+			}
+			model, modelErr := teamLeadModel(ctx, db, *team, session.Roles.Models)
+			if modelErr != nil {
+				return protocol.Output{}, nil, modelErr
+			}
+			if model != nil {
+				session.Config, err = applyStartModel(ctx, db, session.Config, *model)
+			}
 		}
 	}
 	if err != nil {
@@ -360,23 +368,73 @@ func sessionTeamCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID,
 	return reviseSession(ctx, db, session)
 }
 
-func configureSessionTeam(ctx context.Context, db *sql.Conn, config protocol.SessionConfig, selection *protocol.TeamSelection) (protocol.SessionConfig, error) {
-	if selection == nil {
-		return config, nil
-	}
+// ReadSelectedTeam resolves a team in the current user's catalog at the
+// requested revision, if supplied.
+func ReadSelectedTeam(ctx context.Context, db *sql.Conn, selection protocol.TeamSelection) (*protocol.TeamProfile, error) {
 	team, err := readUserConfiguration[protocol.TeamProfile](ctx, db, "teams", selection.ID.String())
 	if err != nil {
-		return config, err
+		return nil, err
 	}
 	if team == nil {
-		return config, fault(protocol.ErrorCodeNotFound, "team does not exist")
+		return nil, fault(protocol.ErrorCodeNotFound, "team does not exist")
 	}
-	if team.Model == nil {
-		return config, nil
+	if selection.Revision != nil {
+		if err := checkRevision(team.Revision, *selection.Revision); err != nil {
+			return nil, err
+		}
 	}
-	provider, err := listedRoleProvider(ctx, db, team.Model.Provider)
+	return team, nil
+}
+
+func readSelectedRole(ctx context.Context, db *sql.Conn, reference protocol.RoleReference) (*protocol.RoleProfile, error) {
+	role, err := readUserConfiguration[protocol.RoleProfile](ctx, db, "roles", reference.ID.String())
 	if err != nil {
-		return config, err
+		return nil, err
 	}
-	return roleModelConfig(config, provider, *team.Model)
+	if role == nil {
+		return nil, fault(protocol.ErrorCodeNotFound, "role does not exist")
+	}
+	if err := checkRevision(role.Revision, reference.Revision); err != nil {
+		return nil, err
+	}
+	return role, nil
+}
+
+func readTeamMember(ctx context.Context, db *sql.Conn, id protocol.RoleID) (*protocol.RoleProfile, error) {
+	role, err := readUserConfiguration[protocol.RoleProfile](ctx, db, "roles", id.String())
+	if err != nil {
+		return nil, err
+	}
+	if role == nil {
+		return nil, fault(protocol.ErrorCodeNotFound, "team role does not exist")
+	}
+	return role, nil
+}
+
+func teamMemberModels(team protocol.TeamProfile, overrides map[protocol.RoleID]protocol.RoleModel) map[protocol.RoleID]protocol.RoleModel {
+	models := make(map[protocol.RoleID]protocol.RoleModel, len(team.MemberModels)+len(overrides))
+	maps.Copy(models, team.MemberModels)
+	maps.Copy(models, overrides)
+	return models
+}
+
+func teamLeadModel(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, models map[protocol.RoleID]protocol.RoleModel) (*protocol.RoleModel, error) {
+	if team.Model != nil {
+		return team.Model, nil
+	}
+	if lead := team.EffectiveLead(); lead != nil {
+		return teamMemberModel(ctx, db, *lead, models)
+	}
+	return nil, nil
+}
+
+func teamMemberModel(ctx context.Context, db *sql.Conn, id protocol.RoleID, models map[protocol.RoleID]protocol.RoleModel) (*protocol.RoleModel, error) {
+	role, err := readTeamMember(ctx, db, id)
+	if err != nil {
+		return nil, err
+	}
+	if model, ok := models[id]; ok {
+		return &model, nil
+	}
+	return role.Model, nil
 }

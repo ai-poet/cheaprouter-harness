@@ -59,7 +59,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	if binding.Secret != nil && (captured.Secret == nil || binding.Secret.Expose() != captured.Secret.Expose()) {
 		// The transport holds the credential it was built with.
 		if x.renewedModel == nil || x.renewedSecret.Expose() != binding.Secret.Expose() {
-			if x.renewedModel, err = r.model(x.ctx, binding); err != nil {
+			if x.renewedModel, err = r.model(x.botModelContext(x.ctx), binding); err != nil {
 				return err
 			}
 			x.renewedSecret = *binding.Secret
@@ -126,6 +126,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	if finalHandoff {
 		request.Tools, request.ToolSchemas = nil, nil
 	}
+	request.Records = x.projectBotMemoryReads(request.Records)
 	call, err := model.BuildProjectedCall(binding, request)
 	if err != nil {
 		return err
@@ -152,7 +153,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	// Empty and malformed responses must not stack retries for this step.
 	// Every retry reuses this exact request without prompt rewriting.
 	var responseRetry model.ResponseRetry
-	stepCtx := model.WithResponseRetry(x.ctx, &responseRetry)
+	stepCtx := model.WithResponseRetry(x.botModelContext(x.ctx), &responseRetry)
 	purpose := canonical.PurposeMain
 	recording := r.scopeTrace(&call, languageModel, x, binding, purpose)
 	newOutput := func() streamOutput {
@@ -230,6 +231,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		x.names.restore(out.blocks)
 		if err == nil {
 			out.separateRepeatedCalls(state.Records)
+			x.redactBotMemoryCalls(out.blocks)
 		}
 		empty := out.empty()
 		var billing []canonical.Record
@@ -332,6 +334,13 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 				record.Metadata.Runtime = &runtime
 				x.failedInferenceRecord, x.inferenceCause = record.ID, err
 				return r.save(x.ctx, x.inv.Session.ID, record)
+			}
+			if r.followUps && !x.sessionRoute && x.inv.Session.Delegation == nil && x.inv.Assistant == nil &&
+				!x.inv.Run.Notice && !x.inv.Run.Silent && x.inv.Run.Module == "" && x.inv.Run.Continuation == nil {
+				x.suggestion = suggestionCandidate{}
+				if !empty && keepReply && out.record.Metadata.Runtime.UserVisible {
+					x.suggestion = suggestionCandidate{reply: suggestionReply(message), binding: binding, transport: languageModel}
+				}
 			}
 			return nil
 		}

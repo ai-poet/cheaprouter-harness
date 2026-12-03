@@ -1670,7 +1670,7 @@ reference_back: 返回上一级
 reference_preview: 仅引用预览 · 输入筛选，↑↓ 选择，Enter 确认
 reference_stale: 引用的归属或配置已改变，请移除后重新选择
 reference_unavailable: 无法打开引用
-reference_one_agent: 一条消息只能引用一个子代理，请先移除已选子代理
+reference_one_agent: "每条消息只能选择一个代理或团队，请先移除已选接收方"
 worktree_remove: 删除 worktree
 worktree_remove_preview: 移除示例记录
 worktree_remove_description: 移除后切回主 worktree

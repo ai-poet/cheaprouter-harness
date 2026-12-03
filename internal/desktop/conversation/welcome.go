@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // The new session's welcome page: the theme's hero, the wordmark, the title,
@@ -35,11 +35,14 @@ var modes = []mode{
 	{"plan", "welcome_plan", "welcome_plan_detail", "welcome_plan_prompt", icons.Dashboard, func(p *theme.Palette) ui.Color { return p.Magenta }},
 }
 
+// Bot is the identity shown on a Bot's welcome page and navigation row.
+type Bot struct{ ID, Name, Avatar string }
+
 // Welcome builds the page in place of an empty transcript. composer builds
 // the composer under the title; prompt gets a card's prompt. Below pairWidth
 // the page is compact: narrower padding, the cards stacked, and the wordmark
 // shrinks with the width, leaving room for the theme's brand beside it.
-func Welcome(c *ui.Context, s *State, composer func(), prompt func(string)) {
+func Welcome(c *ui.Context, s *State, bot *Bot, composer func(), prompt func(string)) {
 	scroll := ui.Scroll(c.Key("welcome")).Grow(1)
 	// The wordmark's light follows the pointer across the page and stays where
 	// it left.
@@ -82,6 +85,11 @@ func Welcome(c *ui.Context, s *State, composer func(), prompt func(string)) {
 		}
 		page.Padding(32, 0).Gap(12).Justify(ui.Center).Children(func() {
 			ui.Column(c.Key("hero")).FillWidth().PaddingX(padding).Gap(16).AlignItems(ui.Center).Children(func() {
+				if bot != nil {
+					kit.RoleAvatar(c, bot.ID, bot.Avatar, min(72, max(24, width/3)))
+					ui.Text(c, bot.Name).FontSize(22).FontWeight(600).TextAlign(ui.Center).FillWidth()
+					return
+				}
 				kit.Banner(c, "hero.new_session")
 				ui.Row(c).Gap(12).Padding(4, 0).AlignItems(ui.Center).Children(func() {
 					kit.Brand(c, logo)
@@ -90,6 +98,9 @@ func Welcome(c *ui.Context, s *State, composer func(), prompt func(string)) {
 				ui.Text(c, i18n.T(c, "welcome_title")).FontSize(18).TextAlign(ui.Center).FillWidth()
 			})
 			composer()
+			if bot != nil {
+				return
+			}
 			ui.Row(c.Key("modes")).FillWidth().PaddingX(padding).Gap(12).Wrap().Children(func() {
 				for i := 0; i < len(modes); i += 2 {
 					pair := ui.Row(c).Grow(1).Basis(pairWidth).MinWidth(0).Gap(12).AlignItems(ui.Stretch)

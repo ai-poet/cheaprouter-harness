@@ -42,7 +42,8 @@ including the explicit `set_session_team` rename of `SetSessionExecution`: the
 `read_file_checkpoint`). The fixture also includes two plugin version operations
 and the controller trace operations `read_trace_settings`, `save_trace_settings`,
 `clear_all_traces`, `export_trace`, `read_trace`, `clear_trace`, and
-`read_usage_v2` (observation-aware requests, with the same billing totals).
+`read_usage_v2` (observation-aware requests, with the same billing totals),
+followed by the seven PM1 Bot memory, role skill and template command contracts.
 The Go v1 inventory appends the documented `apply_git_hunk` extension for native
 working-tree review, `synthesize_speech` for read-aloud, `count_feature` for
 the desktop's anonymous feature counters and `read_plugin_memory` for live

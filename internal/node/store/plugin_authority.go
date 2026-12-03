@@ -640,6 +640,9 @@ func checkPluginScheduledStart(ctx context.Context, db *sql.Conn, scope protocol
 }
 
 func checkPluginSessionDraft(ctx context.Context, db *sql.Conn, scope protocol.PluginContext, draft protocol.ConversationStart, dispatched bool) error {
+	if draft.Role != nil || draft.UseExplicitConfig {
+		return fault(protocol.ErrorCodePermissionDenied, "selected role or explicit configuration requires a native controller")
+	}
 	if draft.Association != nil {
 		if err := validateSessionAssociation(*draft.Association); err != nil {
 			return err

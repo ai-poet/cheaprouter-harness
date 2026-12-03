@@ -276,5 +276,8 @@ func cancelAutomaticInput(ctx context.Context, db *sql.Conn, run protocol.Conver
 		return nil, err
 	}
 	events, err := activityEvent(ctx, db, run.Session)
-	return append(events, released...), err
+	if err != nil {
+		return nil, err
+	}
+	return appendProjectTaskTurnEvent(ctx, db, append(events, released...), run)
 }

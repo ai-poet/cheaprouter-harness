@@ -1,6 +1,7 @@
 package live
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -428,7 +429,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
 		r.App.Messages.CloseImages(cv.ID)
 		// An unadmitted draft can choose another execution host while offline.
-		return &composer.Context{Readonly: !unsentDraft(cv), SendBlocked: true, LocationLocked: r.draftSubmitted(cv), Interactions: cv.Waiting, Queue: cv.Queue, Projects: r.composerProjects(), Hosts: r.composerHosts(c)},
+		return &composer.Context{Readonly: !unsentDraft(cv), SendBlocked: true, LocationLocked: cv.Directory != nil || r.draftSubmitted(cv), Interactions: cv.Waiting, Queue: cv.Queue, Projects: r.composerProjects(), Hosts: r.composerHosts(c)},
 			&conversationActions{r: r, c: c, cv: cv, comp: comp}
 	} else if owner != r {
 		return owner.conversation(c, cv, comp)
@@ -506,7 +507,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 			r.composerRevisions[cv.ID] = s.Revision
 		} else {
 			comp.Model = ""
-			if saved := r.Preferences.Data.Composer; saved != nil {
+			if saved := r.Preferences.Data.Composer; saved != nil && cv.Directory == nil {
 				comp.Mode = modeChoice(saved.Mode)
 				comp.Permission = permissionChoice(saved.Permission)
 				applySaved := func(providerID protocol.ProviderID, modelID string, effort protocol.Effort, features map[string]string) bool {
@@ -543,7 +544,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		}
 		r.composerInitialized[cv.ID] = true
 	}
-	if comp.Model == "" {
+	if comp.Model == "" && !(cv.Directory != nil && unsentDraft(cv)) {
 		r.defaultComposer(comp)
 	}
 	if s, ok := r.session(cv.ID); ok && s.Revision != r.composerRevisions[cv.ID] && !r.composerSaving[cv.ID] {
@@ -567,6 +568,12 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		}
 	}
 	ctx.Models = r.offeredModels(cv.ID, ctx.Models)
+	if cv.Directory != nil {
+		ctx.FixedTeam = true
+		if unsentDraft(cv) {
+			ctx.DefaultModelLabel = i18n.T(c, "provider_model_default")
+		}
+	}
 	// A group switch or lane unbind may remove a draft's model. Do not rewrite an
 	// admitted conversation or a captured draft submission.
 	providerKey, oldModelID, _ := strings.Cut(comp.Model, "/")
@@ -604,7 +611,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	if unsentDraft(cv) {
 		ctx.Readonly = false
 		ctx.SendBlocked = !r.controller.Connected()
-		ctx.LocationLocked = r.draftSubmitted(cv)
+		ctx.LocationLocked = cv.Directory != nil || r.draftSubmitted(cv)
 	}
 	ctx.Hosts = r.composerHosts(c)
 	ctx.Projects = r.composerProjects()
@@ -614,7 +621,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		if s.Project != nil {
 			comp.Project = s.Project.String()
 		}
-		ctx.Readonly = ctx.Readonly || delegated(s)
+		ctx.Readonly = ctx.Readonly || delegated(s) || s.Archived && s.Association.IsDirectoryDiscussion()
 		for _, w := range snapshot.Worktrees {
 			if w.ID == s.Worktree {
 				comp.Worktree = w.Path
@@ -638,14 +645,28 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		}
 	}
 	ctx.References, ctx.Commands = r.references(cv, comp)
+	if _, pending := r.turnRetries[cv.ID]; !pending && !r.draftSubmitted(cv) && r.composerOutgoing[cv.ID] == nil {
+		refreshRenamedTeamReferences(comp, snapshot.Teams)
+	}
 	comp.Running = cv.Running()
+	if run, ok := activeConversationRun(page); ok && run.Silent {
+		// The transcript and its local interaction cards remain live without
+		// replacing the composer's Send action with the running-turn controls.
+		comp.Running = false
+	}
 	// Keep model controls durable without treating UI-only location edits as config.
 	teamUnsettled := r.teams != nil && r.teams.composers[cv.ID] != nil && (r.teams.composers[cv.ID].saving || r.teams.composers[cv.ID].pending != nil)
 	config, err := r.selectedComposerConfig(cv.ID, comp, ctx.Models)
 	// A new turn needs a configured model and no creation under way; the
 	// running reply's guidance uses that turn's.
 	outgoing := r.composerOutgoing[cv.ID]
-	ctx.SendBlocked = ctx.SendBlocked || !comp.Running && (err != nil || r.conversationCreating[cv.ID] || outgoing != nil && outgoing.transcript)
+	nodeChoosesModel := ctx.DefaultModelLabel != "" && comp.Model == ""
+	if r.canDispatchBot(cv, comp) && comp.DirectBot() != "" {
+		ctx.DefaultModelLabel = i18n.T(c, "provider_model_default")
+		nodeChoosesModel = true
+	}
+	ctx.SendBlocked = ctx.SendBlocked || !comp.Running &&
+		(err != nil && !nodeChoosesModel || r.conversationCreating[cv.ID] || outgoing != nil && outgoing.transcript)
 	ctx.SelectModel = func() {
 		// The providers are those of the Node this conversation runs on.
 		root := r.localRuntime()
@@ -669,7 +690,10 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	r.projectWorkspaceComposer(cv, comp, ctx)
 	r.projectComposerFiles(cv, comp, ctx)
 	r.projectCommands(cv.ID, comp, &ctx.Activity)
-	r.projectTeamComposer(cv, comp, ctx, c.Locale())
+	if cv.Directory == nil || cv.Directory.Kind == protocol.DirectoryTeam {
+		r.projectTeamComposer(cv, comp, ctx, c.Locale())
+	}
+	r.projectRecipientCard(cv, comp, ctx)
 	r.projectChildComposer(cv, comp, ctx, c.Locale())
 	r.projectInteractionStates(cv, ctx, c.Locale())
 	r.projectPluginComposer(c, cv, comp, ctx)
@@ -678,6 +702,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	actions := &conversationActions{r: r, c: c, cv: cv, comp: comp}
 	r.projectComposerModes(c, cv, comp, ctx)
 	r.projectComposerQueue(actions, ctx)
+	ctx.Prompts = r.conversationPrompts(c, cv, page, ctx)
 	ctx.Compact = actions.compact
 	ctx.Stale = func(reference composer.Reference) bool { return staleReference(ctx, reference) }
 	r.bindComposerAttachments(actions)
@@ -859,7 +884,7 @@ func (r *Runtime) references(cv *viewmodel.Conversation, comp *composer.State) (
 	refs := []composer.Reference{{ID: "context", Kind: composer.Page, Label: "reference_context", Key: true, Group: "reference_group_context", Icon: icons.Folder, Children: locations}}
 	var sessions []composer.Reference
 	for _, s := range snapshot.Sessions {
-		if s.ID.String() == cv.ID || s.Archived {
+		if s.ID.String() == cv.ID || s.Archived || s.Association.IsOwnerReview() {
 			continue
 		}
 		same := s.Project == nil && comp.Project == "" || s.Project != nil && s.Project.String() == comp.Project
@@ -869,6 +894,9 @@ func (r *Runtime) references(cv *viewmodel.Conversation, comp *composer.State) (
 	}
 	if len(sessions) > 0 {
 		refs = append(refs, composer.Reference{ID: "sessions", Kind: composer.Page, Label: "reference_sessions", Key: true, Group: "reference_group_context", Icon: icons.Chat, Children: sessions})
+	}
+	if r.canDispatchBot(cv, comp) {
+		refs = append(refs, directBotReferences(snapshot.Roles)...)
 	}
 	var models, efforts []composer.Reference
 	offered := r.offeredModels(cv.ID, r.models())
@@ -895,8 +923,63 @@ func (r *Runtime) references(cv *viewmodel.Conversation, comp *composer.State) (
 	for _, prompt := range []string{"review", "test", "explain"} {
 		commands = append(commands, composer.Reference{ID: prompt, Kind: composer.Prompt, Label: "/" + prompt, Insert: "composer_prompt_" + prompt, Icon: icons.Writing, Group: "composer_group_prompts"})
 	}
+	if session, ok := r.session(cv.ID); cv.Directory == nil && (!ok || !delegated(session) && (session.Config.Resource == nil || session.Config.Assistant != nil)) {
+		refs = append(refs, squadReferences(snapshot.Teams)...)
+	}
 	refs = append(refs, r.teamReferences(cv, comp)...)
 	return refs, commands
+}
+
+func squadReferences(teams []protocol.TeamProfile) []composer.Reference {
+	var rows []composer.Reference
+	for _, team := range teams {
+		if len(team.Members) == 0 {
+			continue
+		}
+		ref := protocol.TeamReference{ID: team.ID, Revision: team.Revision}
+		raw, err := json.Marshal(ref)
+		if err != nil {
+			continue
+		}
+		rows = append(rows, composer.Reference{ID: ref.ID.String(), Kind: composer.TeamRecipient, Label: team.Name,
+			Description: team.Description, Alias: team.Key, Icon: icons.Users, Insert: string(raw), RecipientConfig: teamReferenceConfig(team)})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return []composer.Reference{{ID: "teams", Kind: composer.Page, Label: "settings_teams", Key: true,
+		Alias: "teams", Icon: icons.Users, Group: "reference_group_context", Children: rows}}
+}
+
+func teamReferenceConfig(team protocol.TeamProfile) string {
+	team.Revision = 0
+	team.Name = ""
+	raw, _ := json.Marshal(team)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+
+func refreshRenamedTeamReferences(comp *composer.State, teams []protocol.TeamProfile) {
+	for i, ref := range comp.References {
+		if ref.Kind != composer.TeamRecipient || ref.RecipientConfig == "" {
+			continue
+		}
+		for _, team := range teams {
+			if team.ID.String() != ref.ID || team.Key != ref.Alias {
+				continue
+			}
+			var captured protocol.TeamReference
+			if json.Unmarshal([]byte(ref.Insert), &captured) != nil || captured.ID != team.ID ||
+				captured.Revision >= team.Revision || teamReferenceConfig(team) != ref.RecipientConfig {
+				break
+			}
+			raw, err := json.Marshal(protocol.TeamReference{ID: team.ID, Revision: team.Revision})
+			if err == nil && ref.Insert != string(raw) {
+				ref.Insert = string(raw)
+				comp.References[i] = ref
+			}
+			break
+		}
+	}
 }
 
 func conversationInput(m composer.Message) protocol.ConversationInput {
@@ -922,6 +1005,11 @@ func conversationInput(m composer.Message) protocol.ConversationInput {
 			var role protocol.RoleReference
 			if json.Unmarshal([]byte(ref.Insert), &role) == nil && role.ID.String() == ref.ID {
 				target = protocol.ConversationReferenceTarget{Kind: "agent", Data: role}
+			}
+		case composer.TeamRecipient:
+			var team protocol.TeamReference
+			if json.Unmarshal([]byte(ref.Insert), &team) == nil && team.ID.String() == ref.ID {
+				target = protocol.ConversationReferenceTarget{Kind: "team", Data: team}
 			}
 		case composer.Skill:
 			if packageName, name, ok := strings.Cut(ref.ID, ":"); ok && packageName != "" && name != "" {
@@ -978,6 +1066,16 @@ func composerReference(ref protocol.ConversationReference) (composer.Reference, 
 			return value, false
 		}
 		value.ID, value.Kind, value.Icon, value.Insert = role.ID.String(), composer.Agent, icons.Bot, string(encoded)
+	case "team":
+		team, ok := detail[protocol.TeamReference](ref.Target.Data)
+		if !ok {
+			return value, false
+		}
+		encoded, err := json.Marshal(team)
+		if err != nil {
+			return value, false
+		}
+		value.ID, value.Kind, value.Icon, value.Insert = team.ID.String(), composer.TeamRecipient, icons.Users, string(encoded)
 	case "skill":
 		skill, ok := detail[protocol.ConversationReferenceTargetSkillPayload](ref.Target.Data)
 		if !ok {
@@ -1056,6 +1154,13 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 	sender.restore, sender.restoreDraft = &m, draft
 	x = &sender
 	session, exists := x.r.session(x.cv.ID)
+	if bot, addressed, err := directBotTarget(m.References); addressed {
+		matching := exists && session.Association.IsDirectoryDiscussion() && session.Association.Bot != nil && *session.Association.Bot == bot
+		if err != nil || !matching && !x.r.canDispatchBot(x.cv, x.comp) {
+			x.unavailable()
+			return
+		}
+	}
 	input := conversationInput(m)
 	var recipient protocol.TurnID
 	if guide && exists {
@@ -1117,23 +1222,14 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 			return
 		}
 	}
-	config, revision, err := x.r.composerConfig(x.cv.ID, x.comp, m)
-	if err != nil {
-		x.r.discardUnsubmitted(x.cv.ID)
-		if _, exists := x.r.session(x.cv.ID); exists {
-			x.r.report(x.c, err, "session_changed")
-		} else {
-			providers := x.r.snapshot().Providers
-			if x.r.parent != nil {
-				providers = slices.Concat(providers, x.r.parent.snapshot().Providers)
-			}
-			logDraftModelRejection(m.Model, providers)
-			x.r.reportCreation(x.c, err)
-		}
-		return
-	}
-	x.r.rememberConfig(config, x.comp.Team)
 	if exists {
+		config, _, err := x.r.composerConfig(x.cv.ID, x.comp, m)
+		if err != nil {
+			x.r.discardUnsubmitted(x.cv.ID)
+			x.r.report(x.c, err, "session_changed")
+			return
+		}
+		x.r.rememberConfig(config, x.comp.Team)
 		submit := func(session protocol.Session) {
 			kind := "submit_turn"
 			var data any = protocol.CommandSubmitTurnPayload{Session: session.ID, ExpectedRevision: session.Revision, Message: input}
@@ -1156,17 +1252,27 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 		x.unavailable()
 		return
 	}
-	var project *protocol.ProjectID
-	if x.comp.Project != "" {
-		if id, err := protocol.ParseProjectID(x.comp.Project); err == nil {
-			project = &id
-		} else {
-			x.r.discardUnsubmitted(x.cv.ID)
-			x.unavailable()
-			return
+	command, err := x.r.draftCreationCommand(x.cv, x.comp, m)
+	if err != nil {
+		x.r.discardUnsubmitted(x.cv.ID)
+		if m.Model != "" {
+			providers := x.r.snapshot().Providers
+			if x.r.parent != nil {
+				providers = slices.Concat(providers, x.r.parent.snapshot().Providers)
+			}
+			logDraftModelRejection(m.Model, providers)
 		}
+		x.r.reportCreation(x.c, err)
+		return
 	}
-	command := x.r.creationCommand(project, x.r.draftWorktree(x.comp, project), config, revision)
+	switch input := command.Data.(type) {
+	case protocol.CommandCreateSessionPayload:
+		if input.Config != nil {
+			x.r.rememberConfig(*input.Config, x.comp.Team)
+		}
+	case protocol.CommandCreateSessionAtPayload:
+		x.r.rememberConfig(*input.Config, x.comp.Team)
+	}
 	ownerRuntime := x.r.creationOwner(command)
 	if !x.r.controller.Connected() || !ownerRuntime.controller.Connected() {
 		x.r.discardUnsubmitted(x.cv.ID)

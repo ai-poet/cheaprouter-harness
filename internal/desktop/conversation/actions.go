@@ -7,11 +7,11 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // Message actions. The buttons always show, as Kit's MessageFooter; the time
@@ -174,7 +174,9 @@ func (s *State) footer(c *ui.Context, t *Turn, blocks []Block, over bool, action
 					}
 				})
 			}
-			if Resendable(t.Reply.Status) && !t.Controls.ReadOnly {
+			// Retry resubmits the original input as the local user, so it
+			// cannot replay a Bot or system participant's message.
+			if Resendable(t.Reply.Status) && !t.Controls.ReadOnly && t.InputSpeaker.localInput() {
 				quiet(c, kit.IconButton(c.Key("retry"), icons.RotateCw, i18n.T(c, "chat_retry"), 28, false)).OnClick(func() { actions.Retry(t.ID) })
 			}
 		}
@@ -227,7 +229,10 @@ func exportMenu(c *ui.Context, id, turn string, disabled bool, actions Actions) 
 // while the pointer is over the message (over) or the row, Copy and Edit.
 func userFooter(c *ui.Context, t *Turn, over bool, actions Actions) {
 	p := theme.Of(c)
-	row := ui.Row(c.Key("user-footer")).FillWidth().Gap(8).Justify(ui.End).AlignItems(ui.Center).TextColor(p.Description())
+	row := ui.Row(c.Key("user-footer")).FillWidth().Gap(8).AlignItems(ui.Center).TextColor(p.Description())
+	if t.InputSpeaker.localInput() {
+		row.Justify(ui.End)
+	}
 	hovered := over || row.Hovered()
 	row.Children(func() {
 		if hovered && !t.Sent.IsZero() {
@@ -241,7 +246,7 @@ func userFooter(c *ui.Context, t *Turn, over bool, actions Actions) {
 		}
 		// A read-only session has no Edit; elsewhere it is disabled while it
 		// cannot apply or an editor is already open.
-		if !t.Controls.ReadOnly {
+		if t.editableInput() {
 			quiet(c, kit.IconButton(c.Key("edit"), icons.Writing, i18n.T(c, "message_edit"), 28, t.Editing != nil)).
 				Disabled(t.Controls.NoEdit || t.Editing != nil).OnClick(func() { actions.Edit(t.ID) })
 		}

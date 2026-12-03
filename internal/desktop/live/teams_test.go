@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
@@ -15,6 +14,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTeamsProjection(t *testing.T) {
@@ -61,12 +61,26 @@ func TestTeamsProjection(t *testing.T) {
 		team.Appearance = role.Appearance
 		team.Model = role.Model
 		team.Members = []protocol.RoleID{role.ID}
+		team.Lead = &role.ID
+		memberModel := *role.Model
+		memberModel.Features = new(map[string]string{})
+		team.MemberModels = map[protocol.RoleID]protocol.RoleModel{role.ID: memberModel}
 		r.teams.teams[profileKey(team.ID.String(), team.Revision)] = team
 		td := teamView(team)
+		if td.LeadRole != role.ID.String() || td.Lead == td.LeadRole || td.MemberModels[role.ID.String()].Features == nil {
+			t.Fatalf("wrong lead or member model projection: %+v", td)
+		}
 		td.Name = "Renamed team"
 		tg, err := r.teamDraft(td)
 		if err != nil || tg.Key != team.Key || tg.Revision != 7 || !reflect.DeepEqual(tg.Appearance, team.Appearance) || !reflect.DeepEqual(tg.Model.Features, team.Model.Features) {
 			t.Fatal("team rename discarded captured fields", tg, err)
+		}
+		if !reflect.DeepEqual(tg.Lead, team.Lead) || !reflect.DeepEqual(tg.MemberModels, team.MemberModels) {
+			t.Fatalf("the editor did not round-trip the lead and member overrides: %+v", tg)
+		}
+		td.LeadRole, td.Members, td.MemberModels = "", nil, nil
+		if tg, err = r.teamDraft(td); err != nil || tg.Lead != nil || len(tg.Members) != 0 || len(tg.MemberModels) != 0 {
+			t.Fatalf("removed member settings returned on save: %+v, %v", tg, err)
 		}
 		if got := teamKey("123 Team", []protocol.TeamProfile{{Key: "team-123-team"}}); got != "team-123-team-2" {
 			t.Fatal(got)
