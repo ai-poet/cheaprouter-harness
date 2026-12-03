@@ -274,12 +274,24 @@ func TestCompactionHandoff(t *testing.T) {
 				if err == nil {
 					t.Fatal("invalid summary replaced context")
 				}
-				var fault *protocol.Fault
-				if !errors.As(err, &fault) {
-					t.Fatalf("expected *protocol.Fault, got %T: %v", err, err)
+				if _, ok := errors.AsType[handoffFailure](err); !ok {
+					t.Fatalf("expected handoff failure, got %T: %v", err, err)
 				}
-				if fault.Code == protocol.ErrorCodeUnavailable {
-					t.Fatalf("expected actionable fault code instead of bare unavailable, got %+v", fault)
+				wantCause := "compaction summary was not a structured handoff"
+				wantDisplay := "did not return a valid structured handoff JSON after retry"
+				switch row.reason {
+				case protocol.ConversationCompactionReasonEmptySummary:
+					wantDisplay = "returned an empty summary after retry"
+				case protocol.ConversationCompactionReasonTruncatedSummary:
+					wantCause = "compaction summary reached its output limit"
+					wantDisplay = "reached the output token limit before completing"
+				}
+				if classified := model.Classify(err); classified.Kind != model.InvalidResponse || classified.Retryable() || classified.Message != wantCause {
+					t.Fatalf("expected non-retryable invalid_response with cause %q, got %+v", wantCause, classified)
+				}
+				fault := model.Fault(err)
+				if fault == nil || fault.Code != protocol.ErrorCodeInvalidRequest || !strings.Contains(fault.Message, wantDisplay) || !strings.Contains(fault.Message, "Conversation history was preserved") {
+					t.Fatalf("expected actionable fault with display text %q, got %+v", wantDisplay, fault)
 				}
 				if fault.Details == nil || fault.Details.Kind != "model_request" {
 					t.Fatalf("expected model_request fault details, got %+v", fault)
