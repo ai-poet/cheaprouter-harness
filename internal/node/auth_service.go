@@ -166,9 +166,12 @@ func (node *Node) addAuthEntry(attempt protocol.RequestID, entry *authEntry) err
 	return nil
 }
 
-func (node *Node) subscribeAuth(_ context.Context, caller protocol.NodeID, topic protocol.Topic) (link.Subscription, error) {
+func (node *Node) subscribeAuth(ctx context.Context, caller protocol.NodeID, topic protocol.Topic) (link.Subscription, error) {
 	stream := &authEvents{node: node, topic: topic.Kind, initial: true, closed: make(chan struct{})}
-	if topic.Kind != "connections" {
+	if topic.Kind == "connections" {
+		stream.user = userFromContext(ctx)
+		stream.includeSecrets = caller == node.ID() && stream.user.Local
+	} else {
 		attempt, ok := dispatchPayload[protocol.RequestID](topic.Data)
 		if !ok {
 			return nil, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "authorization attempt is required"}
@@ -185,14 +188,16 @@ func (node *Node) subscribeAuth(_ context.Context, caller protocol.NodeID, topic
 }
 
 type authEvents struct {
-	node    *Node
-	topic   string
-	entry   *authEntry
-	initial bool
-	cursor  uint64
-	closed  chan struct{}
-	once    sync.Once
-	next    sync.Mutex
+	user           protocol.User
+	includeSecrets bool
+	node           *Node
+	topic          string
+	entry          *authEntry
+	initial        bool
+	cursor         uint64
+	closed         chan struct{}
+	once           sync.Once
+	next           sync.Mutex
 }
 
 func (stream *authEvents) Close() error {
@@ -225,6 +230,7 @@ func (stream *authEvents) Next(ctx context.Context) (protocol.Update, error) {
 				return value, nil
 			}
 			control.mu.Unlock()
+			ctx := store.WithUser(ctx, stream.user)
 			var value protocol.PluginConnectorChanges
 			err := stream.node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
 				var err error
@@ -232,7 +238,7 @@ func (stream *authEvents) Next(ctx context.Context) (protocol.Update, error) {
 				return err
 			})
 			if err == nil {
-				value.Connections, err = stream.node.connectorConnections(ctx)
+				value.Connections, err = stream.node.connectorConnections(ctx, stream.includeSecrets)
 			}
 			value.Cursor = revision
 			return protocol.Update{Kind: "connections_changed", Data: value}, err

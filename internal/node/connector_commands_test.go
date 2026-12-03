@@ -3,6 +3,7 @@ package node
 import (
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,7 +22,7 @@ func TestPluginConnectorAccess(t *testing.T) {
 		t.Helper()
 		source := t.TempDir()
 		for file, content := range map[string]string{
-			"plugin.json": `{"$schema":"` + plugins.ManifestSchema + `","name":"` + name + `","version":"0.1.0","extensions":{"dev.sailry.platform":{"api_version":"v1","actions":[],"connectors":[{"id":"account","display":{"label":"Fixture account"},"accounts":"single","origins":["https://fixture.test"],"auth":[{"kind":"secret","fields":["token"]}],"fields":[{"name":"token","title":"Token","secret":true}],"inject":[{"server":"server","header":"Authorization","prefix":"Bearer ","field":"token"}]}],"host":{"entry":"` + entry + `","resources":["` + entry + `"],"handlers":["probe"],"read_only":["probe"]}}}}`,
+			"plugin.json": `{"$schema":"` + plugins.ManifestSchema + `","name":"` + name + `","version":"0.1.0","extensions":{"dev.sailry.platform":{"api_version":"v1","actions":[],"connectors":[{"id":"account","display":{"label":"Fixture account"},"accounts":"single","origins":["https://fixture.test"],"auth":[{"kind":"secret","fields":["token","second_key"]}],"fields":[{"name":"token","title":"Token","secret":true},{"name":"second_key","title":"Second key","secret":true},{"name":"label","title":"Label"}],"inject":[{"server":"server","header":"Authorization","prefix":"Bearer ","field":"token"}]}],"host":{"entry":"` + entry + `","resources":["` + entry + `"],"handlers":["probe"],"read_only":["probe"]}}}}`,
 			"mcp.json":    `{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"server":{"type":"streamable-http","url":"https://fixture.test/mcp"}}}`,
 			entry: `import {list,types,status} from "sailry/connectors";
 export async function probe(){const own=await status("account");return {rows:await list(),types:await types(),state:own?.state??null};}`,
@@ -46,7 +47,12 @@ export async function probe(){const own=await status("account");return {rows:awa
 			}
 			capture, err := store.PrepareConnectorLogin(ctx, db, protocol.NewRequestID(), protocol.CommandStartConnectorLoginPayload{
 				Package: plugins.PackageReference(info), Connector: "account", Method: protocol.PluginConnectorKindSecret,
-				Input: protocol.PluginConnectorInput{Fields: map[string]string{}, Secrets: map[string]protocol.Secret{"token": protocol.NewSecret("token-" + name)}},
+				Input: protocol.PluginConnectorInput{
+					Fields: map[string]string{"label": "public-fixture"},
+					Secrets: map[string]protocol.Secret{
+						"token": protocol.NewSecret("token-" + name), "second_key": protocol.NewSecret("second-" + name),
+					},
+				},
 			})
 			if err != nil {
 				return err
@@ -127,6 +133,67 @@ export async function probe(){const own=await status("account");return {rows:awa
 			if !names["connector-one"] || !names["connector-two"] {
 				t.Fatalf("controller %s lost a package: %s", kind, raw)
 			}
+		}
+	})
+	t.Run("only direct local owner reads contain connector secrets", func(t *testing.T) {
+		check := func(rows []protocol.PluginConnectorConnection, visible bool) {
+			t.Helper()
+			for _, row := range rows {
+				if row.ID != oneConnection.ID {
+					continue
+				}
+				want := map[string]string{"label": "public-fixture"}
+				if visible {
+					want["token"], want["second_key"] = "token-connector-one", "second-connector-one"
+				}
+				if !maps.Equal(row.Fields, want) {
+					t.Fatal("connection fields do not match caller's credential access")
+				}
+				return
+			}
+			t.Fatal("fixture connection is missing")
+		}
+		read := func(caller protocol.NodeID, request protocol.Request, visible bool) {
+			t.Helper()
+			result := dispatchFixture(t, node, caller, request)
+			if result.Fault != nil {
+				t.Fatalf("list connections: %v", result.Fault)
+			}
+			rows, ok := result.Output.Data.([]protocol.PluginConnectorConnection)
+			if !ok {
+				t.Fatalf("unexpected connections output: %T", result.Output.Data)
+			}
+			check(rows, visible)
+		}
+		list := protocol.Command{Kind: "list_connections"}
+		read(node.ID(), scoped(one, list), false)
+		read(node.ID(), protocol.NewRequest(node.ID(), list), true)
+
+		// A legacy paired device can share the local user's inventory without
+		// being the direct local controller and seeing credential values.
+		peer := protocol.NodeID{42}
+		if err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+			return store.SetLinkTrust(ctx, db, peer, true)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		read(peer, protocol.NewRequest(node.ID(), list), false)
+
+		for _, caller := range []protocol.NodeID{node.ID(), peer} {
+			stream, err := node.Subscribe(ctx, caller, protocol.Topic{Kind: "connections"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			update, err := stream.Next(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, ok := update.Data.(protocol.PluginConnectorChanges)
+			if !ok {
+				t.Fatalf("unexpected connections update: %T", update.Data)
+			}
+			check(changes.Connections, caller == node.ID())
 		}
 	})
 	t.Run("connection management and foreign logins stay refused", func(t *testing.T) {

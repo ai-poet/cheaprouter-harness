@@ -301,7 +301,9 @@ client secrets, private registrations and other renewal material remain at the
 source. Declared runtime header and connector slots cannot expose those fields.
 Machine-bound CLI credentials stay on their own Node. The implementation stores
 secrets as plaintext in private profile databases; it has no encrypted vault or
-OS keychain. Public projections and diagnostics exclude secret values.
+OS keychain. Public projections, durable command outcomes and diagnostics exclude
+connector secret values. The direct local owner's Connector settings read can
+return saved secret fields for masked editing, but never OAuth grants.
 
 Renewable grants with a known issue time are due at
 `issued_at + (expires_at - issued_at) / 4`, respecting any provider-declared
