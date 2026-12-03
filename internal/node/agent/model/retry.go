@@ -134,7 +134,7 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 		}
 		attempt := Attempt{RequestID: requestID, RequestStarted: requestStarted, Index: index, Started: timer.Now(), RetryLimit: MainRetries}
 		owner, cancel := context.WithCancel(ctx)
-		firstOutputTimer := schedule.firstOutputTimer(attempt.Started, cancel)
+		firstOutputTimer, replayIdle := schedule.firstOutputTimer(attempt.Started, cancel)
 		outputWaitExhausted := firstOutputTimer == nil && owner.Err() != nil
 		owner, capture := captureAttempt(owner, call, timer, attempt.Started)
 		if scope != nil {
@@ -225,6 +225,14 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 		}
 		if ctx.Err() != nil {
 			err, waitExhausted = ctx.Err(), false
+		} else if waitExhausted && schedule.originDeadline.IsZero() {
+			if replayIdle > 0 {
+				// Charge the heartbeat-only replay as a stall and let the
+				// remaining retry budget decide whether to replay again.
+				err, waitExhausted = stallError{idle: replayIdle}, false
+			} else {
+				err = &Failure{Kind: Network, Message: "Model retry wait budget exhausted before replay"}
+			}
 		}
 		cancel()
 		attempt.Finished = timer.Now()

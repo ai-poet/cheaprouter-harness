@@ -258,7 +258,7 @@ func TestRetryPolicyExhaustedBudgetGuards(t *testing.T) {
 			policy.waited = spent
 			policy.originDeadline = now.Add(time.Minute)
 			ctx, cancel := context.WithCancel(t.Context())
-			if timer := policy.firstOutputTimer(now, cancel); timer != nil {
+			if timer, _ := policy.firstOutputTimer(now, cancel); timer != nil {
 				timer.Stop()
 				cancel()
 				t.Fatalf("started a first-output timer with %v spent", spent)

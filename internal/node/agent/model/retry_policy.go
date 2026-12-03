@@ -27,6 +27,7 @@ type retryPolicy struct {
 	responseRetry  *ResponseRetry
 	originDeadline time.Time
 	retryAt        time.Time
+	watchReplay    bool
 	nativeResends  uint64
 }
 
@@ -120,17 +121,22 @@ func (policy *retryPolicy) fits(ctx context.Context, attempt Attempt, now time.T
 	return delay < remaining && attempt.Finished.Sub(attempt.Started) < remaining-delay
 }
 
-// An admitted retry after a 524 has the remaining request window to start
-// producing output. A productive stream keeps its ordinary idle timeout.
-func (policy *retryPolicy) firstOutputTimer(start time.Time, cancel context.CancelFunc) *time.Timer {
-	if policy.originDeadline.IsZero() {
-		return nil
+// After a gateway failure, transport heartbeats alone do not prove the replay
+// is making progress. Productive streams keep their ordinary transport timer.
+func (policy *retryPolicy) firstOutputTimer(start time.Time, cancel context.CancelFunc) (*time.Timer, time.Duration) {
+	if policy.originDeadline.IsZero() && !policy.watchReplay {
+		return nil, 0
 	}
-	if retryWaitBudget-policy.waited <= 0 {
+	remaining := retryWaitBudget - policy.waited
+	if remaining <= 0 {
 		cancel()
-		return nil
+		return nil, 0
 	}
-	return time.AfterFunc(max(0, policy.originDeadline.Sub(start)), cancel)
+	if !policy.originDeadline.IsZero() {
+		return time.AfterFunc(max(0, policy.originDeadline.Sub(start)), cancel), 0
+	}
+	idle := min(stallTimeout, remaining)
+	return time.AfterFunc(idle, cancel), idle
 }
 
 func (policy *retryPolicy) next(ctx context.Context, attempt Attempt, now time.Time) (time.Duration, bool) {
@@ -149,10 +155,14 @@ func (policy *retryPolicy) next(ctx context.Context, attempt Attempt, now time.T
 		// local wait within its cap; a provider's minimum may still exceed it.
 		delay = min(policy.schedule.NextBackOff(), policy.schedule.MaxInterval)
 	}
-	delay = max(delay, retryHint(attempt.Failure, now))
-	if !policy.originDeadline.IsZero() {
+	hint := retryHint(attempt.Failure, now)
+	delay = max(delay, hint)
+	gatewayRetry := attempt.Status != nil && *attempt.Status == http.StatusServiceUnavailable && attempt.Failure.Retryable()
+	policy.retryAt = time.Time{}
+	if !policy.originDeadline.IsZero() || hint > 0 && gatewayRetry {
 		policy.retryAt = now.Add(delay)
 	}
+	policy.watchReplay = policy.watchReplay || gatewayRetry
 	// Never shorten the provider's minimum to fit the remaining budget.
 	return delay, delay <= remaining && policy.fits(ctx, attempt, now, delay)
 }
