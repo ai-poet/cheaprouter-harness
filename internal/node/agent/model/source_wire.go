@@ -196,7 +196,7 @@ func sourceRequestBytes(config transportConfig, call fantasy.Call, body map[stri
 		}
 		suffix = []string{"stream", "input", "max_output_tokens"}
 	case "google":
-		prefix = []string{"contents", "generationConfig", "tools", "systemInstruction"}
+		prefix = []string{"contents", "generationConfig", "tools", "toolConfig", "systemInstruction"}
 	default:
 		prefix = []string{"model", "messages", "tools", "temperature"}
 		suffix = []string{"max_tokens", "max_completion_tokens", "stream", "stream_options"}
@@ -350,7 +350,9 @@ func sourceTools(kind string, value any, call fantasy.Call) (any, error) {
 				return nil, err
 			}
 		}
-		return result, nil
+		// GenerateContent defines tools as a repeated field, even when all
+		// function declarations belong to one group.
+		return []sourceGoogleTools{result}, nil
 	default:
 		var result []sourceChatTool
 		if err := decodeSource(value, &result); err != nil {
