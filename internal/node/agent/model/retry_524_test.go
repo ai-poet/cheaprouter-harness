@@ -247,3 +247,53 @@ func TestStallAfterModelOutputKeepsNormalRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestRetryPolicyExhaustedBudgetGuards(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		timer := clock.System{}
+		now := timer.Now()
+		for _, spent := range []time.Duration{retryWaitBudget, retryWaitBudget + time.Second} {
+			policy := newRetryPolicy()
+			policy.waited = spent
+			policy.originDeadline = now.Add(time.Minute)
+			ctx, cancel := context.WithCancel(t.Context())
+			if timer := policy.firstOutputTimer(now, cancel); timer != nil {
+				timer.Stop()
+				cancel()
+				t.Fatalf("started a first-output timer with %v spent", spent)
+			}
+			if ctx.Err() != context.Canceled {
+				cancel()
+				t.Fatal("an exhausted origin retry was not cancelled immediately")
+			}
+			cancel()
+
+			delay := time.Second
+			attempt := Attempt{Failure: &Failure{Kind: Unavailable}, RetryDelay: &delay}
+			if _, allowed := policy.next(t.Context(), attempt, now); allowed {
+				t.Fatal("scheduled retry with no remaining budget")
+			}
+			if ready, err := policy.wait(t.Context(), timer, attempt); err != nil || ready {
+				t.Fatalf("backoff wait = (%t, %v), want (false, nil)", ready, err)
+			}
+
+			cooldowns := NewCooldowns()
+			cooldowns.ObserveThrottle("cooldown", &Failure{Kind: RateLimited}, now, delay)
+			if ready, err := policy.waitCooldown(t.Context(), timer, cooldowns, "cooldown"); err != nil || ready {
+				t.Fatalf("cooldown wait = (%t, %v), want (false, nil)", ready, err)
+			}
+			// A free slot would be granted without waiting if the budget
+			// check were left to AcquireSlot.
+			if release, ready, err := policy.waitConcurrencySlot(t.Context(), timer, cooldowns, "free"); err != nil || ready {
+				if release != nil {
+					release()
+				}
+				t.Fatalf("concurrency slot = (%t, %v), want (false, nil)", ready, err)
+			}
+			if elapsed := timer.Now().Sub(now); elapsed != 0 {
+				t.Fatalf("budget guards waited %v", elapsed)
+			}
+		}
+	})
+}

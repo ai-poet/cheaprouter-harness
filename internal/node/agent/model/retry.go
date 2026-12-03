@@ -135,6 +135,7 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 		attempt := Attempt{RequestID: requestID, RequestStarted: requestStarted, Index: index, Started: timer.Now(), RetryLimit: MainRetries}
 		owner, cancel := context.WithCancel(ctx)
 		firstOutputTimer := schedule.firstOutputTimer(attempt.Started, cancel)
+		outputWaitExhausted := firstOutputTimer == nil && owner.Err() != nil
 		owner, capture := captureAttempt(owner, call, timer, attempt.Started)
 		if scope != nil {
 			capture.trace = scope.Begin(requestID, int(index+1), protected...)
@@ -148,7 +149,11 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 				nextModel, releaseHTTP1 = alternative, release
 			}
 		}
-		stream, err := nextModel.Stream(owner, call)
+		var stream fantasy.StreamResponse
+		err := owner.Err()
+		if err == nil {
+			stream, err = nextModel.Stream(owner, call)
+		}
 		var pending []fantasy.StreamPart
 		streamed, escaped, finished, released := false, false, false, false
 		if err == nil && stream != nil {
@@ -214,7 +219,7 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 				}
 			}
 		}
-		waitExhausted := firstOutputTimer != nil && !firstOutputTimer.Stop() && !released
+		waitExhausted := (outputWaitExhausted || firstOutputTimer != nil && !firstOutputTimer.Stop()) && !released
 		if err == nil && !finished {
 			err = io.ErrUnexpectedEOF
 		}
