@@ -150,6 +150,11 @@ identity below the target is project → worktree → session or terminal.
 Navigation does not change that scope. File and Git operations retain their
 captured worktree; plugin surfaces retain their Node and resource
 identity. Registered projects remain at their original filesystem paths.
+When a Node sets a project root, it resolves filesystem links and confines
+project registration, workspace files, browsing and local project media to that
+directory. Approved external file access may still cross worktrees inside the
+root; without a root, its existing behavior is unchanged. This setting does
+not replace process isolation or relocate Node-owned scratch workspaces.
 
 Machine paths carry their owner as `HostPath{node, path}`. Caching configuration
 does not move its files to another execution Node. Legacy locations remain

@@ -106,8 +106,11 @@ func (node *Node) workspaceRoot(ctx context.Context, id protocol.WorktreeID, int
 		}
 		return nil
 	})
-	if err != nil || !owned {
-		return root, err
+	if err != nil {
+		return "", err
+	}
+	if !owned {
+		return node.boundedProjectPath(root)
 	}
 	profile, err := core.OpenFiles(node.profile.Ownership.Path, core.ManualFiles)
 	if err != nil {
@@ -307,6 +310,10 @@ func (node *Node) workspaceIO(ctx context.Context, caller protocol.NodeID, reque
 				return scope.result(output), err
 			}
 			return files.Apply(ctx, root, prepared)
+		}
+		if command.Kind == "manage_files" && node.projectRoot != "" {
+			results, err := files.ManageChecked(ctx, *command.Data.(*protocol.FileBrowserAction), node.checkBrowserTarget)
+			return protocol.Output{Kind: "files_managed", Data: results}, err
 		}
 		return files.MutateEntries(ctx, source, root, command, access)
 	}
@@ -612,6 +619,11 @@ func (node *Node) protectWorkspaceMutation(source, root string, command protocol
 			return err
 		}
 		for _, value := range values {
+			if node.projectRoot != "" {
+				if err := node.checkBrowserTarget(value); err != nil {
+					return err
+				}
+			}
 			add(value.Root, value.Name)
 		}
 	case *protocol.CommandApplyChangesPayload:

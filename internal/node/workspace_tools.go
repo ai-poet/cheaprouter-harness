@@ -167,10 +167,17 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 		}
 		args := call.Arguments
 		worktree := filepath.Clean(inv.Worktree.Path)
+		if node.projectRoot != "" {
+			var err error
+			worktree, err = node.workspaceRoot(ctx, inv.Run.Worktree, true)
+			if err != nil {
+				return err
+			}
+		}
 		var scope externalFileScope
 		if fullFiles {
 			worktree = resolvedPath(worktree)
-			canonical := func(path string) (string, error) { return localPath(worktree, canonicalPath(path)), nil }
+			canonical := func(path string) (string, error) { return node.externalFilePath(worktree, path) }
 			var err error
 			if args, err = fileArgPaths(declaration.Operation, args, canonical); err != nil {
 				return err
@@ -178,6 +185,9 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 			paths := collectFileArgPaths(declaration.Operation, args)
 			scope.root = externalRoot(worktree, paths)
 			if scope.root != "" {
+				if node.projectRoot != "" {
+					scope.root = node.projectRoot
+				}
 				for _, path := range paths {
 					if !filepath.IsAbs(path) {
 						scope.worktree = worktree

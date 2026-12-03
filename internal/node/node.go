@@ -78,6 +78,7 @@ type Node struct {
 	processes        *process.Service
 	watches          *workspaceWatches
 	codeIndex        *codeIndexControls
+	projectRoot      string // canonical directory, when configured
 	computerOverlay  computer.Overlay
 	environment      process.Environment
 	processAfter     func(time.Duration) <-chan time.Time
@@ -150,6 +151,9 @@ var _ link.Handler = (*Node)(nil)
 
 // Options selects native modules and injects process and clock boundaries.
 type Options struct {
+	// ProjectRoot restricts project and workspace file paths to an existing
+	// local directory. Empty preserves normal Node behavior.
+	ProjectRoot   string
 	Assembly      moduleapi.Assembly
 	Headless      bool
 	MCP           *mcp.Options
@@ -173,6 +177,13 @@ func Start(ctx context.Context, path string) (*Node, error) {
 }
 
 func StartWithOptions(ctx context.Context, path string, options Options) (*Node, error) {
+	if options.ProjectRoot != "" {
+		root, err := store.WorkspaceDirectory(options.ProjectRoot)
+		if err != nil {
+			return nil, fmt.Errorf("project root: %w", err)
+		}
+		options.ProjectRoot = root
+	}
 	var assembly moduleapi.Assembly
 	if len(options.Assembly.Modules) != 0 {
 		assembly.Modules = slices.Clone(options.Assembly.Modules)
@@ -204,7 +215,7 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		return nil, err
 	}
 	nodeContext, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	value := &Node{cancel: cancel, profile: profile, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
+	value := &Node{cancel: cancel, profile: profile, projectRoot: options.ProjectRoot, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
 	value.modules, value.registeredModules = assembly, registered
 	if len(registered) != 0 {
 		value.moduleClock = options.DispatchClock

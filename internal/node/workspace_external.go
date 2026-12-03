@@ -53,8 +53,19 @@ func externalRoot(worktree string, paths []string) string {
 	return ""
 }
 
+// externalFilePath keeps the existing no-follow semantics for the named entry
+// while rejecting absolute paths outside the optional project boundary.
+func (node *Node) externalFilePath(worktree, path string) (string, error) {
+	if filepath.IsAbs(path) {
+		if _, err := node.boundedProjectFile(path); err != nil {
+			return "", err
+		}
+	}
+	return localPath(worktree, canonicalPath(path)), nil
+}
+
 // rootPath maps a worktree-relative or absolute path to its form relative to
-// root, the volume root the call runs from.
+// the volume or project root the call runs from.
 func rootPath(worktree, root, path string) (string, error) {
 	absolute := path
 	if !filepath.IsAbs(path) {
@@ -66,6 +77,9 @@ func rootPath(worktree, root, path string) (string, error) {
 	absolute = filepath.Clean(absolute)
 	if !strings.EqualFold(filepath.VolumeName(absolute), filepath.VolumeName(root)) {
 		return "", &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "one file operation cannot span volumes"}
+	}
+	if !withinWorkspace(absolute, root) {
+		return "", projectPathDenied()
 	}
 	rel, err := filepath.Rel(root, absolute)
 	if err != nil {

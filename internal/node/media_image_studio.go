@@ -618,8 +618,11 @@ func (node *Node) loadReferenceImages(ctx context.Context, inv *store.AgentInvoc
 			return nil, err
 		}
 		if confined == nil {
-			var err error
-			confined, err = core.OpenFiles(inv.Worktree.Path, core.RestrictedFiles)
+			root, err := node.mediaWorkspaceRoot(inv)
+			if err != nil {
+				return nil, err
+			}
+			confined, err = core.OpenFiles(root, core.RestrictedFiles)
 			if err != nil {
 				return nil, err
 			}
@@ -666,6 +669,10 @@ func (node *Node) generateImageViaStudio(
 		return engine.ToolResult{}, mediaFault(protocol.ErrorCodeNotConfigured, "image backend is not initialized")
 	}
 
+	root, err := node.mediaWorkspaceRoot(inv)
+	if err != nil {
+		return engine.ToolResult{}, err
+	}
 	refs, err := node.loadReferenceImages(ctx, inv, opts.references)
 	if err != nil {
 		return engine.ToolResult{}, err
@@ -690,7 +697,7 @@ func (node *Node) generateImageViaStudio(
 	defer releaseReserved()
 
 	for _, target := range planned {
-		file, done, err := generatedTarget(ctx, inv.Worktree.Path, target, imagestudio.MaxDownloadBytes)
+		file, done, err := generatedTarget(ctx, root, target, imagestudio.MaxDownloadBytes)
 		if err != nil {
 			var fault *protocol.Fault
 			if errors.As(err, &fault) && fault.Code == protocol.ErrorCodeRevisionConflict {
@@ -766,7 +773,7 @@ func (node *Node) generateImageViaStudio(
 				extraPath = swapExtension(extraPath, img.Ext)
 			}
 			var err error
-			file, done, err = generatedTarget(ctx, inv.Worktree.Path, extraPath, imagestudio.MaxDownloadBytes)
+			file, done, err = generatedTarget(ctx, root, extraPath, imagestudio.MaxDownloadBytes)
 			if err != nil {
 				return engine.ToolResult{}, err
 			}
@@ -775,7 +782,7 @@ func (node *Node) generateImageViaStudio(
 		if !opts.explicitFileName {
 			if adjusted := swapExtension(targetPath, img.Ext); adjusted != targetPath {
 				done()
-				newFile, newDone, err := generatedTarget(ctx, inv.Worktree.Path, adjusted, imagestudio.MaxDownloadBytes)
+				newFile, newDone, err := generatedTarget(ctx, root, adjusted, imagestudio.MaxDownloadBytes)
 				if err != nil {
 					return engine.ToolResult{}, err
 				}
