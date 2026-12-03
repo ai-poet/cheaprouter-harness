@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 
 	"charm.land/fantasy"
@@ -281,10 +282,19 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 			}
 			if message.Role == fantasy.MessageRoleSystem {
 				body["systemInstruction"] = map[string]any{"parts": parts}
-			} else {
+			} else if len(parts) > 0 {
 				role := "user"
 				if message.Role == fantasy.MessageRoleAssistant {
 					role = "model"
+				}
+				// Tool results and human input are both user turns on Gemini.
+				// Keep all parts in order, including signed function calls.
+				if len(contents) > 0 {
+					previous := wireObject(contents[len(contents)-1])
+					if previous["role"] == role {
+						previous["parts"] = append(wireArray(previous["parts"]), parts...)
+						continue
+					}
 				}
 				contents = append(contents, map[string]any{"role": role, "parts": parts})
 			}
@@ -324,6 +334,7 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 		}
 		if len(declarations) > 0 {
 			body["tools"] = []any{map[string]any{"functionDeclarations": declarations}}
+			body["toolConfig"] = map[string]any{"functionCallingConfig": map[string]any{"mode": "AUTO"}}
 		}
 	default:
 		messages := []any{}
@@ -409,7 +420,7 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 		}
 		for key, value := range params.Body {
 			if key == "generationConfig" {
-				generation := wireObject(body[key])
+				generation := maps.Clone(wireObject(body[key]))
 				if generation == nil {
 					generation = map[string]any{}
 				}
@@ -427,6 +438,9 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 	}
 	for _, key := range config.Remove {
 		delete(body, key)
+	}
+	if config.Kind == "google" {
+		boundGoogleOutput(config, body)
 	}
 	if config.Kind == "anthropic" && body["compaction"] != nil {
 		// A summarization request rejects context editing, stop sequences,

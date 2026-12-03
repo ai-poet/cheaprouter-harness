@@ -200,7 +200,7 @@ func readProviderCatalog(ctx context.Context, db *sql.Conn, query protocol.Conve
 			if err != nil {
 				return result, err
 			}
-			if vision {
+			if vision != nil && *vision {
 				model.Inputs = append(model.Inputs, "image")
 			}
 		}
@@ -239,7 +239,7 @@ func providerCatalogEntries(ctx context.Context, db *sql.Conn, query protocol.Co
 				continue
 			}
 			entries = append(entries, entry)
-			if len(ids) == 0 && len(entries) > int(query.Limit) {
+			if len(ids) == 0 && query.Limit > 0 && len(entries) > int(query.Limit) {
 				break
 			}
 		}
@@ -262,6 +262,10 @@ func providerCatalogEntries(ctx context.Context, db *sql.Conn, query protocol.Co
 		return rows.Err()
 	}
 	if len(query.IDs) == 0 {
+		if query.Limit == 0 {
+			err := read(db.QueryContext(ctx, "SELECT provider,id,body FROM model_catalog WHERE provider=?1", *query.Provider))
+			return entries, err
+		}
 		after := ""
 		if query.After != nil {
 			after = *query.After

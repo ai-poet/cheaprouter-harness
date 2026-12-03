@@ -307,6 +307,11 @@ windows below 8,192 tokens do not establish a capacity. An unknown context
 uses an internal budget estimate, but the conversation meter does not display
 it as a known denominator. Recorded measurements retain their captured limit.
 
+The Node resolves image input before capturing a turn. User capability tags and
+explicit discovery take precedence over the channel catalog. A catalog alias can
+resolve through its canonical model, but missing or conflicting metadata does not
+block image input on a route that can carry it.
+
 Sign-in and renewal run on the controller. Execution hosts receive static keys
 and the current runtime credentials needed for their captured operations, with
 the original account identity, generation and real expiry. Refresh tokens, OAuth
