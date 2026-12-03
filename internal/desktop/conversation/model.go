@@ -89,7 +89,7 @@ func (s Speaker) localInput() bool {
 }
 
 func (t *Turn) editableInput() bool {
-	return !t.Reply.Notice && t.InputSpeaker.localInput()
+	return !t.Controls.ReadOnly && !t.Reply.Notice && t.InputSpeaker.localInput()
 }
 
 // Segment starts with its inputs and ends before the next segment's From.

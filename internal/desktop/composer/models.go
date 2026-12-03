@@ -81,6 +81,7 @@ const (
 	layerMain layer = iota
 	layerModels
 	layerTeams
+	layerOptions
 )
 
 // team returns the team the draft runs as, nil for the model alone.
@@ -181,6 +182,10 @@ func modelChipWidth(toolbarWidth float32) float32 {
 func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 	p := theme.Of(c)
 	m := s.displayModel(ctx, s.Chosen(ctx.Models))
+	team := s.team(ctx)
+	if ctx.Bot != nil {
+		m = s.recipientModel(ctx)
+	}
 	compact := s.width > 0 && s.width < compactWidth
 	narrow := s.width > 0 && s.width < iconWidth
 	tight := s.width > 0 && s.width < tightWidth
@@ -195,7 +200,7 @@ func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 	if tight {
 		textSize = 13
 	}
-	if len(ctx.Models) == 0 {
+	if len(ctx.Models) == 0 && ctx.Bot == nil && team == nil {
 		// model_label without a configuration: the chip reads Select model
 		// and opens the Node's model settings.
 		label := i18n.T(c, "composer_select_model")
@@ -220,7 +225,6 @@ func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 		})
 		return
 	}
-	team := s.team(ctx)
 	effort := ""
 	if len(efforts(m)) > 0 {
 		effort = s.EffortName(c, m)
@@ -238,13 +242,18 @@ func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 	if team != nil {
 		label = i18n.T(c, "composer_model_settings") + ": " + team.Name + " · " + lead
 	}
+	if ctx.Bot != nil {
+		label = i18n.T(c, "composer_model_settings") + ": " + ctx.Bot.Name
+	}
 	fast, other := s.chosenFeatures(c, m)
 	for _, f := range append(fast, other...) {
 		label += " · " + f.label
 	}
 	chip := kit.GhostLook(c, ui.ButtonBase(c.Key("model")), s.picker).Label(label).Height(32).PaddingX(padX).Gap(gap).Radius(16).
 		MaxWidth(width).MinWidth(0).Shrink(1).Disabled(ctx.Readonly)
-	if team != nil {
+	if ctx.Bot != nil {
+		kit.Tooltip(c, chip, ctx.Bot.Name+" · "+displayName)
+	} else if team != nil {
 		kit.Tooltip(c, chip, lead)
 	} else if compact || (m.Group != nil && m.Group.Summary != "") {
 		tip := lead
@@ -264,7 +273,7 @@ func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 		}
 	}
 	chip.HasPopup(ui.PopupDialog).Expanded(s.picker).Children(func() {
-		if team == nil && !compact && m.Provider != "" {
+		if ctx.Bot == nil && team == nil && !compact && m.Provider != "" {
 			kit.Tooltip(c, kit.Tag(c, Badge(m.Provider)).Shrink(0), m.Provider)
 		}
 		if !tight {
@@ -272,7 +281,12 @@ func (s *State) modelChip(c *ui.Context, ctx *Context, actions Actions) {
 				badge(f)
 			}
 		}
-		if team != nil {
+		if ctx.Bot != nil {
+			if !tight {
+				kit.RoleAvatar(c, ctx.Bot.ID, ctx.Bot.Avatar, 20)
+			}
+			ui.Text(c, ctx.Bot.Name).FontSize(textSize).SingleLine().Shrink(1).MinWidth(0)
+		} else if team != nil {
 			if !tight {
 				avatarSize := float32(20)
 				if compact {
@@ -381,7 +395,18 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 	// The main page has the team row's divider (1, and a gap of 8); the
 	// team list is as tall as its rows, the model picker the full height.
 	h := float32(108 + teamRow + 9)
-	if s.layer == layerMain {
+	team := s.team(ctx)
+	hasCard := ctx.Bot != nil || team != nil
+	if s.layer == layerMain && hasCard {
+		_, wh := c.Size()
+		room := max(anchor.Y, wh-anchor.Y-anchor.H)
+		chrome := windowInset + modelPopoverGap + 2*(modelPopoverPadding+1)
+		ui.Scroll(c.Key("recipient-card-scroll")).FillWidth().MinWidth(0).
+			MaxHeight(min(panelHeight, max(0, room-float32(chrome)))).
+			Disabled(ctx.Readonly || s.TeamLocked).Children(func() { s.recipientCard(c, ctx, team) })
+		return
+	}
+	if s.layer == layerMain || s.layer == layerOptions {
 		m := s.displayModel(ctx, s.controlModel(s.controlModels(ctx)))
 		if len(efforts(m)) == 0 {
 			h = float32(68 + teamRow + 9)
@@ -389,7 +414,9 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 		if m.Group != nil {
 			h += 24
 		}
-		if ctx.FixedTeam {
+		if s.layer == layerOptions {
+			h -= teamRow + 9 - 28 - 8
+		} else if ctx.FixedTeam {
 			h -= teamRow + 9
 		}
 	}
@@ -426,6 +453,9 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 			s.modelPicker(c, ctx)
 		case layerTeams:
 			s.teamList(c, ctx, actions)
+		case layerOptions:
+			s.recipientPageButton(c, "card-back", "composer_back", icons.ArrowLeft, func() { s.layer = layerMain })
+			s.mainPanel(c, ctx)
 		default:
 			s.mainPanel(c, ctx)
 		}
@@ -438,9 +468,14 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 func (s *State) mainPanel(c *ui.Context, ctx *Context) {
 	p := theme.Of(c)
 	m := s.displayModel(ctx, s.controlModel(s.controlModels(ctx)))
+	if s.layer == layerOptions && (ctx.Bot == nil || ctx.BotModel == nil) {
+		if member := s.memberSelection(); member != nil {
+			m = cardModel(s.controlModels(ctx), member.Model, ctx.DefaultModelLabel)
+		}
+	}
 	effortIndex := s.controlEffort()
 	list := efforts(m)
-	if !ctx.FixedTeam {
+	if !ctx.FixedTeam && s.layer != layerOptions {
 		s.teamRow(c, ctx)
 	}
 	hasReasoning := len(list) > 0

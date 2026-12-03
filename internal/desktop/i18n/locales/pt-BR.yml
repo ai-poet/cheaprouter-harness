@@ -685,9 +685,12 @@ composer_effort_reset: Redefinir
 composer_feature_description: Pode custar mais
 composer_feature_off: Desativado
 composer_feature_fast: Rápido
+composer_feature_ultrafast: Ultrarrápido
 composer_feature_fast_unsupported: Não compatível com este modelo
 composer_execution_model: Apenas modelo
 composer_team_lead: Líder
+composer_change_team: Trocar de equipe
+composer_dispatch_bot: Enviar ao bot
 composer_team_manage: Gerenciar equipes
 model_score_overall: Pontuação geral
 model_score_tested: 'Avaliado: %{effort}'

@@ -412,6 +412,15 @@ func (s *State) user(c *ui.Context, session string, t *Turn, q string, current i
 			refs := s.references[session][t.ID]
 			if local {
 				text := userMessage(c, t.User, hl, refs)
+				if t.editableInput() && !t.Controls.NoEdit {
+					text.ContextMenu(func(m *ui.Menu) {
+						// Keep the platform's selection commands alongside message Edit.
+						m.EditItems()
+						if m.Item(i18n.T(c, "message_edit")).Chosen() {
+							actions.Edit(t.ID)
+						}
+					})
+				}
 				s.span(text, text.ID(), 9, 14)
 			} else {
 				text := inputText(c, t.User, hl, refs).FontSize(textSize(c)).LineHeight(1.6)

@@ -685,9 +685,12 @@ composer_effort_reset: デフォルトに戻す
 composer_feature_description: 追加料金の可能性あり
 composer_feature_off: オフ
 composer_feature_fast: 高速
+composer_feature_ultrafast: 超高速
 composer_feature_fast_unsupported: このモデルは非対応
 composer_execution_model: 単一モデル
 composer_team_lead: リーダー
+composer_change_team: チームを切り替え
+composer_dispatch_bot: Bot に送信
 composer_team_manage: チームを管理
 model_score_overall: 総合スコア
 model_score_tested: 測定時：%{effort}

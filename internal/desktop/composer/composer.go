@@ -207,6 +207,16 @@ func (s *State) hasInput() bool {
 	return strings.TrimSpace(s.Draft) != "" || len(s.Attachments) > 0 || len(s.active()) > 0
 }
 
+// DirectBot returns the Bot chip still addressed by this draft.
+func (s *State) DirectBot() string {
+	for _, ref := range s.active() {
+		if ref.Kind == BotRecipient {
+			return ref.ID
+		}
+	}
+	return ""
+}
+
 // sendable reports whether the files are all on the host.
 func (s *State) sendable() bool {
 	for _, a := range s.Attachments {

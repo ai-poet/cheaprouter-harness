@@ -497,6 +497,13 @@ stored records. The sidebar projects one entry per directory contact. The
 entry opens the latest active discussion on that Node or an editable draft;
 explicit New chat opens a draft that will create a fresh discussion. Desktop
 keeps the existing creation receipt and separate first-turn admission.
+The standalone Desktop composer can also address a Bot directly. It uses
+the selected Node's directory reuse path and consumes the recipient chip as
+routing, not as a delegation reference. Team references retain their stable
+catalog identity and can follow a display-only rename without accepting a
+different roster. The composer saves a draft Bot's default speed through the
+role catalog, an existing Bot discussion's speed through session configuration,
+and Team member choices through the role-keyed session overrides.
 
 The execution Node verifies directory bindings against the authenticated user's
 Bot or Team catalog and stores them in `session_associations`. Reuse is scoped

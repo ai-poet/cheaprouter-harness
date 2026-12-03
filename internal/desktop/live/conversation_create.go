@@ -340,13 +340,16 @@ func (r *Runtime) resumeCreation(before string, pending conversationCreation, fi
 				r.reportCreation(c, fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result is unavailable"))
 				return
 			}
-			if contact := x.cv.Directory; contact != nil && !contact.Matches(directoryContact(x.cv.Node, session.Association)) {
+			// A direct Bot chip does not change the draft's location until the
+			// owning Node confirms the verified directory association.
+			contact := creationDirectoryContact(x.cv, pending.request.Command)
+			if contact != nil && !contact.Matches(directoryContact(x.cv.Node, session.Association)) {
 				r.discardUnsubmitted(before)
 				r.reportCreation(c, fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result does not match the directory contact"))
 				return
 			}
 			delete(r.conversationCreations, before)
-			if r.reusedDirectoryHasInput(x.cv, session) {
+			if contact != nil && r.reusedDirectoryHasInput(session, x.cv.Node) {
 				r.discardUnsubmitted(before)
 				err := fileActionFault(protocol.ErrorCodeConflict, "the directory session already has unsent input")
 				if x.restore != nil && x.restoreDraft != composerFingerprint(x.comp) {
@@ -356,6 +359,7 @@ func (r *Runtime) resumeCreation(before string, pending conversationCreation, fi
 				}
 				return
 			}
+			x.cv.Directory = contact
 			x.adoptCreation(before, session, pending.finish, !pending.detached)
 		})
 	}) {

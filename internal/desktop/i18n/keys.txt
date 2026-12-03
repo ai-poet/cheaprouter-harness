@@ -703,9 +703,12 @@ composer_effort_reset
 composer_feature_description
 composer_feature_off
 composer_feature_fast
+composer_feature_ultrafast
 composer_feature_fast_unsupported
 composer_execution_model
 composer_team_lead
+composer_change_team
+composer_dispatch_bot
 composer_team_manage
 model_score_overall
 model_score_tested

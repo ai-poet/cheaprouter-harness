@@ -2,6 +2,7 @@ package composer
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -30,6 +31,20 @@ func (s *State) memberSelection() *MemberModel {
 		s.MemberModels[s.member] = &MemberModel{Model: s.Model, Effort: s.Effort, Features: maps.Clone(s.Features), InheritFeatures: true}
 	}
 	return s.MemberModels[s.member]
+}
+
+// SelectInitialMember keeps the active card member in the offered roster.
+func (s *State) SelectInitialMember(team Team, preferred string) {
+	if slices.ContainsFunc(team.Members, func(m Member) bool { return m.ID == s.member }) {
+		return
+	}
+	s.member = preferred
+	if !slices.ContainsFunc(team.Members, func(m Member) bool { return m.ID == s.member }) {
+		s.member = ""
+		if len(team.Members) > 0 {
+			s.member = team.Members[0].ID
+		}
+	}
 }
 
 func (s *State) controlModelID() string {

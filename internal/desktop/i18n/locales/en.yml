@@ -685,9 +685,12 @@ composer_effort_reset: Reset to default
 composer_feature_description: May cost more
 composer_feature_off: "Off"
 composer_feature_fast: Fast
+composer_feature_ultrafast: Ultrafast
 composer_feature_fast_unsupported: Not supported by this model
 composer_execution_model: Model only
 composer_team_lead: Lead
+composer_change_team: Change team
+composer_dispatch_bot: Send to Bot
 composer_team_manage: Manage teams
 model_score_overall: Overall
 model_score_tested: 'Tested: %{effort}'

@@ -685,9 +685,12 @@ composer_effort_reset: 恢復預設
 composer_feature_description: 可能額外計費
 composer_feature_off: 關閉
 composer_feature_fast: 快速
+composer_feature_ultrafast: 極速
 composer_feature_fast_unsupported: 目前模型不支援
 composer_execution_model: 單一模型
 composer_team_lead: 組長
+composer_change_team: 切換團隊
+composer_dispatch_bot: 派給 Bot
 composer_team_manage: 管理團隊
 model_score_overall: 綜合分
 model_score_tested: 實測 %{effort} 檔

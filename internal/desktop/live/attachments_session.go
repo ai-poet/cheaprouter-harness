@@ -42,6 +42,9 @@ func (x *conversationActions) ensureAttachmentSession(done func(*ui.Context, pro
 		return
 	}
 	message := composer.Message{Model: x.comp.Model, Mode: x.comp.Mode, Permission: x.comp.Permission, Features: x.comp.Features}
+	if bot := x.comp.DirectBot(); bot != "" && x.cv.Directory == nil {
+		message.References = []composer.Reference{{Kind: composer.BotRecipient, ID: bot}}
+	}
 	if chosen := x.comp.Chosen(r.models()); chosen.Reasoning {
 		message.Effort = x.comp.EffortName(x.c, chosen)
 	}
@@ -50,6 +53,7 @@ func (x *conversationActions) ensureAttachmentSession(done func(*ui.Context, pro
 		done(x.c, protocol.Session{}, err)
 		return
 	}
+	contact := creationDirectoryContact(x.cv, command)
 	r.attachmentSessionWaiters[before] = []attachmentSessionWaiter{done}
 	r.conversationCreating[before] = true
 	r.executeCreation("create/"+before, command, func(c *ui.Context, out protocol.Output, err error) {
@@ -62,13 +66,14 @@ func (x *conversationActions) ensureAttachmentSession(done func(*ui.Context, pro
 			session, ok = detail[protocol.Session](out.Data)
 			if !ok {
 				err = fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result is unavailable")
-			} else if contact := x.cv.Directory; contact != nil && !contact.Matches(directoryContact(x.cv.Node, session.Association)) {
+			} else if contact != nil && !contact.Matches(directoryContact(x.cv.Node, session.Association)) {
 				err = fileActionFault(protocol.ErrorCodeOutcomeUnknown, "session creation result does not match the directory contact")
-			} else if r.reusedDirectoryHasInput(x.cv, session) {
+			} else if contact != nil && r.reusedDirectoryHasInput(session, x.cv.Node) {
 				err = fileActionFault(protocol.ErrorCodeConflict, "the directory session already has unsent input")
 			}
 		}
 		if err == nil {
+			x.cv.Directory = contact
 			r.admittedSessions[session.ID.String()] = session
 			r.App.ReplaceConversationID(before, session.ID.String())
 			r.browserAdopt(before, session.ID.String())

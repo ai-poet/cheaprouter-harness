@@ -685,9 +685,12 @@ composer_effort_reset: Сбросить
 composer_feature_description: Может стоить дороже
 composer_feature_off: Выкл.
 composer_feature_fast: Быстро
+composer_feature_ultrafast: Сверхбыстро
 composer_feature_fast_unsupported: Не поддерживается этой моделью
 composer_execution_model: Только модель
 composer_team_lead: Ведущий
+composer_change_team: Сменить команду
+composer_dispatch_bot: Отправить боту
 composer_team_manage: Управление командами
 model_score_overall: Общий балл
 model_score_tested: 'Проверено: %{effort}'

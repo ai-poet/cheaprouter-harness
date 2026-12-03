@@ -1,10 +1,52 @@
 package live
 
 import (
+	"slices"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
+
+func (r *Runtime) canDispatchBot(cv *viewmodel.Conversation, comp *composer.State) bool {
+	return unsentDraft(cv) && cv.Directory == nil && comp.Project == "" &&
+		cv.Node == r.controller.Target().String() && comp.Host == cv.Node &&
+		r.resourceVisible(cv.Node)
+}
+
+func directBotReferences(roles []protocol.RoleProfile) []composer.Reference {
+	if len(roles) == 0 {
+		return nil
+	}
+	bots := make([]composer.Reference, 0, len(roles))
+	for _, role := range roles {
+		bots = append(bots, composer.Reference{ID: role.ID.String(), Kind: composer.BotRecipient,
+			Label: role.Name, Alias: role.Key, Description: role.Description, Icon: icons.Bot})
+	}
+	return []composer.Reference{{ID: "direct-bots", Kind: composer.Page, Label: "composer_dispatch_bot",
+		Key: true, Alias: "bots", Icon: icons.Bot, Group: "reference_group_context", Children: bots}}
+}
+
+func directBotTarget(refs []composer.Reference) (protocol.RoleID, bool, error) {
+	i := slices.IndexFunc(refs, func(ref composer.Reference) bool { return ref.Kind == composer.BotRecipient })
+	if i < 0 {
+		return protocol.RoleID{}, false, nil
+	}
+	id, err := protocol.ParseRoleID(refs[i].ID)
+	return id, true, err
+}
+
+func creationDirectoryContact(cv *viewmodel.Conversation, command protocol.Command) *viewmodel.DirectoryContact {
+	if cv.Directory != nil {
+		return cv.Directory
+	}
+	if input, ok := detail[protocol.CommandCreateSessionPayload](command.Data); command.Kind == "create_session" && ok &&
+		input.Association != nil && input.Association.RequestedDirectory == protocol.DirectoryBot {
+		return &viewmodel.DirectoryContact{Node: cv.Node, Kind: protocol.DirectoryBot, ID: input.Association.ID}
+	}
+	return nil
+}
 
 type directorySessionKey struct{ node, id string }
 
@@ -93,15 +135,22 @@ func (r *Runtime) openDirectoryDraft(contact viewmodel.DirectoryContact, fresh b
 
 // A reuse receipt can race a session appearing in another view. Never replace
 // that conversation's unsent input with the contact draft being created.
-func (r *Runtime) reusedDirectoryHasInput(cv *viewmodel.Conversation, session protocol.Session) bool {
-	if cv.Directory == nil {
-		return false
-	}
+func (r *Runtime) reusedDirectoryHasInput(session protocol.Session, node string) bool {
 	existing := r.App.Data.Find(session.ID.String())
-	return existing != nil && existing.Node == cv.Node && draftHasInput(r.App.Composer(existing.ID))
+	return existing != nil && existing.Node == node && draftHasInput(r.App.Composer(existing.ID))
 }
 
 func (r *Runtime) draftCreationCommand(cv *viewmodel.Conversation, comp *composer.State, m composer.Message) (protocol.Command, error) {
+	if bot, addressed, err := directBotTarget(m.References); addressed {
+		if err != nil || !r.canDispatchBot(cv, comp) {
+			return protocol.Command{}, fileActionFault(protocol.ErrorCodeInvalidRequest, "Bot dispatch requires a standalone draft on the Bot's Node")
+		}
+		// The ordinary draft's model is unrelated to the recipient. The Node
+		// resolves the Bot's current model, or returns its standing discussion.
+		return protocol.Command{Kind: "create_session", Data: protocol.CommandCreateSessionPayload{
+			Association: protocol.NewBotDiscussion(bot), ReuseExisting: true,
+		}}, nil
+	}
 	if contact := cv.Directory; contact != nil {
 		if contact.Node != r.controller.Target().String() || comp.Host != contact.Node ||
 			comp.Project != "" || !r.resourceVisible(contact.Node) {

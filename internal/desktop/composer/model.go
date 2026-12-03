@@ -45,6 +45,12 @@ type Context struct {
 	LocationLocked bool
 	// FixedTeam leaves the captured directory recipient out of the team picker.
 	FixedTeam bool
+	// Bot is the fixed or directly addressed recipient shown in model controls.
+	Bot *Member
+	// BotModel is the catalog choice shown before the Node creates a Bot chat.
+	BotModel *MemberModel
+	// SaveBotSpeed updates a Bot's catalog default before its first send.
+	SaveBotSpeed func(string)
 	// DefaultModelLabel allows the Node to choose a model when none is selected.
 	DefaultModelLabel string
 	// Docked is a package's assistant panel: it draws no context bar, as
@@ -177,8 +183,8 @@ type FeatureOption struct {
 
 // Team is a team the conversation can run as: its lead model and members.
 type Team struct {
-	ID, Name string
-	Members  []Member
+	ID, Name, Description string
+	Members               []Member
 	// Avatar is the team's picture (icons.TeamAvatar), "" for the one its
 	// ID picks.
 	Avatar string
@@ -186,7 +192,7 @@ type Team struct {
 
 // Member is a team's role, whose model the controls set apart.
 type Member struct {
-	ID, Name string
+	ID, Name, Description string
 	// Overridden marks a member whose model differs from the team's.
 	Overridden bool
 	// Avatar is the role's avatar (icons.Avatar), "" for the bot on its
@@ -277,6 +283,7 @@ const (
 	AttachFiles                        // opens the window's file picker
 	Element                            // an element picked in the browser: its chip stands for its attachments
 	TeamRecipient                      // a team to dispatch in a separate turn
+	BotRecipient                       // a Bot directory discussion, not a subagent
 )
 
 // Reference is a row of the @ and / pickers (live/references): a page of
@@ -295,6 +302,9 @@ type Reference struct {
 	// Insert is what a command puts in the draft or chooses.
 	Insert   string
 	Children []Reference
+	// RecipientConfig fences a picked Team's configuration independently of
+	// its display name and catalog revision.
+	RecipientConfig string
 	// Group is the i18n key of the heading the picker shows over the
 	// first row of a run of rows sharing it; "" for none.
 	Group string
