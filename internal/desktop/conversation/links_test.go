@@ -4,10 +4,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // opened is one call of OpenLink: the link and whether the click held the
@@ -51,6 +51,55 @@ func linksTurns() []conversation.Turn {
 				"[code](src/main.go#L12) and [top](#intro).\n\n![plan](notes/plan.txt)\n\nThe end."},
 			{Kind: conversation.FilesBlock, Files: []conversation.File{{ID: "report", Path: "docs/report.md", Kind: conversation.MarkdownFile}}},
 		}}}}
+}
+
+func TestEmbedAndLinkRetainProducingTurn(t *testing.T) {
+	const image, file = "compare.png", "src/main.go#L7"
+	turns := []conversation.Turn{{ID: "row", User: "Compare changes", Reply: conversation.Reply{
+		Status: conversation.Completed,
+		Blocks: []conversation.Block{
+			{Kind: conversation.TextBlock, SourceTurn: "original", Text: "See the [original file](" + file + ").\n\n![original](" + image + ")"},
+			{Kind: conversation.TextBlock, SourceTurn: "joined", Text: "See the [joined file](" + file + ").\n\n![joined](" + image + ")"},
+		},
+	}}}
+	s := conversation.New()
+	s.OpenLink = func(*ui.Context, string, string) bool { t.Error("file link lost its turn"); return true }
+	embedded := map[string]bool{}
+	var opened []string
+	sess := &conversation.Session{
+		Embed: func(turn, dest string) (conversation.Embed, bool) {
+			if dest != image {
+				t.Errorf("embedded %q, want %q", dest, image)
+			}
+			embedded[turn] = true
+			return conversation.Embed{Missing: true}, true
+		},
+		OpenTurnFile: func(_ *ui.Context, turn, link string) bool {
+			if link != file {
+				t.Errorf("opened %q, want %q", link, file)
+			}
+			opened = append(opened, turn)
+			return true
+		},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		theme.Apply(c, "", theme.Light)
+		ui.Column(c).Fill().Children(func() { conversation.View(c, s, "session", turns, sess, noActions{}) })
+	}, 900, 600)
+	tt.Frame()
+	tt.Frame()
+	for _, label := range []string{"joined file", "original file"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	if len(embedded) != 2 || !embedded["original"] || !embedded["joined"] {
+		t.Errorf("embeds routed to turns %v", embedded)
+	}
+	if !slices.Equal(opened, []string{"joined", "original"}) {
+		t.Errorf("links routed to turns %q", opened)
+	}
 }
 
 // checkLinks is the transcript's side of the link rule: every link and file

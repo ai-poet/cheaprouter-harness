@@ -6,6 +6,7 @@ import (
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -16,8 +17,75 @@ import (
 // and artifact blocks own file cards; image markup owns thumbnails and their
 // file fallback. Ordinary links retain Markdown's inline click behavior.
 
+// MyGo retains Markdown options until click and layout dispatch. Keep the
+// producing turn with the mounted block, rather than the last row rendered.
+type replyMarkup struct {
+	list    *transcriptList
+	turn    string
+	options markdown.Options
+	link    func(string)
+	block   func(*ui.Context, *parser.Document, int) bool
+}
+
+func (s *State) replyMarkdown(c *ui.Context, row ui.Element, b Block, animated bool) ui.Element {
+	m := *ui.Local(row, "reply-markup", func() *replyMarkup {
+		m := &replyMarkup{}
+		m.link, m.block = m.openLink, m.embedBlock
+		return m
+	})
+	m.list, m.turn, m.options = s.lists[s.renderSession], b.SourceTurn, s.md
+	if m.list != nil {
+		m.options.OnLink = m.link
+		f := &m.list.frame
+		if s.Embed != nil || f.session != nil && f.session.Embed != nil {
+			m.options.Block = m.block
+		}
+	}
+	return kit.Markdown(c, b.Text, kit.MarkdownProps{Variant: kit.Chat, Animated: animated, Options: &m.options})
+}
+
+func (m *replyMarkup) openLink(link string) {
+	if m.list == nil {
+		return
+	}
+	f := &m.list.frame
+	if f.state == nil {
+		return
+	}
+	if f.session != nil && f.session.OpenTurnFile != nil && f.session.OpenTurnFile(f.c, m.turn, link) {
+		return
+	}
+	f.state.follow(f.c, f.id, link)
+}
+
+func (m *replyMarkup) resolve(dest string) (Embed, bool) {
+	f := &m.list.frame
+	if f.session != nil && f.session.Embed != nil {
+		return f.session.Embed(m.turn, dest)
+	}
+	if f.state.Embed != nil {
+		return f.state.Embed(f.id, dest, "", true)
+	}
+	return Embed{}, false
+}
+
+func (m *replyMarkup) embedBlock(c *ui.Context, d *parser.Document, i int) bool {
+	if m.list == nil {
+		return false
+	}
+	f := &m.list.frame
+	if f.state == nil || f.state.Embed == nil && (f.session == nil || f.session.Embed == nil) {
+		return false
+	}
+	s := f.state
+	previous, image := s.renderSession, s.resolveImage
+	s.renderSession, s.resolveImage = f.id, f.image
+	defer func() { s.renderSession, s.resolveImage = previous, image }()
+	return s.embed(c, d, i, f.actions, m)
+}
+
 // embed builds paragraph i of d as its cards and reports whether it did.
-func (s *State) embed(c *ui.Context, session string, d *parser.Document, i int, actions Actions, resolve func(string, string, string, bool) (Embed, bool)) bool {
+func (s *State) embed(c *ui.Context, d *parser.Document, i int, actions Actions, m *replyMarkup) bool {
 	if d.Block(i).Kind != parser.Paragraph {
 		return false
 	}
@@ -39,7 +107,7 @@ func (s *State) embed(c *ui.Context, session string, d *parser.Document, i int, 
 	}
 	embeds := make([]Embed, len(images))
 	for n, in := range images {
-		e, ok := resolve(session, in.Dest, "", true)
+		e, ok := m.resolve(in.Dest)
 		if !ok && webLink(in.Dest) {
 			return false
 		}
@@ -70,7 +138,7 @@ func (s *State) embed(c *ui.Context, session string, d *parser.Document, i int, 
 			default:
 				ui.ButtonBase(c.Key(n)).AlignSelf(ui.Start).MaxWidthPercent(100).Cursor(ui.CursorPointer).Children(func() {
 					ui.Text(c, dest).FontSize(textSize(c)).SingleLine().TextColor(p.Primary)
-				}).OnClick(func() { s.follow(c, session, dest) })
+				}).OnClick(func() { m.openLink(dest) })
 			}
 		}
 		flush(len(embeds))

@@ -632,10 +632,11 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 	for i, b := range blocks {
 		key := fmt.Sprintf("%s-%d", turn, i)
 		last := i == len(blocks)-1
-		ui.Column(c.Key(key)).Children(func() {
+		row := ui.Column(c.Key(key))
+		row.Children(func() {
 			switch b.Kind {
 			case TextBlock:
-				s.span(kit.Markdown(c, b.Text, kit.MarkdownProps{Variant: kit.Chat, Animated: continuing && last, Options: &s.md}), 0, 0, 0)
+				s.span(s.replyMarkdown(c, row, b, continuing && last), 0, 0, 0)
 			case ReasoningBlock:
 				head := Call{Label: i18n.T(c, "turn_reasoning"), Icon: "bot", Running: continuing && last}
 				s.disclosure(c, "reasoning-"+key, func(hovered, open bool, sw *kit.Sweep) { summary(c, head, hovered, true, open, sw) }, 4, 8, func() {

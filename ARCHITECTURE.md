@@ -1170,6 +1170,10 @@ text, code, Markdown, notebooks and images; unsupported formats open in the syst
 application. Conversation image assets open directly in the shared window image
 viewer without changing the detail panel. Transcript rows request thumbnails as
 the virtualized list builds them, through the owning conversation and Node.
+Reply Markdown uses the producing run's captured worktree, including joined
+runs displayed in one row. Workspace image caches distinguish identical paths
+in different worktrees. Historical files outside the current worktree use a
+captured preview or scoped transfer, not the current worktree's editor.
 Closing the transcript or scrolling its image rows away releases their decoded
 bitmaps after layout's last use. The captured source owner supplies the
 read and image actions; closing or replacing the viewer cancels its pending read.

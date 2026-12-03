@@ -425,7 +425,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	}
 	if owner := r.conversationRuntime(cv, comp); owner == nil {
 		cv.Session.Connection = conversation.Offline
-		cv.Session.ResolveImage, cv.Session.Embed = nil, nil
+		cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
 		r.App.Messages.CloseImages(cv.ID)
 		// An unadmitted draft can choose another execution host while offline.
 		return &composer.Context{Readonly: !unsentDraft(cv), SendBlocked: true, LocationLocked: r.draftSubmitted(cv), Interactions: cv.Waiting, Queue: cv.Queue, Projects: r.composerProjects(), Hosts: r.composerHosts(c)},
@@ -438,7 +438,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		// offline state after the user changes their execution location.
 		cv.Session.Connection = conversation.Connected
 	}
-	cv.Session.ResolveImage, cv.Session.Embed = nil, nil
+	cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
 	snapshot := r.snapshot()
 	var page protocol.ConversationPage
 	unsynced := false
@@ -479,7 +479,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 			r.projectConversationAssets(cv, state)
 			images := r.bindAttachmentSources(cv.ID, state.Snapshot.Page)
 			if page.Session == id && !state.Removed {
-				r.bindTranscriptImages(cv, id, images)
+				r.bindTranscriptEmbeds(cv, page, images)
 			} else if state.Removed || faultCode(state.Err) == protocol.ErrorCodePermissionDenied || faultCode(state.Err) == protocol.ErrorCodeNotFound {
 				r.releaseAttachmentImages(cv.ID)
 				r.App.Messages.CloseImages(cv.ID)
