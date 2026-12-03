@@ -250,7 +250,7 @@ func WithdrawGuidance(c *Conversation, id string) {
 // SaveQueued replaces a queued message's text.
 func SaveQueued(c *Conversation, id, text string) {
 	for i := range c.Queue {
-		if c.Queue[i].ID == id {
+		if c.Queue[i].ID == id && !c.Queue[i].NoEdit {
 			c.Queue[i].Text = text
 		}
 	}

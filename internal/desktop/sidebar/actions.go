@@ -53,9 +53,10 @@ type Actions struct {
 // Sample is what the window does for a sample dataset's navigation and menus.
 // Nothing reaches a Node.
 type Sample struct {
-	Overview    func(*viewmodel.Project)
-	OpenHost    func(string)
-	NewTerminal func(*viewmodel.Project)
+	Overview      func(*viewmodel.Project)
+	OpenHost      func(string)
+	NewTerminal   func(*viewmodel.Project)
+	OpenDirectory func(viewmodel.DirectoryContact, bool)
 }
 
 // removeLabel is the removal's confirming action: the preview names its

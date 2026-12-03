@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	cv "github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
+	"github.com/egoist/mygo/ui"
 )
 
 // The demo's right panel: the project's files, its Git changes, branches and
@@ -99,6 +99,7 @@ func (b *demo) workspace() *Workspace {
 		{ID: "demo-n2", Kind: NoticeCompleted, Title: b.t("flaky.title"), Message: b.t("notice.completed"), Session: "harbor-api/flaky-test", Host: "local_host_name", Time: Now.Add(-35 * time.Minute)},
 		{ID: "demo-n3", Kind: NoticeFailed, Title: b.t("limited.title"), Message: b.t("notice.failed"), Session: "lumen-web/pursuit-limit", Host: "local_host_name", Time: Now.Add(-26 * time.Minute)},
 		{ID: "demo-n4", Kind: NoticeCompleted, Title: b.t("invoice.title"), Message: b.t("notice.migrated"), Session: "harbor-api/invoices", Host: "local_host_name", Time: Now.Add(-4 * time.Hour), Read: true},
+		{ID: "demo-n5", Node: b.host, Kind: NoticeApproval, Title: b.t("garden_review.title"), Message: b.t("notice.garden_review"), Session: gardenReviewID, Host: "local_host_name", Time: Now.Add(-11 * time.Minute)},
 	}
 	w.Documents = []Document{
 		{ID: "plan", Title: b.t("panel.plan.title"), Path: "plans/rate-limiting.md", Text: b.t("panel.plan.text")},

@@ -572,6 +572,7 @@ notice.approval: "等待批准连接堡垒机"
 notice.completed: "已完成，用时 6 分 40 秒"
 notice.failed: "已在轮次上限处暂停，仍有 4 个测试失败"
 notice.migrated: "已完成，用时 12 分 05 秒"
+notice.garden_review: "志愿者通知方案等待批准"
 
 # What the microphone hears (shell.go)
 dictation.text: "再给突发流量的情况补一个测试"
@@ -580,3 +581,24 @@ controller_login.title: 登录后继续
 controller_login.0.user: 总结一下部署检查结果。
 controller_login.0.partial: 部署检查结果已收集，可以开始总结。
 controller_login.1.user: 继续总结。
+
+# Garden checklist, kickoff and announcement review (demo_directory.go)
+garden.bot.guide: "园艺向导"
+garden.bot.roster: "名册管家"
+garden.calendar: "日历"
+garden_checklist.title: "周六工具清单"
+garden_checklist.user: "周六要在工具棚提前备好哪些东西？"
+garden_checklist.answer: "准备好耙子、铁锹、两辆手推车和备用手套。把急救包放在门边，方便大家找到。"
+garden.title: "社区花园启动活动"
+garden.0.user: "安排一下周六的社区花园活动，有十二位志愿者。"
+garden.0.plan: "早上 9 点在工具棚旁集合。一组清理花坛，另一组搬运堆肥。"
+garden.0.update: "周六工具棚要到 9:30 才开门。"
+garden.0.revised: "那就改到 9:30 集合。仍然分两组，开工前先检查一下工具。"
+garden.1.input: "能确认一下谁能带手套和备用的小工具吗？"
+garden.1.reply: "米娜和奥马尔可以带手套。我正在确认谁有多余的小工具。"
+garden.queue.weather: "天气更新：周六中午过后有雨。"
+garden.queue.owner: "请加一句提醒，让大家带上饮用水。"
+garden_review.title: "审核花园活动通知"
+garden_review.user: "把花园启动活动的安排写成一条简短通知，发之前先让我确认。"
+garden_review.plan: "我会给名单上的志愿者发条简讯：9:30 在工具棚集合，记得带上饮用水。"
+garden_review.prompt: "批准这个志愿者通知方案吗？"
