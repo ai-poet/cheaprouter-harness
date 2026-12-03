@@ -204,6 +204,17 @@ func containsPlugin(values []protocol.PluginReference, want protocol.PluginRefer
 	}
 	return false
 }
+
+// ResolveApproval applies the ordinary approval decision inside the caller's
+// write transaction. The caller is responsible for session authorization.
+func ResolveApproval(ctx context.Context, db *sql.Conn, input protocol.CommandResolveApprovalPayload) (protocol.ConversationApproval, []protocol.Event, error) {
+	output, events, err := resolveApproval(ctx, db, input)
+	if err != nil {
+		return protocol.ConversationApproval{}, nil, err
+	}
+	return output.Data.(protocol.ConversationApproval), events, nil
+}
+
 func resolveApproval(ctx context.Context, db *sql.Conn, input protocol.CommandResolveApprovalPayload) (protocol.Output, []protocol.Event, error) {
 	value, err := ReadApproval(ctx, db, input.Approval)
 	if err != nil {

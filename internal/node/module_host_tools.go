@@ -56,7 +56,7 @@ func (node *Node) moduleTools(ctx context.Context, inv *store.AgentInvocation, c
 	var tools []engine.Tool
 	var catalog moduleTurnCatalog
 	for i, entry := range node.registeredModules {
-		host := nodeModuleHost{node: node, moduleID: entry.id, turnSession: inv.Session.ID}
+		host := nodeModuleHost{node: node, moduleID: entry.id, turnSession: inv.Session.ID, turnCaller: inv.Caller}
 		built, err := node.modules.Modules[i].ToolsForTurn(ctx, host, inv)
 		if err != nil {
 			return nil, closeModuleTools(closeModuleTools(fmt.Errorf("build native module %q tools: %w", entry.id, err), tools), built)

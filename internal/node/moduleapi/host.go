@@ -30,6 +30,19 @@ type ScopedToolConfig struct {
 	// TurnInstruction maps to the engine tool's TurnSection.
 	TurnInstruction prompt.Part
 	PrepareArgs     func(ctx context.Context, args json.RawMessage) (json.RawMessage, error)
+
+	// These project task options are reserved; ScopedTool does not use them yet.
+	// ProjectTaskBoard serves card operations, not Node execution.
+	ProjectTaskBoard ProjectTaskBoard
+	// ProjectTaskAutonomy reads the owner's policy for an exact project.
+	// False requires confirmation; errors refuse the operation.
+	ProjectTaskAutonomy func(protocol.ProjectID) (bool, error)
+	// ExecutorModel supplies a fallback after the selected team or role model
+	// and before the Node default.
+	ExecutorModel func(project protocol.ProjectID) *protocol.RoleModel
+	// ExecutorPermission selects execution policy for started project work.
+	// Nil functions or results leave the default in place.
+	ExecutorPermission func(project protocol.ProjectID) *protocol.Permission
 }
 
 // ProjectSession is a read-only project conversation with an excerpt of its

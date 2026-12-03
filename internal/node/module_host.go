@@ -18,9 +18,11 @@ type nodeModuleHost struct {
 	node        *Node
 	moduleID    string
 	turnSession protocol.SessionID
+	turnCaller  protocol.NodeID
 }
 
 var _ moduleapi.Host = nodeModuleHost{}
+var _ moduleapi.SessionApprovalHost = nodeModuleHost{}
 
 func (h nodeModuleHost) WorkspaceTool(inv *store.AgentInvocation, cfg moduleapi.WorkspaceToolConfig) (engine.Tool, error) {
 	op := cfg.Spec.Operation
@@ -225,4 +227,36 @@ func (h nodeModuleHost) ListProjectSessions(ctx context.Context, project protoco
 		}
 		return values, nil
 	})
+}
+
+func (h nodeModuleHost) ListPendingSessionApprovals(ctx context.Context, session protocol.SessionID) ([]moduleapi.PendingSessionApproval, error) {
+	if err := h.checkModuleApprovalCaller(ctx); err != nil {
+		return nil, err
+	}
+	var values []moduleapi.PendingSessionApproval
+	err := h.node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
+		rows, err := store.ListPendingSessionApprovals(ctx, db, session)
+		if err != nil {
+			return err
+		}
+		values = make([]moduleapi.PendingSessionApproval, 0, len(rows))
+		for _, row := range rows {
+			values = append(values, moduleapi.PendingSessionApproval(row))
+		}
+		return nil
+	})
+	return values, err
+}
+
+func (h nodeModuleHost) ResolveSessionApproval(ctx context.Context, session protocol.SessionID, approval protocol.ApprovalID, decision protocol.ConversationDecision) (protocol.ConversationApproval, error) {
+	if err := h.checkModuleApprovalCaller(ctx); err != nil {
+		return protocol.ConversationApproval{}, err
+	}
+	if h.turnSession != (protocol.SessionID{}) && h.turnSession == session {
+		return protocol.ConversationApproval{}, &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "cannot resolve approvals for the module's own session"}
+	}
+	if decision.Kind != "deny" {
+		return protocol.ConversationApproval{}, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "modules may only deny approvals"}
+	}
+	return h.node.resolveModuleApproval(ctx, protocol.CommandResolveApprovalPayload{Session: session, Approval: approval, Decision: decision})
 }

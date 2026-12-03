@@ -802,7 +802,13 @@ tools without granting permission. An optional compile-time Node module can
 contribute tools to the same turn and reuse its scoped operations and approvals.
 Captured package declarations keep their names; module tools do not replace
 them. Only tools admitted to a turn contribute module presentation and discovery
-labels. Each approval settles before its effect. The batch queues native coding tools by
+labels. A native module can list pending tool approvals in an accessible session
+and deny approvals outside its own turn session. This capability is available to
+local or internal callers only and uses Node's existing approval records and
+publication path. The project task board contract lets a product own its card
+storage without transferring Node's authorization or execution responsibilities.
+No board is installed by default. Each approval settles before its effect.
+The batch queues native coding tools by
 their prepared arguments, with up to eight execution slots. Reads and writes to
 one file follow model order; a foreground command precedes later file access. File reservations include
 move destinations and order workspace effects through durable completion. Tool
