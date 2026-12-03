@@ -1139,6 +1139,10 @@ Leaving a conversation releases its presentation cache and unbinds
 the transcript payload without resetting scroll. Historical command output opens
 on its original tool row; closing the disclosure releases the read, not the process.
 Command admission reads current Client state independently of rendering.
+For a send from a stale running frame, Desktop submits a normal turn if the
+session is idle. In a busy session, addressed agent or team messages and
+messages that cannot guide a running task queue as independent turns.
+Other references do not prevent guidance.
 
 Tool groups and outputs share the transcript's vertical scroll. An open group
 shows its latest eight rows; open rows stay visible as calls arrive, and each
