@@ -1,12 +1,14 @@
 package live
 
 import (
-	"github.com/egoist/mygo/ui"
+	"strconv"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // PresentNotice shows a new notice as a toast of this window, whose body
@@ -32,7 +34,12 @@ func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 		case viewmodel.NoticeApproval:
 			kind = "warning"
 		}
-		toast := ui.Toast{ID: "notice/" + notice.ID, Type: kind, Title: title, Description: body, Timeout: kit.ToastDuration(c)}
+		toastID := "notice/" + notice.ID
+		if notice.Session != "" {
+			// Use the notice kind, not its visual style: several kinds share "info".
+			toastID = "notice/session/" + notice.Session + "/" + strconv.Itoa(int(notice.Kind))
+		}
+		toast := ui.Toast{ID: toastID, Type: kind, Title: title, Description: body, Timeout: kit.ToastDuration(c)}
 		// While Demo mode shows, the window's own conversations and notices
 		// wait behind the demo's: the toast tells the notice and opens nothing.
 		if !root.App.Settings.DemoMode {
