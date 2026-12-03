@@ -282,7 +282,7 @@ func externalFileOperation(op protocol.ToolOperation) bool {
 
 // externalFileIO runs a prepared file command from root, after the same
 // caller authorization and entry protection as a worktree command.
-func (node *Node) externalFileIO(ctx context.Context, caller protocol.NodeID, request protocol.Request, prepared *files.Prepared, root string) (protocol.Output, error) {
+func (node *Node) externalFileIO(ctx context.Context, caller protocol.NodeID, request protocol.Request, prepared *files.Prepared, root string, moduleTool bool) (protocol.Output, error) {
 	ctx, err := node.authorizeCommand(ctx, caller, request)
 	if err != nil {
 		return protocol.Output{}, err
@@ -295,7 +295,7 @@ func (node *Node) externalFileIO(ctx context.Context, caller protocol.NodeID, re
 			defer node.locks.fileEffect(root, prepared)()
 		}
 	}
-	access := core.FileAccessForRequest(request, false)
+	access := core.FileAccessForRequest(request, moduleTool)
 	switch {
 	case files.SupportsRead(command.Kind):
 		return node.inspectWorkspaceFiles(ctx, request, root, access)

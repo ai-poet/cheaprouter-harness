@@ -27,6 +27,7 @@ const planRunCommandDescription = "Run a foreground workspace command in an enab
 
 type workspaceToolCall struct {
 	request               protocol.Request
+	args                  json.RawMessage
 	prepared              *files.Prepared
 	approval              protocol.ApprovalID
 	commandControl        *process.ControlTarget
@@ -55,7 +56,7 @@ func (node *Node) workspaceTools(ctx context.Context, inv *store.AgentInvocation
 		if declaration.Operation == protocol.ToolOperationWriteArtifact && inv.Session.Delegation != nil {
 			continue
 		}
-		tool, err := node.buildWorkspaceTool(declaration, inv)
+		tool, err := node.buildWorkspaceTool(declaration, inv, nativeToolConfig{})
 		if err != nil {
 			return nil, err
 		}
@@ -92,11 +93,31 @@ func (node *Node) workspaceTools(ctx context.Context, inv *store.AgentInvocation
 	if err != nil {
 		return nil, err
 	}
-	bound, err := node.pluginTools(ctx, inv, append(append(tools, browsers...), managedBrowsers...))
-	return append(append(bound, media...), managed...), err
+	native := append(append(tools, browsers...), managedBrowsers...)
+	if len(node.registeredModules) == 0 {
+		bound, err := node.pluginTools(ctx, inv, nil, native)
+		return append(append(bound, media...), managed...), err
+	}
+	claimed := map[string]struct{}{"tool_search": {}}
+	bound, err := node.pluginTools(ctx, inv, claimed, native)
+	if err != nil {
+		return nil, err
+	}
+	tools = append(append(bound, media...), managed...)
+	for _, tool := range tools {
+		claimed[tool.Definition.Name] = struct{}{}
+		if tool.Exposed != "" {
+			claimed[tool.Exposed] = struct{}{}
+		}
+	}
+	modules, err := node.moduleTools(ctx, inv, claimed)
+	if err != nil {
+		return nil, closeModuleTools(err, tools)
+	}
+	return append(tools, modules...), nil
 }
 
-func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *store.AgentInvocation) (engine.Tool, error) {
+func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *store.AgentInvocation, cfg nativeToolConfig) (engine.Tool, error) {
 	var schema map[string]any
 	if err := json.Unmarshal(declaration.Parameters, &schema); err != nil {
 		return engine.Tool{}, err
@@ -108,6 +129,9 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 	var mu sync.Mutex
 	calls := map[string]*workspaceToolCall{}
 	tool := engine.Tool{Definition: fantasy.FunctionTool{Name: declaration.Name, Description: declaration.Description, InputSchema: schema}, SchemaJSON: declaration.Parameters, ReadOnly: declaration.ReadOnly, Concurrent: declaration.Concurrent, Deferred: !declaration.Initial, Approval: !declaration.ReadOnly, Binding: &store.ApprovalBinding{Owner: declaration.Owner, Tool: declaration.Name, Operation: &declaration.Operation}}
+	if cfg.moduleID != "" {
+		tool.Binding.Module = cfg.moduleID
+	}
 
 	tool.ReleasePrepared = func(call canonical.ToolRequest) { mu.Lock(); delete(calls, call.ID); mu.Unlock() }
 	switch declaration.Operation {
@@ -129,7 +153,7 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 	if observesRevisions(declaration.Operation) {
 		tool.ObserveHistory = observed.update
 	}
-	tool.Prepare = func(ctx context.Context, call canonical.ToolRequest) error {
+	prepare := func(ctx context.Context, call canonical.ToolRequest) error {
 		if planning {
 			// Worktree status and diffs can execute repository-configured
 			// filters in native Git, outside the command sandbox.
@@ -234,8 +258,13 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 			}
 		}
 		request := protocol.NewRequest(node.ID(), command)
-		request.Plugin = &protocol.PluginContext{Turn: &inv.Run.Turn, Package: declaration.Owner, Worktree: &inv.Run.Worktree, Session: &inv.Session.ID, Surface: protocol.PluginDesktopSurface{Kind: "workspace"}}
+		if cfg.moduleID == "" || declaration.Owner.Name != "" {
+			request.Plugin = &protocol.PluginContext{Turn: &inv.Run.Turn, Package: declaration.Owner, Worktree: &inv.Run.Worktree, Session: &inv.Session.ID, Surface: protocol.PluginDesktopSurface{Kind: "workspace"}}
+		}
 		current := &workspaceToolCall{request: request, fileScope: scope, prepared: patchChanges, patchInput: patchInput, patchRoot: root}
+		if cfg.formatResult != nil {
+			current.args = call.Arguments
+		}
 		if current.prepared == nil && fileTextMutation(command.Kind) {
 			current.prepared, err = files.Prepare(ctx, root, command, core.RestrictedFiles)
 			if err != nil {
@@ -255,6 +284,23 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 		calls[call.ID] = current
 		mu.Unlock()
 		return nil
+	}
+	tool.Prepare = prepare
+	if cfg.prepareArgs != nil {
+		// Resolve the same arguments for queue locks and command preparation.
+		tool.QueueArguments = func(ctx context.Context, call canonical.ToolRequest) (canonical.ToolRequest, error) {
+			args, err := cfg.prepareArgs(ctx, call.Arguments)
+			call.Arguments = args
+			return call, err
+		}
+		tool.PrepareQueued = prepare
+		tool.Prepare = func(ctx context.Context, call canonical.ToolRequest) error {
+			prepared, err := tool.QueueArguments(ctx, call)
+			if err != nil {
+				return err
+			}
+			return prepare(ctx, prepared)
+		}
 	}
 	tool.ConfigureApproval = func(ctx context.Context, db *sql.Conn, call canonical.ToolRequest, value protocol.ConversationApproval) (protocol.ConversationApproval, error) {
 		mu.Lock()
@@ -294,6 +340,9 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 		if current == nil {
 			return workspaceToolFault(errors.New("native tool was not prepared"))
 		}
+		if cfg.moduleID != "" {
+			ctx = moduleToolContext(ctx, inv)
+		}
 		if current.patchInput != "" && inv.Turn.Config.Permission == protocol.PermissionFull && current.prepared != nil && current.prepared.Rejected == nil {
 			if err := node.locks.waitFiles(ctx, preparedFileKeys(current.patchRoot, current.prepared)); err != nil {
 				return workspaceToolFault(err)
@@ -314,12 +363,16 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 		request := current.request
 		scope := current.fileScope
 		if scope.root != "" && scope.worktree == "" {
-			output, err := node.externalFileIO(ctx, inv.Caller, request, current.prepared, scope.root)
+			output, err := node.externalFileIO(ctx, inv.Caller, request, current.prepared, scope.root, cfg.moduleID != "")
 			if err != nil {
 				return workspaceToolFault(err)
 			}
 			value := node.workspaceToolValue(ctx, request, scope.result(output), false, planning)
-			return engine.ToolResult{Value: value, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
+			result := engine.ToolResult{Value: value, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
+			if cfg.formatResult != nil {
+				return cfg.formatResult(ctx, current.args, result)
+			}
+			return result
 		}
 		if !declaration.ReadOnly {
 			body, err := json.Marshal(request)
@@ -348,7 +401,7 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 				return workspaceToolFault(err)
 			}
 		}
-		effect := &workspaceCompletion{commandControl: current.commandControl, fileScope: scope}
+		effect := &workspaceCompletion{commandControl: current.commandControl, fileScope: scope, moduleTool: cfg.moduleID != ""}
 		defer effect.close()
 		output, effectErr := node.workspaceIO(ctx, inv.Caller, request, current.prepared, effect)
 		if !declaration.ReadOnly {
@@ -385,7 +438,11 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 			raw, _ := json.Marshal(map[string]string{page.Path: page.Revision})
 			readMeta = &map[string]json.RawMessage{canonical.FileReadsKey(inv.Run.Worktree): raw}
 		}
-		return engine.ToolResult{Value: value, Meta: readMeta, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
+		result := engine.ToolResult{Value: value, Meta: readMeta, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
+		if cfg.formatResult != nil {
+			return cfg.formatResult(ctx, current.args, result)
+		}
+		return result
 	}
 	return tool, nil
 }

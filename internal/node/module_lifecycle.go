@@ -10,6 +10,7 @@ import (
 
 type registeredModule struct {
 	id      string
+	catalog map[string]moduleapi.ToolMeta
 	service moduleapi.ModuleService
 }
 
@@ -25,6 +26,9 @@ func registerModules(modules []moduleapi.Module) ([]registeredModule, error) {
 			return nil, fmt.Errorf("nil native module at index %d", i)
 		}
 		id := module.ID()
+		if id == "" {
+			return nil, fmt.Errorf("empty native module ID at index %d", i)
+		}
 		if _, duplicate := seen[id]; duplicate {
 			return nil, fmt.Errorf("duplicate native module %q", id)
 		}

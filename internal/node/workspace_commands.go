@@ -21,6 +21,7 @@ import (
 
 type workspaceCompletion struct {
 	external       bool
+	moduleTool     bool
 	commit         func(context.Context, *sql.Conn, protocol.Output) (protocol.Output, []protocol.Event, error)
 	release        func()
 	after          func()
@@ -220,9 +221,10 @@ func (node *Node) workspaceIO(ctx context.Context, caller protocol.NodeID, reque
 	if command.Kind == "read_project_catalog" || command.Kind == "read_worktree_catalog" {
 		return node.readWorkspaceCatalog(ctx, command)
 	}
-	access := core.FileAccessForRequest(request, request.Plugin != nil)
+	internal := effect.moduleTool || request.Plugin != nil
+	access := core.FileAccessForRequest(request, internal)
 	registrations := node.locks.registrations.Load()
-	source, root, err := node.workspaceRoots(ctx, command, request.Plugin != nil)
+	source, root, err := node.workspaceRoots(ctx, command, internal)
 	if err != nil {
 		return protocol.Output{}, err
 	}
@@ -257,7 +259,7 @@ func (node *Node) workspaceIO(ctx context.Context, caller protocol.NodeID, reque
 		if effect.release != nil && node.locks.registrations.Load() != registrations {
 			// A project or worktree was registered, moved or removed while
 			// this effect waited; it must not run in a root that changed.
-			current, target, err := node.workspaceRoots(ctx, command, request.Plugin != nil)
+			current, target, err := node.workspaceRoots(ctx, command, internal)
 			if err != nil {
 				return protocol.Output{}, err
 			}

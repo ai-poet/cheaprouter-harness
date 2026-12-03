@@ -29,7 +29,7 @@ func (node *Node) scopedTools(inv *store.AgentInvocation, catalog *operations.Ca
 			inv.Turn.Config.Resource != nil && inv.Turn.Config.Assistant == nil && len(declaration.Contexts) == 0 {
 			continue
 		}
-		tool, err := node.buildScopedTool(declaration, inv)
+		tool, err := node.buildScopedTool(declaration, inv, nativeToolConfig{})
 		if err != nil {
 			return nil, err
 		}
@@ -37,7 +37,7 @@ func (node *Node) scopedTools(inv *store.AgentInvocation, catalog *operations.Ca
 	}
 	return tools, nil
 }
-func (node *Node) buildScopedTool(declaration operations.Declaration, inv *store.AgentInvocation) (engine.Tool, error) {
+func (node *Node) buildScopedTool(declaration operations.Declaration, inv *store.AgentInvocation, cfg nativeToolConfig) (engine.Tool, error) {
 	var schema map[string]any
 	if err := json.Unmarshal(declaration.Parameters, &schema); err != nil {
 		return engine.Tool{}, err
@@ -48,8 +48,27 @@ func (node *Node) buildScopedTool(declaration operations.Declaration, inv *store
 	scope := protocol.PluginContext{Turn: &inv.Run.Turn, Package: declaration.Owner, Worktree: &inv.Run.Worktree, Session: &inv.Session.ID, Surface: protocol.PluginDesktopSurface{Kind: "workspace"}}
 	var mu sync.Mutex
 	calls := map[string]*protocol.Request{}
-	tool.Prepare = func(_ context.Context, call canonical.ToolRequest) error {
-		command, err := operations.ScopedCommand(declaration.Operation, call.Arguments, inv.Session.ID)
+	var approvals map[string]protocol.ApprovalID
+	if cfg.moduleID != "" {
+		tool.Binding.Module = cfg.moduleID
+		approvals = map[string]protocol.ApprovalID{}
+		tool.ReleasePrepared = func(call canonical.ToolRequest) {
+			mu.Lock()
+			delete(calls, call.ID)
+			delete(approvals, call.ID)
+			mu.Unlock()
+		}
+	}
+	tool.Prepare = func(ctx context.Context, call canonical.ToolRequest) error {
+		args := call.Arguments
+		if cfg.prepareArgs != nil {
+			var err error
+			args, err = cfg.prepareArgs(ctx, args)
+			if err != nil {
+				return err
+			}
+		}
+		command, err := operations.ScopedCommand(declaration.Operation, args, inv.Session.ID)
 		if err != nil {
 			return err
 		}
@@ -60,7 +79,9 @@ func (node *Node) buildScopedTool(declaration operations.Declaration, inv *store
 			}
 		}
 		request := protocol.NewRequest(node.ID(), command)
-		request.Plugin = &scope
+		if cfg.moduleID == "" {
+			request.Plugin = &scope
+		}
 		mu.Lock()
 		calls[call.ID] = &request
 		mu.Unlock()
@@ -72,21 +93,38 @@ func (node *Node) buildScopedTool(declaration operations.Declaration, inv *store
 		mu.Unlock()
 		return store.ConfigureWorkspaceApproval(ctx, db, inv.Run.Turn, value, declaration.Operation, command, nil)
 	}
-	tool.Approved = func(call canonical.ToolRequest, _ protocol.ApprovalID, request protocol.RequestID) {
+	tool.Approved = func(call canonical.ToolRequest, approval protocol.ApprovalID, request protocol.RequestID) {
 		mu.Lock()
 		defer mu.Unlock()
 		calls[call.ID].ID = request
+		if approvals != nil {
+			approvals[call.ID] = approval
+		}
 	}
 	tool.Execute = func(ctx context.Context, call canonical.ToolRequest) engine.ToolResult {
 		mu.Lock()
 		request := calls[call.ID]
 		delete(calls, call.ID)
+		approval := approvals[call.ID]
+		delete(approvals, call.ID)
 		mu.Unlock()
 		if request == nil {
 			return workspaceToolFault(errors.New("native tool was not prepared"))
 		}
-		output, err := node.connectionDispatch(ctx, *request, connectionFault(protocol.ErrorCodeCancelled, "plugin tool was cancelled"),
-			connectionFault(protocol.ErrorCodeOutcomeUnknown, "plugin tool response is unavailable"))
+		cancelled, lost := "plugin tool was cancelled", "plugin tool response is unavailable"
+		if cfg.moduleID != "" {
+			ctx = moduleToolContext(ctx, inv)
+			cancelled, lost = "tool was cancelled", "tool response is unavailable"
+			if !declaration.ReadOnly {
+				if err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
+					return store.ApprovedWorkspaceRequest(ctx, db, inv.Run.Turn, approval, *request)
+				}); err != nil {
+					return workspaceToolFault(err)
+				}
+			}
+		}
+		output, err := node.connectionDispatch(ctx, *request, connectionFault(protocol.ErrorCodeCancelled, cancelled),
+			connectionFault(protocol.ErrorCodeOutcomeUnknown, lost))
 		if err != nil {
 			return workspaceToolFault(err)
 		}

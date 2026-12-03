@@ -79,7 +79,7 @@ func TestScriptToolBindsOnlyItsCapturedOperation(t *testing.T) {
 				Execute: func(context.Context, canonical.ToolRequest) engine.ToolResult {
 					return engine.ToolResult{Value: "fixture"}
 				}}
-			tools, err := node.pluginTools(ctx, inv, []engine.Tool{native})
+			tools, err := node.pluginTools(ctx, inv, nil, []engine.Tool{native})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -113,6 +113,7 @@ type Node struct {
 
 	modules           moduleapi.Assembly
 	registeredModules []registeredModule // indexed in assembly order
+	moduleClock       clockwork.Clock
 }
 
 // commandLane is one ordered queue of admitted jobs and its worker. Project
@@ -180,6 +181,9 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 	if err != nil {
 		return nil, err
 	}
+	for i := range registered {
+		registered[i].catalog = moduleToolCatalog(assembly.Modules[i].Catalog())
+	}
 	profile, err := OpenProfile(ctx, path)
 	if err != nil {
 		return nil, err
@@ -202,6 +206,9 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 	nodeContext, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	value := &Node{cancel: cancel, profile: profile, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
 	value.modules, value.registeredModules = assembly, registered
+	if len(registered) != 0 {
+		value.moduleClock = options.DispatchClock
+	}
 	value.imageStudio = newNodeImageStudio(profile.Ownership.Path, options.ImageStudio)
 	for index := range value.lanes {
 		value.lanes[index] = commandLane{wake: make(chan struct{}, 1), done: make(chan struct{})}

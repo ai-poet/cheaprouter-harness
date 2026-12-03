@@ -40,7 +40,14 @@ func (r *Runtime) captureCorePresentation(record *canonical.Record) {
 		case *canonical.ToolResponse:
 			name = value.Name
 		}
-		if tool := findTool(owner.tools, name); tool != nil && tool.Display != nil {
+		tool := findTool(owner.tools, name)
+		if module := owner.inv.ModuleToolPresentation; module != nil && tool != nil {
+			if presentation, ok := module.Tools[name]; ok {
+				record.Metadata.Presentation = captureModulePresentation(record.Metadata.Presentation, module, name, presentation)
+				continue
+			}
+		}
+		if tool != nil && tool.Display != nil {
 			// A tool that carries its own display, such as a listed MCP tool,
 			// is shown as the turn built it.
 			if record.Metadata.Presentation == nil {
@@ -144,6 +151,26 @@ func (r *Runtime) captureCorePresentation(record *canonical.Record) {
 		}
 		p.Displays[name] = display
 	}
+}
+
+func captureModulePresentation(p, module *canonical.Presentation, name string, presentation protocol.ToolPresentation) *canonical.Presentation {
+	if p == nil {
+		p = &canonical.Presentation{}
+	}
+	if p.Tools == nil {
+		p.Tools = map[string]protocol.ToolPresentation{}
+	}
+	if p.Groupings == nil {
+		p.Groupings = map[string]protocol.ToolGrouping{}
+	}
+	p.Tools[name], p.Groupings[name] = presentation, module.Groupings[name]
+	if display, ok := module.Displays[name]; ok {
+		if p.Displays == nil {
+			p.Displays = map[string]protocol.ToolDisplay{}
+		}
+		p.Displays[name] = display
+	}
+	return p
 }
 
 // managementLabels names the settings label each package manager is shown under.

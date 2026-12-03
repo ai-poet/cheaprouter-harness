@@ -40,7 +40,7 @@ type ProjectSession struct {
 }
 
 // MaxProjectSessions bounds one Host.ListProjectSessions call.
-const MaxProjectSessions = 32
+const MaxProjectSessions = store.MaxProjectSessions
 
 // Host exposes scoped Node execution services to native modules.
 type Host interface {

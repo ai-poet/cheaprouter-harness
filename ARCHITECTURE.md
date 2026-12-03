@@ -798,7 +798,11 @@ and termination handling.
 
 Tools come from the captured enabled declarations. Everyday file, command, Git,
 code and web tools are initially exposed; `tool_search` discovers other declared
-tools without granting permission. Each approval settles before its effect. The batch queues native coding tools by
+tools without granting permission. An optional compile-time Node module can
+contribute tools to the same turn and reuse its scoped operations and approvals.
+Captured package declarations keep their names; module tools do not replace
+them. Only tools admitted to a turn contribute module presentation and discovery
+labels. Each approval settles before its effect. The batch queues native coding tools by
 their prepared arguments, with up to eight execution slots. Reads and writes to
 one file follow model order; a foreground command precedes later file access. File reservations include
 move destinations and order workspace effects through durable completion. Tool

@@ -2,6 +2,7 @@ package operations
 
 import (
 	"encoding/json"
+	"slices"
 	"sync"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -26,4 +27,13 @@ func Policy(operation protocol.ToolOperation) (readOnly, concurrent bool) {
 	}
 	spec, exists := policies[operation]
 	return exists && spec.ReadOnly, exists && spec.Concurrent
+}
+
+// Parameters returns an independent copy of the built-in operation schema.
+func Parameters(operation protocol.ToolOperation) json.RawMessage {
+	policies, err := operationPolicies()
+	if err != nil {
+		return nil
+	}
+	return slices.Clone(policies[operation].Parameters)
 }

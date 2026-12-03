@@ -15,6 +15,7 @@ import (
 
 type ApprovalBinding struct {
 	Owner     protocol.PluginReference `json:"owner"`
+	Module    string                   `json:"module,omitempty"`
 	Tool      string                   `json:"tool"`
 	Operation *protocol.ToolOperation  `json:"operation"`
 }
