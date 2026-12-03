@@ -340,7 +340,7 @@ func scriptedChildFailure(release <-chan struct{}) script {
 	return func(ctx context.Context, _ fantasy.Call, yield func(fantasy.StreamPart) bool) {
 		select {
 		case <-release:
-			yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: fixtureChildFailure}})
+			yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidRequest, Message: fixtureChildFailure}})
 		case <-ctx.Done():
 		}
 	}

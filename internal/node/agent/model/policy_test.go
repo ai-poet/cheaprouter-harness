@@ -345,7 +345,7 @@ func TestNoRetryAfterOutputWithoutReset(t *testing.T) {
 	})
 }
 func TestPermanentErrorTerminal(t *testing.T) {
-	for _, kind := range []FailureKind{NotConfigured, Authentication, ContextOverflow, Quota, InvalidRequest, InvalidResponse, Unsupported, Cancelled, Other} {
+	for _, kind := range []FailureKind{NotConfigured, Authentication, ContextOverflow, Quota, InvalidRequest, Unsupported, Cancelled, Other} {
 		t.Run(string(kind), func(t *testing.T) {
 			fake := &policyModel{responses: [][]fantasy.StreamPart{{errorPart(kind)}}}
 			timer := &policyClock{}
@@ -438,7 +438,7 @@ func TestForbiddenAndBalanceRetries(t *testing.T) {
 	}
 }
 
-func TestHTTPResponseRetryRequiresReceivedStatus(t *testing.T) {
+func TestHTTPResponseRetryRequiresReceivedRejectionOrInvalidResponse(t *testing.T) {
 	t.Parallel()
 	invalidKey := []byte(`{"error":{"code":"invalid_api_key","status":401,"message":"Incorrect API key (HTTP 401)"}}`)
 	hints := http.Header{"Retry-After": {"4", "7"}}
@@ -446,14 +446,16 @@ func TestHTTPResponseRetryRequiresReceivedStatus(t *testing.T) {
 		name   string
 		err    error
 		status uint16
-		resend bool
+		wait   time.Duration
 	}{
-		{"4xx only in transport hints", withResponseHints(&Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 422, hints), 422, true},
-		{"5xx only in transport hints", withResponseHints(&Failure{Kind: InvalidRequest, Message: "Cannot classify the response"}, 503, hints), 503, true},
-		{"HTTP 200 with reported 401", &fantasy.ProviderError{StatusCode: 200, ResponseBody: invalidKey}, 200, false},
-		{"error envelope without HTTP", &fantasy.ProviderError{ResponseBody: invalidKey}, 0, false},
-		{"status in local error text", errors.New("model preparation failed (HTTP 401)"), 0, false},
-		{"cancelled after headers", withResponseHints(context.Canceled, 403, hints), 403, false},
+		{"4xx only in transport hints", withResponseHints(&Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 422, hints), 422, 7 * time.Second},
+		{"5xx only in transport hints", withResponseHints(&Failure{Kind: InvalidRequest, Message: "Cannot classify the response"}, 503, hints), 503, 7 * time.Second},
+		{"HTTP 200 with reported 401", &fantasy.ProviderError{StatusCode: 200, ResponseBody: invalidKey}, 200, 0},
+		{"error envelope without HTTP", &fantasy.ProviderError{ResponseBody: invalidKey}, 0, 0},
+		{"status in local error text", errors.New("model preparation failed (HTTP 401)"), 0, 0},
+		{"cancelled after headers", withResponseHints(context.Canceled, 403, hints), 403, 0},
+		{"malformed without status", &Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 0, 300 * time.Millisecond},
+		{"malformed HTTP 200", withResponseHints(&Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 200, nil), 200, 300 * time.Millisecond},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			part := fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: row.err}
@@ -468,9 +470,9 @@ func TestHTTPResponseRetryRequiresReceivedStatus(t *testing.T) {
 			}, nil, nil)
 			wantCalls := 1
 			var wantsWait []time.Duration
-			if row.resend {
+			if row.wait > 0 {
 				wantCalls++
-				wantsWait = []time.Duration{7 * time.Second}
+				wantsWait = []time.Duration{row.wait}
 			}
 			if fake.calls != wantCalls || !reflect.DeepEqual(timer.delays, wantsWait) || err == nil || err.Error() != Classify(row.err).Message {
 				t.Fatalf("calls=%d waits=%v error=%v, want %d calls and waits %v", fake.calls, timer.delays, err, wantCalls, wantsWait)

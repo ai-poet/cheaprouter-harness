@@ -544,7 +544,7 @@ func TestParentEndSettlesChildren(t *testing.T) {
 						return
 					}
 					if ending == "failed parent" {
-						yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "fixture failure"}})
+						yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidRequest, Message: "fixture failure"}})
 						return
 					}
 					if closing {

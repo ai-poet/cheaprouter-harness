@@ -128,10 +128,7 @@ func TestTruncatedResponseIsDistinctFromMalformedOrRejectedResponse(t *testing.T
 				t.Fatalf("malformed or rejected response became retryable: %+v", failure)
 			}
 			parts := []fantasy.StreamPart{textPart("retain"), {Type: fantasy.StreamPartTypeError, Error: cause}}
-			fake := &policyModel{responses: [][]fantasy.StreamPart{parts}}
-			if _, rejected := cause.(*fantasy.ProviderError); rejected {
-				fake.responses = append(fake.responses, parts)
-			}
+			fake := &policyModel{responses: [][]fantasy.StreamPart{parts, parts}}
 			resets := 0
 			err := Run(t.Context(), fake, fantasy.Call{}, Main, &policyClock{}, nil, func(fantasy.StreamPart) bool { return true }, func() { resets++ })
 			want := len(fake.responses)

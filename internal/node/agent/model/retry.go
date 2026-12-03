@@ -100,6 +100,7 @@ const MainRetries = 10
 func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.Call, purpose Purpose, timer clock.Clock, observe func(Attempt) error, yield func(fantasy.StreamPart) bool, reset func()) error {
 	buffered := purpose == SummaryPurpose || purpose == NativePurpose
 	schedule := newRetryPolicy()
+	schedule.responseRetry, _ = ctx.Value(responseRetryKey{}).(*ResponseRetry)
 	cooldowns, cooldownKey := cooldownFromContext(ctx)
 	var observation requestObservation
 	requestID, requestStarted := protocol.NewRequestID().String(), timer.Now()

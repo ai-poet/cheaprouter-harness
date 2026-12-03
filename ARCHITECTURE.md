@@ -780,11 +780,12 @@ Interrupted main requests clear the failed attempt's provisional draft before re
 model step; tool calls execute only after that step completes. Consumers without
 a draft-reset boundary stop automatic retry after emitting content. Summary
 requests buffer their output. Cancellation interrupts waits. Actual HTTP 4xx or
-5xx responses not covered by transient recovery get one resend of the same
-request within the same budgets, respecting Retry-After. A repeated rejection
-retains its original diagnosis, including unauthorized and context overflow.
-Permanent failures without an HTTP error response do not earn that resend;
-completed tools are not replayed.
+5xx responses not covered by transient recovery and invalid responses (even
+with HTTP 200 or no status) get one resend within the same budgets, respecting
+Retry-After. A repeated rejection retains its diagnosis, including unauthorized
+and context overflow. Recovery of a malformed response does not stack with
+recovery of a completed but empty response in the same model step. Completed
+tools are not replayed.
 The Node shares throttle windows across model calls using the same upstream
 origin and credential. Replacing an API key starts a separate window; rotating
 an OAuth token on the same account does not. A throttled attempt publishes
