@@ -268,16 +268,29 @@ func (s *Service) run(ctx context.Context, entry *commandEntry) {
 				failure = &protocol.Fault{Code: protocol.ErrorCodeOutcomeUnknown, Message: "command execution failed; side effects were not replayed"}
 			}
 		}()
-		return run(ctx, entry.launch, func(kind protocol.ProcessOutputOutputStream, value []byte) { s.append(entry, kind, value) }, entry.input)
+		emit := func(kind protocol.ProcessOutputOutputStream, value []byte) { s.append(entry, kind, value) }
+		if binding := entry.launch.Binding; binding != nil && len(binding.Redactions) > 0 {
+			var flush func()
+			emit, flush = redactCommandOutput(emit, binding.Redactions)
+			defer flush()
+		}
+		return run(ctx, entry.launch, emit, entry.input)
 	}()
 	s.mu.Lock()
-	release := entry.launch.Release
+	release, binding := entry.launch.Release, entry.launch.Binding
 	entry.input, entry.launch.Inputs, entry.launch.Environment, entry.launch.Release = nil, "", nil, nil
+	entry.launch.Binding = nil
 	// Once the runner has stopped producing output, choose the final capture
 	// mode before a competing foreground-to-background promotion can enter.
 	entry.settling = true
 	info, background, explicit := entry.info, entry.background, entry.explicit
 	s.mu.Unlock()
+	if binding != nil && binding.Close != nil {
+		if err := callBindingHook(binding.Close); err != nil && failure == nil {
+			failure = err
+			panicked = true
+		}
+	}
 	// Input files and the power hold belong to the native runner's lifetime.
 	if release != nil {
 		release()

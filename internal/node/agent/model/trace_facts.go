@@ -111,6 +111,7 @@ func (a *Attempt) finishTransport(err error, secrets []protocol.Secret, c *attem
 	round.MaxGapUs, round.GapStartUs = a.MaxGapUs, a.GapStartUs
 	if a.Failure != nil {
 		round.Failure = string(a.Failure.Kind)
+		round.Forbidden = a.Failure.forbidden
 		round.DialTimeout = a.Failure.tcpDialTimeout
 		if delay := retryHint(a.Failure, a.Finished); delay > 0 {
 			ms := uint64(delay.Milliseconds())

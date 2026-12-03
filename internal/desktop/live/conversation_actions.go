@@ -363,7 +363,7 @@ func (x *conversationActions) Fork(turn string) {
 		if ok {
 			if v, valid := detail[protocol.Session](out.Data); valid {
 				x.r.project()
-				x.r.OpenSession(v.ID.String())
+				x.r.OpenSessionOn(x.r.controller.Target().String(), v.ID.String())
 			}
 		}
 	})
@@ -401,7 +401,7 @@ func (x *conversationActions) Rewind(turn string) {
 			toast.Action = i18n.T(c, "chat_rewind_backup")
 			toast.OnAction = func() {
 				x.r.project()
-				x.r.OpenSession(backup)
+				x.r.App.OpenConversationOn(x.r.controller.Target().String(), backup)
 			}
 		}
 		c.AddToast(toast)

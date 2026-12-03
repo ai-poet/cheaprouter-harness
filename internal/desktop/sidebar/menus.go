@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -12,6 +11,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // notice tells that an action would leave the preview: it would write
@@ -131,7 +131,7 @@ func (s *State) sessionMenu(c *ui.Context, m *ui.Menu, cv *preview.Conversation)
 	}
 	if m.Item(t("session_new_window")).Chosen() {
 		if s.Actions != nil && s.Actions.OpenWindow != nil {
-			s.Actions.OpenWindow(cv.ID)
+			s.Actions.OpenWindow(cv.Node, cv.ID)
 		} else {
 			s.notice(c)
 		}

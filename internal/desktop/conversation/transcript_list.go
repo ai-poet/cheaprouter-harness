@@ -3,7 +3,6 @@ package conversation
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 // MyGo retains Key and the last row builder on ListState. Both refer to this
@@ -11,8 +10,6 @@ import (
 type transcriptList struct {
 	layout  ui.ListState
 	row     func(int)
-	link    func(string)
-	block   func(*ui.Context, *parser.Document, int) bool
 	nav     *navigation
 	frame   transcriptFrame
 	mounted bool
@@ -28,7 +25,6 @@ type transcriptFrame struct {
 	aside    float32
 	linkIcon func(string, float32) (markdown.InlineObject, bool)
 	image    func(Image) Image
-	embed    func(string, string, string, bool) (Embed, bool)
 }
 
 // List returns the list state of a conversation.
@@ -40,7 +36,7 @@ func (s *State) listOf(id string) *transcriptList {
 	}
 	l := &transcriptList{}
 	l.layout.FollowEnd, l.layout.Key = true, l.key
-	l.row, l.link, l.block = l.buildRow, l.openLink, l.embedBlock
+	l.row = l.buildRow
 	s.lists[id] = l
 	return l
 }
@@ -51,12 +47,8 @@ func (s *State) bindTranscript(c *ui.Context, id string, turns []Turn, sess *Ses
 		s.boundLists = append(s.boundLists, l)
 	}
 	l.frame = transcriptFrame{state: s, c: c, id: id, turns: turns, session: sess, actions: actions, aside: s.Aside, linkIcon: s.md.LinkIcon}
-	l.frame.embed = s.Embed
 	if sess != nil {
 		l.frame.image = sess.ResolveImage
-		if sess.Embed != nil {
-			l.frame.embed = sess.Embed
-		}
 	}
 	l.mounted = true
 	return l
@@ -100,34 +92,13 @@ func (l *transcriptList) buildRow(i int) {
 		return
 	}
 	s := f.state
-	session, block, link, icon, image := s.renderSession, s.md.Block, s.md.OnLink, s.md.LinkIcon, s.resolveImage
-	s.renderSession, s.md.Block, s.md.OnLink, s.md.LinkIcon, s.resolveImage = f.id, nil, l.link, f.linkIcon, f.image
-	if f.embed != nil {
-		s.md.Block = l.block
-	}
+	session, icon, image := s.renderSession, s.md.LinkIcon, s.resolveImage
+	s.renderSession, s.md.LinkIcon, s.resolveImage = f.id, f.linkIcon, f.image
 	defer func() {
-		s.renderSession, s.md.Block, s.md.OnLink, s.md.LinkIcon, s.resolveImage = session, block, link, icon, image
+		s.renderSession, s.md.LinkIcon, s.resolveImage = session, icon, image
 	}()
 	// Row actions can keep a turn, but must not keep the whole slice alive
 	// through a pointer into its backing array.
 	t := f.turns[i]
 	s.turn(f.c, f.id, i, &t, len(f.turns), f.session, f.actions)
-}
-
-func (l *transcriptList) openLink(link string) {
-	f := &l.frame
-	if f.state != nil {
-		f.state.follow(f.c, f.id, link)
-	}
-}
-
-func (l *transcriptList) embedBlock(c *ui.Context, d *parser.Document, i int) bool {
-	f := &l.frame
-	if f.state == nil || f.embed == nil {
-		return false
-	}
-	previous, image := f.state.renderSession, f.state.resolveImage
-	f.state.renderSession, f.state.resolveImage = f.id, f.image
-	defer func() { f.state.renderSession, f.state.resolveImage = previous, image }()
-	return f.state.embed(c, f.id, d, i, f.actions, f.embed)
 }

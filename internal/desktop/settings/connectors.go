@@ -6,12 +6,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // The Connectors page and the MCP editor (settings/mcp*): a toolbar of
@@ -96,6 +96,7 @@ type connectorEditor struct {
 	revision uint64
 	method   int
 	fields   map[string]string
+	revealed map[string]*bool
 	account  int
 	pending  bool
 	// reacquire is an existing OAuth or CLI connection asked to authorize or
@@ -572,6 +573,7 @@ func (m *Model) editServer(s *preview.Service, saved []string) {
 func connectorDialog(c *ui.Context, m *Model) {
 	e := &m.connector
 	if !e.open {
+		e.revealed = nil
 		return
 	}
 	p := theme.Of(c)
@@ -603,7 +605,7 @@ func connectorDialog(c *ui.Context, m *Model) {
 									m.editService(s)
 									return
 								}
-								e.kind = k
+								e.kind, e.revealed = k, nil
 							}}.row(c, k.ID, k.Name)
 					}
 				}, nil)
@@ -689,9 +691,20 @@ func connectorDialog(c *ui.Context, m *Model) {
 					v := e.fields[f.Name]
 					kit.Field(c, f.Name, f.Title, "", func() {
 						ui.Row(c).Gap(4).Children(func() {
-							in := ui.TextInput(c.Key("input"), &v).Label(f.Title).Grow(1).Disabled(e.pending)
 							if f.Secret {
-								in.Password().Placeholder(t("form_secret_hint"))
+								if e.revealed == nil {
+									e.revealed = map[string]*bool{}
+								}
+								if e.revealed[f.Name] == nil {
+									e.revealed[f.Name] = new(bool)
+								}
+								ui.Box(c.Key("secret")).Grow(1).Children(func() {
+									kit.SecretInput(c, &v, e.revealed[f.Name], kit.SecretInputProps{
+										Label: f.Title, Placeholder: t("form_secret_hint"), Disabled: e.pending,
+									})
+								})
+							} else {
+								ui.TextInput(c.Key("input"), &v).Label(f.Title).Grow(1).Disabled(e.pending)
 							}
 							if f.Help {
 								kit.Action(c.Key("help"), icons.ExternalLink, t("menu_help"), false).OnClick(func() {

@@ -7,12 +7,12 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // Links and file paths of a conversation's content: one normalization and
@@ -148,23 +148,33 @@ func (r *Runtime) openChatLink(c *ui.Context, session, link string) bool {
 	}
 	link = normalizeLink(link)
 	external := conversation.External(c)
+	root := r.localRuntime()
 	owner := r
-	cv := r.App.Data.Find(session)
-	if cv != nil {
-		if bound := r.conversationRuntime(cv, nil); bound != nil {
-			owner = bound
+	cv := root.App.Data.Find(session)
+	listed := cv != nil
+	if cv == nil {
+		cv = root.childConversations[session]
+		for _, bound := range root.bindings {
+			if cv != nil {
+				break
+			}
+			cv = bound.childConversations[session]
 		}
+	}
+	if cv != nil {
+		owner = root.runtimeFor(cv.Node)
 	}
 	if target := client.SessionLink(link); target != nil {
 		id := target.String()
-		switch {
-		case r.App.Data.Find(id) != nil:
-			r.OpenSession(id)
-		case cv != nil:
-			owner.openLiveChild(cv, id)
-		default:
-			kit.Toast(c, kit.Failed, i18n.T(c, "unavailable"))
+		node := r.controller.Target().String()
+		if cv != nil {
+			node = cv.Node
+			if target := root.App.Data.Find(id); owner != nil && (target == nil || target.Node != node) {
+				owner.openLiveChild(cv, id)
+				return true
+			}
 		}
+		root.App.OpenConversationOn(node, id)
 		return true
 	}
 	if parsed, err := url.Parse(link); err == nil {
@@ -189,7 +199,11 @@ func (r *Runtime) openChatLink(c *ui.Context, session, link string) bool {
 			return true
 		}
 	}
-	owner.openFileLink(c, session, link, external, cv != nil)
+	if owner != nil {
+		owner.openFileLink(c, session, link, external, listed)
+	} else {
+		kit.Toast(c, kit.Failed, i18n.T(c, "files_open_failed"))
+	}
 	return true
 }
 
@@ -232,7 +246,9 @@ func (r *Runtime) openFileLink(c *ui.Context, session, link string, external, li
 		// A listed session shows its own workspace; a child panel's link
 		// opens in the workspace already shown.
 		if listed {
-			r.App.Sidebar.Selected = session
+			if !r.App.OpenConversationOn(r.controller.Target().String(), session) {
+				return
+			}
 			r.workspaceFrame(nil)
 		}
 		var project *workspaceProject

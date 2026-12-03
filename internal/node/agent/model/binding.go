@@ -257,7 +257,7 @@ func transportBinding(binding Binding) (transportConfig, error) {
 		headers = providers.APIKeyHeaderDefaults(provider.Api)
 	} else {
 		// Account authentication can supply its own client identity.
-		headers = map[string]string{"User-Agent": "Sailry/" + link.ProductVersion}
+		headers = map[string]string{"User-Agent": "Sailry/" + link.CurrentProductVersion()}
 	}
 	config := transportConfig{Model: binding.Config.Model, Endpoint: u.String(), Headers: headers, Query: map[string]string{}, JSON: map[string]any{}, Remove: []string{"tool_choice"}, RemoveHeaders: []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Api-Key"}}
 	if binding.Secret != nil {

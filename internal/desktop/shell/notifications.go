@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -15,6 +13,8 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // NoticeHeading is the heading a package gave its notice, in a language, ""
@@ -165,10 +165,10 @@ func (a *App) notificationRow(c *ui.Context, n *viewmodel.Notice, expanded bool)
 			if !n.Read {
 				dot.Background(p.Primary)
 			}
-			if n.Session != "" && a.Data.Find(n.Session) != nil {
+			if n.Session != "" {
 				kit.IconButton(c.Key("open"), icons.ChevronRight, i18n.T(c, "notification_open_conversation"), 28, false).TextColor(p.MutedForeground).OnClick(func() {
 					a.readNotice(n)
-					a.selectConversation(n.Session)
+					a.selectConversation(n.Node, n.Session)
 				})
 			} else {
 				// Its room stays too, so the dots line up.
@@ -204,7 +204,7 @@ func (a *App) notificationDetails(c *ui.Context, n *viewmodel.Notice) {
 		}
 		if n.Session != "" {
 			title := n.Session
-			if cv := a.Data.Find(n.Session); cv != nil {
+			if cv := a.Data.Find(n.Session); cv != nil && (n.Node == "" || cv.Node == n.Node) {
 				title = cv.Title
 			}
 			if title != noticeTitle(c, n) {

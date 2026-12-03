@@ -65,15 +65,20 @@ func childTitle(page *protocol.ConversationPage, child protocol.ConversationChil
 func (r *Runtime) openLiveChild(parent *viewmodel.Conversation, id string) {
 	parentID, err := protocol.ParseSessionID(parent.ID)
 	if err != nil {
+		r.openDraftOn(parent.Node)
 		return
 	}
 	child, session, ok := r.childSession(parentID, id)
 	if !ok {
-		r.enqueue(func(c *ui.Context) { kit.Toast(c, kit.Failed, i18n.T(c, "chat_child_unavailable")) })
+		r.openDraftOn(parent.Node)
 		return
 	}
 	r.executeScoped("child-tab/"+id, protocol.Command{Kind: "read_session", Data: protocol.CommandReadSessionPayload{Session: session.ID}}, func(c *ui.Context, out protocol.Output, err error) {
 		if err != nil {
+			if faultCode(err) == protocol.ErrorCodeNotFound {
+				r.openDraftOn(parent.Node)
+				return
+			}
 			r.reportKeys(c, err, "chat_child_unavailable", "chat_child_unavailable", "chat_child_unavailable")
 			return
 		}

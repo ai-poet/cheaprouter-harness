@@ -1,12 +1,14 @@
 package live
 
 import (
-	"github.com/egoist/mygo/ui"
+	"strconv"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // PresentNotice shows a new notice as a toast of this window, whose body
@@ -17,9 +19,12 @@ import (
 // still shows, without navigation.
 func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 	root := r.localRuntime()
-	if session, err := protocol.ParseSessionID(notice.Session); err == nil && root.seenConversation(session) {
-		// conversationSeen holds the conversations the last frame built.
-		return
+	if session, err := protocol.ParseSessionID(notice.Session); err == nil {
+		owner := root.runtimeFor(notice.Node)
+		if owner != nil && owner.conversationSeen[session] {
+			// conversationSeen holds the conversations the last frame built.
+			return
+		}
 	}
 	root.enqueue(func(c *ui.Context) {
 		title, body := noticeText(notice, i18n.Match(c.Locale()))
@@ -32,7 +37,12 @@ func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 		case viewmodel.NoticeApproval:
 			kind = "warning"
 		}
-		toast := ui.Toast{ID: "notice/" + notice.ID, Type: kind, Title: title, Description: body, Timeout: kit.ToastDuration(c)}
+		toastID := "notice/" + notice.ID
+		if notice.Session != "" {
+			// Use the notice kind, not its visual style: several kinds share "info".
+			toastID = "notice/session/" + notice.Session + "/" + strconv.Itoa(int(notice.Kind))
+		}
+		toast := ui.Toast{ID: toastID, Type: kind, Title: title, Description: body, Timeout: kit.ToastDuration(c)}
 		// While Demo mode shows, the window's own conversations and notices
 		// wait behind the demo's: the toast tells the notice and opens nothing.
 		if !root.App.Settings.DemoMode {
@@ -43,7 +53,8 @@ func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 					return
 				}
 				if notice.Session != "" {
-					root.OpenNotice(notice.ID)
+					root.markNotice(notice.ID)
+					root.App.OpenConversationOn(notice.Node, notice.Session)
 				} else {
 					root.App.Navigate(shell.NotificationsPage)
 				}

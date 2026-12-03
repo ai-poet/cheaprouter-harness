@@ -843,13 +843,19 @@ func (p *workspaceProject) watch() {
 }
 func (r *Runtime) openWorkspaceFile(sessionID protocol.SessionID, worktreeID protocol.WorktreeID, relative string) {
 	session, ok := r.session(sessionID.String())
-	if !ok || session.Worktree != worktreeID {
+	if !ok {
+		r.openDraftOn(r.controller.Target().String())
+		return
+	}
+	if session.Worktree != worktreeID {
 		r.enqueue(func(c *ui.Context) {
 			r.reportKeys(c, &protocol.Fault{Code: protocol.ErrorCodeRevisionConflict, Message: "workspace association changed"}, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
 		})
 		return
 	}
-	r.App.Sidebar.Selected = sessionID.String()
+	if !r.App.OpenConversationOn(r.controller.Target().String(), sessionID.String()) {
+		return
+	}
 	r.workspaceFrame(nil)
 	project := r.workspace.projects[worktreeID]
 	if project == nil {

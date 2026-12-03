@@ -5,10 +5,10 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type pluginLocationSelection struct {
@@ -197,7 +197,7 @@ func (location *pluginNativeLocation) selectComposer(view *ui.Context, selection
 			if fork, valid := detail[protocol.Session](output.Data); valid {
 				state.runtime.admittedSessions[fork.ID.String()] = fork
 				state.runtime.project()
-				state.runtime.OpenSession(fork.ID.String())
+				state.runtime.App.OpenConversationOn(state.runtime.controller.Target().String(), fork.ID.String())
 			}
 		})
 		return pluginNativeJSON(true)
@@ -217,7 +217,7 @@ func (location *pluginNativeLocation) selectComposer(view *ui.Context, selection
 			if _, valid := detail[protocol.Session](output.Data); valid {
 				comp.References = nil
 				state.runtime.project()
-				state.runtime.OpenSession(source.ID)
+				state.runtime.App.OpenConversationOn(state.runtime.controller.Target().String(), source.ID)
 				kit.Toast(view, kit.Done, i18n.T(view, "workspace_completed"))
 			}
 		})

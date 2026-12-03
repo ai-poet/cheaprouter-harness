@@ -86,6 +86,7 @@ type Link struct {
 	selection       *protocol.NetworkSelection
 	relayURLs       []string
 	peerChanged     chan struct{}
+	connChanged     chan struct{}
 	paired          func(protocol.NodeID)
 	offerMu         sync.Mutex
 	offer           *pairingOffer
@@ -171,7 +172,7 @@ func bindConfigured(ctx context.Context, options EndpointOptions, config iroh.Co
 		selection: selection, relayURLs: relays, ticks: connectionTicks,
 	}
 	if link.softwareVersion == "" {
-		link.softwareVersion = ProductVersion
+		link.softwareVersion = CurrentProductVersion()
 	}
 	for _, peer := range peers {
 		if !peer.Direction.Valid() || link.trusted[peer.ID] {

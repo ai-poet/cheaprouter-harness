@@ -153,6 +153,7 @@ func (link *Link) connection(ctx context.Context, address EndpointAddress, execu
 					return nil, false, err
 				}
 			}
+			link.refreshConnectionTelemetry(slot, cached, info)
 			return cached, cachedInfo.Zstd, nil
 		}
 	}
@@ -298,15 +299,12 @@ func (link *Link) UpdatePeer(ctx context.Context, address EndpointAddress) error
 }
 
 func (link *Link) publishConnection(slot *outgoingSlot, address EndpointAddress, connection *iroh.Connection, info PeerInfo, certified iroh.ConnectionInfo) {
-	ticks := link.ticks
-	if ticks == nil {
-		ticks = connectionTicks
-	}
-	telemetry := newConnectionTelemetry(slot.ctx, selectedConnectionInfo(certified), connection.Info, connection.WaitPath, ticks)
+	telemetry := link.newSlotTelemetry(slot, connection, certified)
 	slot.mu.Lock()
 	previous, previousTelemetry := slot.connection, slot.telemetry
 	slot.connection, slot.address, slot.info, slot.telemetry = connection, cloneAddress(address), info, telemetry
 	slot.mu.Unlock()
+	link.notifyConnChanged()
 	if previousTelemetry != nil {
 		previousTelemetry.close()
 		<-previousTelemetry.done

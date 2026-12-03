@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/link/iroh"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
 type connectionTelemetry struct {
@@ -106,6 +107,68 @@ func (state *connectionTelemetry) close() {
 	}
 }
 
+func (state *connectionTelemetry) isClosed() bool {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.closed
+}
+
+func (link *Link) newSlotTelemetry(slot *outgoingSlot, connection *iroh.Connection, info iroh.ConnectionInfo) *connectionTelemetry {
+	ticks := link.ticks
+	if ticks == nil {
+		ticks = connectionTicks
+	}
+	return newConnectionTelemetry(slot.ctx, selectedConnectionInfo(info), connection.Info, connection.WaitPath, ticks)
+}
+
+// A failed sample retires the sampler, not necessarily the connection. Reuse
+// the fresh native info when recovery confirms the cached connection is open.
+func (link *Link) refreshConnectionTelemetry(slot *outgoingSlot, connection *iroh.Connection, info iroh.ConnectionInfo) {
+	slot.mu.Lock()
+	previous := slot.telemetry
+	if slot.connection != connection || slot.ctx.Err() != nil || previous != nil && !previous.isClosed() {
+		slot.mu.Unlock()
+		return
+	}
+	slot.telemetry = link.newSlotTelemetry(slot, connection, info)
+	slot.mu.Unlock()
+	link.notifyConnChanged()
+	if previous != nil {
+		<-previous.done
+	}
+}
+
+// Capture the publication signal before inspecting the slot so an update
+// between the lookup and the wait cannot be missed.
+func (link *Link) connectionStatus(peer protocol.NodeID) (*connectionTelemetry, bool, <-chan struct{}) {
+	link.mu.Lock()
+	defer link.mu.Unlock()
+	if link.connChanged == nil {
+		link.connChanged = make(chan struct{})
+	}
+	slot := link.outgoing[peer]
+	if slot == nil || !link.trusted[peer] {
+		return nil, false, link.connChanged
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if state := slot.telemetry; state != nil && !state.isClosed() {
+		return state, false, link.connChanged
+	}
+	// If another caller holds the dial permit, wait for publication rather
+	// than blocking on the permit after that caller has installed telemetry.
+	return nil, len(slot.dial) == 0, link.connChanged
+}
+
+func (link *Link) notifyConnChanged() {
+	link.mu.Lock()
+	defer link.mu.Unlock()
+	if link.connChanged != nil {
+		close(link.connChanged)
+		link.connChanged = make(chan struct{})
+	}
+}
+
 func (remote *Remote) WatchConnection(ctx context.Context, callback func(ConnectionInfo)) error {
 	if callback == nil {
 		return invalidLink("connection observer callback is required")
@@ -122,45 +185,51 @@ func (remote *Remote) WatchConnection(ctx context.Context, callback func(Connect
 	link := remote.link
 	scoped, cancel := link.operation(ctx, false)
 	defer cancel()
+	delay := time.Second
 	for {
 		if scoped.Err() != nil {
 			return scoped.Err()
 		}
-		if _, _, err := link.connection(scoped, remote.address, false); err == nil {
-			link.mu.RLock()
-			slot := link.outgoing[remote.address.ID]
-			link.mu.RUnlock()
-			var state *connectionTelemetry
-			if slot != nil {
-				slot.mu.Lock()
-				state = slot.telemetry
-				slot.mu.Unlock()
+		state, dialing, published := link.connectionStatus(remote.address.ID)
+		if state == nil && !dialing {
+			if _, _, err := link.connection(scoped, remote.address, false); err == nil {
+				// Consume the signal for our own publication. A successful dial
+				// with no live telemetry is not a successful observation.
+				state, _, published = link.connectionStatus(remote.address.ID)
 			}
-			for state != nil {
+		}
+		if state != nil {
+			for {
 				value, changed, closed := state.snapshot()
-				deliver(value)
 				if closed {
 					break
 				}
+				delay = time.Second
+				deliver(value)
 				select {
 				case <-scoped.Done():
 					return scoped.Err()
 				case <-changed:
 				}
 			}
+			deliver(ConnectionInfo{})
+			continue
 		}
 		deliver(ConnectionInfo{})
-		ticks := link.ticks
-		if ticks == nil {
-			ticks = connectionTicks
+		wait := time.Second
+		if !dialing {
+			wait = delay
+			delay = min(delay*2, 8*time.Second)
 		}
-		retry, stop := ticks()
+		retry := time.NewTimer(wait)
 		select {
 		case <-scoped.Done():
-			stop()
+			retry.Stop()
 			return scoped.Err()
-		case <-retry:
-			stop()
+		case <-published:
+			retry.Stop()
+			delay = time.Second
+		case <-retry.C:
 		}
 	}
 }

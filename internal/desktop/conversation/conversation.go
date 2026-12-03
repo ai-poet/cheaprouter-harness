@@ -594,7 +594,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 				ui.Divider(c).Background(p.Border)
 				if from > 0 && workOpen {
 					ui.Column(c.Key("work-body")).Gap(workGap).Children(func() {
-						s.blocks(c, key, blocks[:from], live && from == len(blocks), actions)
+						s.blocks(c, key, blocks[:from], live && from == len(blocks), r.Phase, actions)
 					})
 				}
 			})
@@ -605,7 +605,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 				answer = markBlocks(answer, mark)
 			}
 			ui.Column(c.Key("answer")).Gap(workGap).Children(func() {
-				s.blocks(c, key, answer, live, actions)
+				s.blocks(c, key, answer, live, r.Phase, actions)
 			})
 		}
 		if latest && !active && r.Changes != nil {
@@ -616,7 +616,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 		}
 		if end < len(blocks) {
 			ui.Column(c.Key("errors")).Gap(workGap).Children(func() {
-				s.blocks(c, key+"-errors", blocks[end:], false, actions)
+				s.blocks(c, key+"-errors", blocks[end:], false, PhaseNone, actions)
 			})
 		}
 		if latest && !active {
@@ -626,16 +626,17 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 }
 
 // blocks builds blocks in transcript order.
-func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bool, actions Actions) {
+func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bool, phase Phase, actions Actions) {
 	p := theme.Of(c)
 	size := textSize(c)
 	for i, b := range blocks {
 		key := fmt.Sprintf("%s-%d", turn, i)
 		last := i == len(blocks)-1
-		ui.Column(c.Key(key)).Children(func() {
+		row := ui.Column(c.Key(key))
+		row.Children(func() {
 			switch b.Kind {
 			case TextBlock:
-				s.span(kit.Markdown(c, b.Text, kit.MarkdownProps{Variant: kit.Chat, Animated: continuing && last, Options: &s.md}), 0, 0, 0)
+				s.span(s.replyMarkdown(c, row, b, continuing && last), 0, 0, 0)
 			case ReasoningBlock:
 				head := Call{Label: i18n.T(c, "turn_reasoning"), Icon: "bot", Running: continuing && last}
 				s.disclosure(c, "reasoning-"+key, func(hovered, open bool, sw *kit.Sweep) { summary(c, head, hovered, true, open, sw) }, 4, 8, func() {
@@ -658,7 +659,7 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 			case SearchBlock:
 				s.grounding(c, key, b)
 			case RetryBlock:
-				s.retry(c, key, b.Retry, continuing && last)
+				s.retry(c, key, b.Retry, continuing && last && phase == AwaitingResponse)
 				if trace, ok := actions.(interface{ ViewTrace(string, int) }); ok && b.Retry.Request != "" && b.Retry.TraceAttempt > 0 {
 					kit.Ghost(c.Key("view-trace"), i18n.T(c, "trace_view"), false).OnClick(func() {
 						trace.ViewTrace(b.Retry.Request, b.Retry.TraceAttempt)

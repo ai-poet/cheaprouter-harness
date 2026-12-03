@@ -425,7 +425,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	}
 	if owner := r.conversationRuntime(cv, comp); owner == nil {
 		cv.Session.Connection = conversation.Offline
-		cv.Session.ResolveImage, cv.Session.Embed = nil, nil
+		cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
 		r.App.Messages.CloseImages(cv.ID)
 		// An unadmitted draft can choose another execution host while offline.
 		return &composer.Context{Readonly: !unsentDraft(cv), SendBlocked: true, LocationLocked: r.draftSubmitted(cv), Interactions: cv.Waiting, Queue: cv.Queue, Projects: r.composerProjects(), Hosts: r.composerHosts(c)},
@@ -438,7 +438,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		// offline state after the user changes their execution location.
 		cv.Session.Connection = conversation.Connected
 	}
-	cv.Session.ResolveImage, cv.Session.Embed = nil, nil
+	cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
 	snapshot := r.snapshot()
 	var page protocol.ConversationPage
 	unsynced := false
@@ -479,7 +479,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 			r.projectConversationAssets(cv, state)
 			images := r.bindAttachmentSources(cv.ID, state.Snapshot.Page)
 			if page.Session == id && !state.Removed {
-				r.bindTranscriptImages(cv, id, images)
+				r.bindTranscriptEmbeds(cv, page, images)
 			} else if state.Removed || faultCode(state.Err) == protocol.ErrorCodePermissionDenied || faultCode(state.Err) == protocol.ErrorCodeNotFound {
 				r.releaseAttachmentImages(cv.ID)
 				r.App.Messages.CloseImages(cv.ID)
@@ -1055,7 +1055,19 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 	sender := *x
 	sender.restore, sender.restoreDraft = &m, draft
 	x = &sender
-	if !guide && !queue {
+	session, exists := x.r.session(x.cv.ID)
+	input := conversationInput(m)
+	var recipient protocol.TurnID
+	if guide && exists {
+		state, _ := x.r.controller.Conversation(session.ID)
+		recipient, queue = composerGuidance(state.Snapshot.Page, input)
+		// This fork uses submit_turn to enqueue work that should start on
+		// its own. queue_turn is reserved for input explicitly held back.
+		if queue {
+			queue = !x.comp.Running
+		}
+	}
+	if recipient == (protocol.TurnID{}) && !queue {
 		x.stageOutgoing(m)
 	}
 	finish := func(output protocol.Output, ok bool) {
@@ -1074,6 +1086,17 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 		if ok {
 			x.r.pluginCommandIntent(composerPluginScope(x.r, x.cv, x.comp), x.cv.ID, output)
 		}
+	}
+	if recipient != (protocol.TurnID{}) {
+		// Guidance joins the active run under its captured settings.
+		x.outgoing(m, true)
+		x.turn(protocol.Command{Kind: "guide_turn", Data: protocol.CommandGuideTurnPayload{Recipient: recipient, ExpectedRevision: session.Revision, Message: input}}, func(output protocol.Output, ok bool) {
+			finish(output, ok)
+			if queued, admitted := detail[protocol.QueuedTurn](output.Data); ok && admitted {
+				x.guided(queued.ID, recipient)
+			}
+		})
+		return
 	}
 	if strings.HasPrefix(x.cv.ID, "draft/") {
 		if start := x.r.pendingSessionBase(x.comp); start != nil {
@@ -1110,35 +1133,18 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 		return
 	}
 	x.r.rememberConfig(config, x.comp.Team)
-	if s, ok := x.r.session(x.cv.ID); ok {
+	if exists {
 		submit := func(session protocol.Session) {
-			input := conversationInput(m)
-			if guide || queue {
-				x.outgoing(m, guide)
-			}
-			if guide {
-				if run, ok := x.activeRun(); ok && acceptsGuidance(run) {
-					x.turn(protocol.Command{Kind: "guide_turn", Data: protocol.CommandGuideTurnPayload{Recipient: run.Turn, ExpectedRevision: session.Revision, Message: input}}, func(output protocol.Output, ok bool) {
-						finish(output, ok)
-						if queued, admitted := detail[protocol.QueuedTurn](output.Data); ok && admitted {
-							x.guided(queued.ID, run.Turn)
-						}
-					})
-				} else {
-					delete(x.r.composerOutgoing, x.cv.ID)
-					x.unavailable()
-				}
-				return
-			}
 			kind := "submit_turn"
 			var data any = protocol.CommandSubmitTurnPayload{Session: session.ID, ExpectedRevision: session.Revision, Message: input}
 			if queue {
+				x.outgoing(m, false)
 				kind = "queue_turn"
 				data = protocol.CommandQueueTurnPayload{Session: session.ID, ExpectedRevision: session.Revision, Message: input}
 			}
 			x.turn(protocol.Command{Kind: kind, Data: data}, finish)
 		}
-		x.r.withComposerConfig(s, config, func(session protocol.Session) {
+		x.r.withComposerConfig(session, config, func(session protocol.Session) {
 			x.r.withComposerTeam(session, x.comp, submit)
 		})
 		return
@@ -1170,6 +1176,23 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 	pending := conversationCreation{request: ownerRuntime.controller.Prepare(command), actions: x, finish: finish}
 	x.r.conversationCreations[x.cv.ID] = pending
 	x.r.resumeCreation(x.cv.ID, pending, true, true)
+}
+
+// composerGuidance resolves a send from a running frame against the current
+// Client page. An idle session can take a normal send, even with a recipient.
+func composerGuidance(page protocol.ConversationPage, input protocol.ConversationInput) (recipient protocol.TurnID, queue bool) {
+	if !pageBusy(page) {
+		return protocol.TurnID{}, false
+	}
+	if slices.ContainsFunc(input.References, func(ref protocol.ConversationReference) bool {
+		return ref.Target.Kind == "agent" || ref.Target.Kind == "team"
+	}) {
+		return protocol.TurnID{}, true
+	}
+	if run, ok := activeConversationRun(page); ok && acceptsGuidance(run) {
+		return run.Turn, false
+	}
+	return protocol.TurnID{}, true
 }
 
 func (x *conversationActions) activeRun() (protocol.ConversationRun, bool) {

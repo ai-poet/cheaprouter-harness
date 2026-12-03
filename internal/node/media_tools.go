@@ -272,7 +272,11 @@ func (node *Node) buildMediaTool(inv *store.AgentInvocation, spec operations.Med
 			targets = []string{payload.Path}
 		}
 		if len(targets) > 0 {
-			confined, err := core.OpenFiles(inv.Worktree.Path, core.RestrictedFiles)
+			root, err := node.mediaWorkspaceRoot(inv)
+			if err != nil {
+				return err
+			}
+			confined, err := core.OpenFiles(root, core.RestrictedFiles)
 			if err != nil {
 				return err
 			}
@@ -420,12 +424,25 @@ func (node *Node) assignedMediaBinding(ctx context.Context, provider protocol.Co
 	return binding, err
 }
 
+// Projectless invocations use Node-owned scratch space; their file reads still
+// go through RestrictedFiles, as do reads in a registered worktree.
+func (node *Node) mediaWorkspaceRoot(inv *store.AgentInvocation) (string, error) {
+	if inv.Worktree.Project == nil {
+		return inv.Worktree.Path, nil
+	}
+	return node.boundedProjectPath(inv.Worktree.Path)
+}
+
 // mediaImage loads the inspected image from the confined worktree or from an
 // attachment of this conversation.
 func (node *Node) mediaImage(ctx context.Context, inv *store.AgentInvocation, source protocol.MediaSource) (string, []byte, error) {
 	switch value := source.Data.(type) {
 	case *string:
-		confined, err := core.OpenFiles(inv.Worktree.Path, core.RestrictedFiles)
+		root, err := node.mediaWorkspaceRoot(inv)
+		if err != nil {
+			return "", nil, err
+		}
+		confined, err := core.OpenFiles(root, core.RestrictedFiles)
 		if err != nil {
 			return "", nil, err
 		}
@@ -642,7 +659,11 @@ func (node *Node) generateMedia(ctx context.Context, inv *store.AgentInvocation,
 	}
 	// The target is taken before the provider is asked, so a call that cannot
 	// save its file is refused before it is paid for.
-	file, done, err := generatedTarget(ctx, inv.Worktree.Path, target, limit)
+	root, err := node.mediaWorkspaceRoot(inv)
+	if err != nil {
+		return engine.ToolResult{}, err
+	}
+	file, done, err := generatedTarget(ctx, root, target, limit)
 	if err != nil {
 		var fault *protocol.Fault
 		if errors.As(err, &fault) && fault.Code == protocol.ErrorCodeRevisionConflict {

@@ -33,6 +33,9 @@ func (r *Runtime) deliverForeground(x *execution, state store.ChildState) error 
 	case protocol.ConversationStatusCompleted:
 		result.Notice.Outcome = protocol.ConversationBackgroundOutcomeCompleted
 		result.Response = callbackPreview(state.Response, 4096)
+		if state.TurnLimit {
+			result.Notice.Summary = new(store.ChildTurnLimitNotice(state.Response))
+		}
 	case protocol.ConversationStatusCancelled:
 		result.Notice.Outcome = protocol.ConversationBackgroundOutcomeCancelled
 	case protocol.ConversationStatusInterrupted:

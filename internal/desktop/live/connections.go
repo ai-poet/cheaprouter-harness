@@ -385,7 +385,7 @@ func (r *Runtime) projectDevices() []viewmodel.Device {
 		return ""
 	}
 	devices := []viewmodel.Device{{ID: localID.String(), Name: name, Platform: platform, Execution: true, Local: true, Online: r.controller.Connected(),
-		OS: system(localID.String()), Version: link.ProductVersion}}
+		OS: system(localID.String()), Version: link.CurrentProductVersion()}}
 	known := map[string]preferences.Device{}
 	if r.Preferences.Data.Devices != nil {
 		known = *r.Preferences.Data.Devices

@@ -17,25 +17,26 @@ var ErrCompletionStorageFull = errors.New("command completion storage is full")
 var ErrCompletionNotRegistered = errors.New("background command was not registered before execution")
 
 type Launch struct {
-	ID             protocol.RequestID
-	Session        protocol.SessionID
-	Turn           protocol.TurnID
-	Worktree       protocol.WorktreeID
-	Root           string
-	Profile        string
-	Command        string
-	Access         protocol.ProcessAccess
-	ReadOnly       bool // Foreground workspace inspection; only private scratch is writable.
-	Cwd            string
-	TimeoutMs      uint64
-	Pty            bool
-	Background     bool
-	FollowUp       bool // Report background progress for this launch, including after promotion.
+	ID         protocol.RequestID
+	Session    protocol.SessionID
+	Turn       protocol.TurnID
+	Worktree   protocol.WorktreeID
+	Root       string
+	Profile    string
+	Command    string
+	Access     protocol.ProcessAccess
+	ReadOnly   bool // Foreground workspace inspection; only private scratch is writable.
+	Cwd        string
+	TimeoutMs  uint64
+	Pty        bool
+	Background bool
+	FollowUp   bool // Report background progress for this launch, including after promotion.
 	// Service keeps a background command running through a user stop.
 	Service        bool
 	Scratch        string
 	Inputs         string
 	Environment    map[string]string
+	Binding        *CommandBinding
 	Release        func()
 	CompletionGate <-chan struct{}
 	// promoted closes when a foreground command moves to session ownership.
@@ -43,6 +44,18 @@ type Launch struct {
 	// expired, when set, replaces the runner's own TimeoutMs timer: the
 	// service closes it when a timed-out command cannot move to the session.
 	expired <-chan struct{}
+}
+
+// CommandBinding supplies private settings for one admitted command. The
+// caller must not modify them after submission. Once admitted, the service
+// calls Close after the runner settles, including on launch failure. On
+// admission failure the caller still owns the binding.
+type CommandBinding struct {
+	Argv        []string // When nonempty, runs this executable instead of the shell command.
+	Environment func(map[string]string)
+	Started     func(pid int)
+	Close       func()
+	Redactions  [][]byte // Exact byte sequences to replace in each output stream.
 }
 
 // Finished is persisted by the existing Node writer before completion publishes.

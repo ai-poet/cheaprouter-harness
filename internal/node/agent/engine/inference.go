@@ -51,7 +51,7 @@ func (r *Runtime) credential(x *execution, binding model.Binding) (model.Binding
 	return binding, nil
 }
 
-func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fantasy.LanguageModel, state store.AgentState) error {
+func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fantasy.LanguageModel, state store.AgentState, budget childBudget) error {
 	binding, err := r.credential(x, captured)
 	if err != nil {
 		return err
@@ -66,18 +66,21 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		}
 		languageModel = x.renewedModel
 	}
+	finalHandoff := budget.handoff()
 	parts := []prompt.Part{
 		{Key: "workflow", Text: prompt.Workflow(binding.Config.Mode, x.inv.Session.Delegation != nil)},
 		{Key: "execution_identity", Text: fmt.Sprintf("Current execution identity\nSession ID: %s\nTurn ID: %s\nUse these IDs for this execution; copied history and summaries may refer to a source session.", x.inv.Session.ID, x.inv.Run.Turn)},
 		{Key: "delegation", Text: r.delegationContext(x, state)},
 		{Key: "skills", Text: x.skillContext},
-		{Key: "deferred_tools", Text: r.deferredContext(x, state)},
-		{Key: "child_budget", Text: childBudgetContext(x, state)},
+		{Key: "child_budget", Text: budget.context()},
+	}
+	if !finalHandoff {
+		parts = append(parts, prompt.Part{Key: "deferred_tools", Text: r.deferredContext(x, state)})
 	}
 	if state.Context.Environment != nil {
 		parts = append(parts, prompt.Part{Key: "environment", Text: *state.Context.Environment})
 	}
-	if title := prompt.TitleInstruction(state.Context.Title, capturedModel(binding).Tools, x.inv.Session.Delegation != nil); title != nil {
+	if title := prompt.TitleInstruction(state.Context.Title, !finalHandoff && capturedModel(binding).Tools, x.inv.Session.Delegation != nil); title != nil {
 		parts = append(parts, prompt.Part{Key: "title", Text: *title})
 	}
 	var instructions []string
@@ -119,6 +122,9 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	request, err := r.mainRequest(x, binding, state, instruction)
 	if err != nil {
 		return err
+	}
+	if finalHandoff {
+		request.Tools, request.ToolSchemas = nil, nil
 	}
 	call, err := model.BuildProjectedCall(binding, request)
 	if err != nil {
@@ -196,6 +202,14 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 			if x.ctx.Err() != nil {
 				return false
 			}
+			// Providers may emit calls without declarations. Do not record
+			// any part of such a call for later execution.
+			if finalHandoff {
+				switch part.Type {
+				case fantasy.StreamPartTypeToolInputStart, fantasy.StreamPartTypeToolInputDelta, fantasy.StreamPartTypeToolInputEnd, fantasy.StreamPartTypeToolCall:
+					return true
+				}
+			}
 			if e := out.receive(part); e != nil {
 				streamErr = e
 				return false
@@ -228,7 +242,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 			}
 			billing = append(billing, record)
 		}
-		emptyResponse := empty && err == nil && !out.limited && !successfulTool(state.Records)
+		emptyResponse := !finalHandoff && empty && err == nil && !out.limited && !successfulTool(state.Records)
 		if emptyResponse {
 			diagnostic = model.RequestObservation{Failure: model.InvalidResponse}
 		}
@@ -260,7 +274,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 			message.Model = &binding.Config.Model
 			message.Finish = &finish
 			out.record.Metadata.Runtime.OutputLimitReached = out.limited
-			if empty && err == nil && x.ctx.Err() == nil && !out.limited {
+			if !finalHandoff && empty && err == nil && x.ctx.Err() == nil && !out.limited {
 				if successfulTool(state.Records) {
 					out.record.Metadata.Runtime.UserVisible = false
 				} else {
@@ -270,18 +284,34 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 				}
 			}
 			out.record.Data = &message
-			if len(billing) > 0 && (len(message.Content) > 0 || out.finished || out.limited) {
+			keepReply := len(message.Content) > 0 || out.finished || out.limited
+			if len(billing) > 0 && keepReply {
 				last := billing[len(billing)-1]
 				billing = billing[:len(billing)-1]
 				message.Usage = last.Message().Usage
 				out.record.Metadata.Execution = last.Metadata.Execution
+			}
+			if finalHandoff && err == nil && x.ctx.Err() == nil {
+				var messageID string
+				if keepReply {
+					if empty {
+						out.record.Metadata.Runtime.UserVisible, out.record.Metadata.Runtime.AgentVisible = false, false
+					}
+					messageID = out.record.ID
+					billing = append(billing, out.record)
+				}
+				// The reply and partial marker become durable together.
+				if e := r.save(x.ctx, x.inv.Session.ID, append(billing, r.childTurnLimitNote(x, messageID))...); e != nil {
+					return e
+				}
+				return errChildHandedOff
 			}
 			if len(billing) > 0 {
 				if e := r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, billing...); e != nil {
 					return e
 				}
 			}
-			if len(message.Content) > 0 || out.finished || out.limited {
+			if keepReply {
 				if e := r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, out.record); e != nil {
 					return e
 				}

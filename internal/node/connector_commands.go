@@ -67,7 +67,7 @@ func (node *Node) prepareConnectorCommand(ctx context.Context, caller protocol.N
 		values = slices.DeleteFunc(values, func(value protocol.PluginConnectorType) bool { return !owned(value.Package.Name) })
 		return protocol.Output{Kind: "connector_types", Data: values}, true, err
 	case "list_connections":
-		values, err := node.connectorConnections(ctx)
+		values, err := node.connectorConnections(ctx, request.Plugin == nil && caller == node.ID() && userFromContext(ctx).Local)
 		values = slices.DeleteFunc(values, func(value protocol.PluginConnectorConnection) bool { return !owned(value.Package.Name) })
 		return protocol.Output{Kind: "connections", Data: values}, true, err
 	}

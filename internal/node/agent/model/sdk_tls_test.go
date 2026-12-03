@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -72,6 +73,8 @@ func TestSDKBadRecordMACRecovery(t *testing.T) {
 				body  string
 			}
 			wire := make(chan wireRequest, MainRetries+4)
+			provisional := make(chan struct{})
+			markProvisional := sync.OnceFunc(func() { close(provisional) })
 			var requests atomic.Int32
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				body, err := io.ReadAll(request.Body)
@@ -91,6 +94,12 @@ func TestSDKBadRecordMACRecovery(t *testing.T) {
 					if test.prefix != "" {
 						_, _ = io.WriteString(writer, test.prefix+"\n\n")
 						writer.(http.Flusher).Flush()
+						// Flush does not guarantee the client has consumed the prefix.
+						select {
+						case <-provisional:
+						case <-ctx.Done():
+							return
+						}
 					}
 					conn.corrupt.Store(true)
 					_, _ = writer.Write(success)
@@ -146,9 +155,15 @@ func TestSDKBadRecordMACRecovery(t *testing.T) {
 				switch part.Type {
 				case fantasy.StreamPartTypeTextDelta:
 					text += part.Delta
+					if text == "Discarded" {
+						markProvisional()
+					}
 				case fantasy.StreamPartTypeToolCall:
 					calls++
 					callID = part.ID
+					if callID == "stable-call" {
+						markProvisional()
+					}
 				case fantasy.StreamPartTypeFinish:
 					finishes++
 				}

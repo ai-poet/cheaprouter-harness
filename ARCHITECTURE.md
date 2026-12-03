@@ -53,6 +53,8 @@ explicitly replayable forward can repeat the create with the same request ID.
 An ordinary draft keeps its creation receipt when a host binding is replaced.
 Recovery through the replacement can open the session but leaves the turn
 unsent in the composer.
+When explicit navigation cannot find a session on the requested Node, Desktop
+opens an editable draft on that Node and preserves any existing draft input.
 Link authenticates peers and transports requests and observations. Client reduces
 those observations into ordered controller state. MyGo and Flutter own view state.
 The initiating controller's Node is the resource entry. Its directory combines
@@ -148,6 +150,11 @@ identity below the target is project → worktree → session or terminal.
 Navigation does not change that scope. File and Git operations retain their
 captured worktree; plugin surfaces retain their Node and resource
 identity. Registered projects remain at their original filesystem paths.
+When a Node sets a project root, it resolves filesystem links and confines
+project registration, workspace files, browsing and local project media to that
+directory. Approved external file access may still cross worktrees inside the
+root; without a root, its existing behavior is unchanged. This setting does
+not replace process isolation or relocate Node-owned scratch workspaces.
 
 Machine paths carry their owner as `HostPath{node, path}`. Caching configuration
 does not move its files to another execution Node. Legacy locations remain
@@ -194,9 +201,10 @@ session to an external object without granting resource access. Defaults initial
 new sessions; revision-checked commands change existing configuration. A turn
 captures its model or team, configuration, permissions and referenced revisions.
 Editing a task's original input updates the visible history and admits its
-replacement turn in the same session atomically. Consumed guidance belongs to
-its recipient task and cannot be replaced independently. Original records remain
-stored. Explicit forks and rewind backups copy history into a separate session.
+replacement turn in the same session atomically. Notice turns cannot be edited.
+Consumed guidance belongs to its recipient task and cannot be replaced
+independently. Original records remain stored. Explicit forks and rewind backups
+copy history into a separate session.
 History boundaries follow recorded execution order and retain consumed guidance
 with its recipient turn. Queue admission order remains the public history-head
 concurrency token; it does not determine which messages a history action retains.
@@ -298,7 +306,9 @@ client secrets, private registrations and other renewal material remain at the
 source. Declared runtime header and connector slots cannot expose those fields.
 Machine-bound CLI credentials stay on their own Node. The implementation stores
 secrets as plaintext in private profile databases; it has no encrypted vault or
-OS keychain. Public projections and diagnostics exclude secret values.
+OS keychain. Public projections, durable command outcomes and diagnostics exclude
+connector secret values. The direct local owner's Connector settings read can
+return saved secret fields for masked editing, but never OAuth grants.
 
 Renewable grants with a known issue time are due at
 `issued_at + (expires_at - issued_at) / 4`, respecting any provider-declared
@@ -421,8 +431,10 @@ Command output is bounded both per stream and across the Node.
 The current Link protocol is version 2. The Agent Plugins manifest and Sailry
 extension contract remain version 1; they are separate version boundaries.
 Desktop, Host and Mobile peers must support the same Link protocol. Compatibility
-compares protocol numbers, not product version strings. The hand-maintained
-decoder distinguishes the source and purpose of input:
+compares protocol numbers, not product version strings. Desktop publishes its
+packaged product version before starting Node, and Link endpoints capture their
+advertised version at bind time. Unpackaged builds use the compiled default.
+The hand-maintained decoder distinguishes the source and purpose of input:
 
 | Input | Unknown object members | Unknown enum values or union variants |
 | --- | --- | --- |
@@ -758,7 +770,10 @@ provider that needs a slower pace says so through its wait hint. Provider
 wait hints are minimums, never shortened to fit the budget. A model response
 that sends nothing for 300 seconds fails as a retryable network error. If the
 attempt produced no model output, that idle interval consumes the same wait
-budget as backoff. An ACP agent may stay silent for 600 seconds while running tools.
+budget as backoff. After HTTP 503, a replay receiving only SSE heartbeats also
+counts as stalled until model output or a finish frame arrives. Recording the
+retry does not restart the gateway's wait hint. An ACP agent may stay silent
+for 600 seconds while running tools.
 Direct model requests share one connection pool that sends HTTP/2 health pings
 after 15 seconds without data and retires idle connections after 30 seconds,
 so a connection a gateway dropped silently fails fast instead of stalling.
@@ -783,7 +798,12 @@ requests buffer their output. Cancellation interrupts waits. Actual HTTP 4xx or
 5xx responses not covered by transient recovery and invalid responses (even
 with HTTP 200 or no status) get one resend within the same budgets, respecting
 Retry-After. A repeated rejection retains its diagnosis, including unauthorized
-and context overflow. Recovery of a malformed response does not stack with
+and context overflow. Explicit SSE errors can diagnose a provider refusal
+independently of the wire status. A 403-like stream refusal uses the same
+bounded retry as HTTP 403 so a gateway can rotate accounts; invalid credentials
+and exhausted quota do not use that retry. The trace keeps the original HTTP
+status and stream ending, while its verdict points to the channel and upstream
+account. Recovery of a malformed response does not stack with
 recovery of a completed but empty response in the same model step. Completed
 tools are not replayed.
 The Node shares throttle windows across model calls using the same upstream
@@ -798,7 +818,20 @@ and termination handling.
 
 Tools come from the captured enabled declarations. Everyday file, command, Git,
 code and web tools are initially exposed; `tool_search` discovers other declared
-tools without granting permission. Each approval settles before its effect. The batch queues native coding tools by
+tools without granting permission. An optional compile-time Node module can
+contribute tools to the same turn and reuse its scoped operations and approvals.
+The Desktop assembly enables no modules by default. When explicitly assembled,
+the `bots` module contributes the deferred, read-only `list_roles` tool. It reads
+the same Node role catalog that Settings shows.
+Captured package declarations keep their names; module tools do not replace
+them. Only tools admitted to a turn contribute module presentation and discovery
+labels. A native module can list pending tool approvals in an accessible session
+and deny approvals outside its own turn session. This capability is available to
+local or internal callers only and uses Node's existing approval records and
+publication path. The project task board contract lets a product own its card
+storage without transferring Node's authorization or execution responsibilities.
+No board is installed by default. Each approval settles before its effect.
+The batch queues native coding tools by
 their prepared arguments, with up to eight execution slots. Reads and writes to
 one file follow model order; a foreground command precedes later file access. File reservations include
 move destinations and order workspace effects through durable completion. Tool
@@ -824,9 +857,11 @@ checks the role again against its own executors.
 Children cannot schedule workers or use role/team catalog operations. Progress
 updates are excluded from their default tools but an explicit role may select
 them. A delegated turn without a role-specific limit gets 12 model steps in
-Plan or a read-only role, otherwise 20. The model sees usage from halfway
-onward and a wrap-up cue within the last two steps. Parent turns have no child
-budget.
+Plan or a read-only role, otherwise 200. The model sees usage from halfway
+onward and a wrap-up cue before the last step. The last step is a text handoff
+of completed work, actual checks and remaining work: tools are neither offered
+nor executed, and the reply and turn-limit note commit together. A child that
+finishes earlier returns a normal result. Parent turns have no child budget.
 Team settings control child concurrency, with a default of eight per root session.
 
 `list_subagents` reads a bounded page of direct child sessions from durable
@@ -844,8 +879,12 @@ and delivers its result as background work. A stop in the parent session
 cancels a claimed retry and waits for admitted work to settle.
 
 Input received during a running task is durable guidance, consumed at a model
-boundary. At a child step limit, unconsumed guidance runs as a successor in
-the same child session rather than joining a turn with no inference left.
+boundary. A child at its step limit returns a partial result and does not
+restart on its own. `wait_agent` with the exact turn returns the full handoff
+and `partial: true`; completion notices carry a bounded preview. The parent
+can use `guide_agent` to continue in the same child session. Explicit guidance
+already admitted for the child runs as a successor rather than joining a turn
+with no inference left.
 A delegated child that fails or is stopped holds its own queue, so
 guidance it settles without joining ends cancelled with it;
 the parent sees the child's outcome and can guide it again. Node recovery
@@ -1111,7 +1150,14 @@ advance from each row's recorded start without rebuilding its history.
 Leaving a conversation releases its presentation cache and unbinds
 the transcript payload without resetting scroll. Historical command output opens
 on its original tool row; closing the disclosure releases the read, not the process.
+Bound launches redact configured byte sequences separately per output stream
+before publishing or retaining output. Launch bindings are process-local and do
+not enter command history.
 Command admission reads current Client state independently of rendering.
+For a send from a stale running frame, Desktop submits a normal turn if the
+session is idle. In a busy session, addressed agent or team messages and
+messages that cannot guide a running task queue as independent turns.
+Other references do not prevent guidance.
 
 Tool groups and outputs share the transcript's vertical scroll. An open group
 shows its latest eight rows; open rows stay visible as calls arrive, and each
@@ -1136,6 +1182,10 @@ text, code, Markdown, notebooks and images; unsupported formats open in the syst
 application. Conversation image assets open directly in the shared window image
 viewer without changing the detail panel. Transcript rows request thumbnails as
 the virtualized list builds them, through the owning conversation and Node.
+Reply Markdown uses the producing run's captured worktree, including joined
+runs displayed in one row. Workspace image caches distinguish identical paths
+in different worktrees. Historical files outside the current worktree use a
+captured preview or scoped transfer, not the current worktree's editor.
 Closing the transcript or scrolling its image rows away releases their decoded
 bitmaps after layout's last use. The captured source owner supplies the
 read and image actions; closing or replacing the viewer cancels its pending read.
@@ -1286,6 +1336,10 @@ exchanges a six-digit, one-minute code for an opaque invitation ticket; Link
 authenticates the endpoint and persists trust. Reconnect reuses that trust. An
 iroh data relay carries encrypted traffic when direct transport is unavailable;
 the pairing service and data relay are distinct services.
+
+Link observers reacquire closed telemetry, reusing the transport if it is still
+open. Failed reconnect attempts back off from one second to eight seconds;
+publishing a connection wakes observers immediately.
 
 A pairing code connects to an already-running Node and follows the relay address
 in its invitation; the claiming device does not choose or change its own relay

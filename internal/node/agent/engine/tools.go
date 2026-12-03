@@ -174,6 +174,24 @@ func (r *Runtime) captureTools(x *execution) error {
 			return tool.Definition.Name == "set_session_title" || tool.Definition.Name == "ask_user"
 		})
 	}
+	if module := x.inv.ModuleToolPresentation; module != nil {
+		for _, builtin := range builtins {
+			name := builtin.Definition.Name
+			if _, exists := module.Tools[name]; !exists {
+				continue
+			}
+			x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool {
+				if tool.Definition.Name != name {
+					return false
+				}
+				if tool.Close != nil {
+					x.toolCleanup = append(x.toolCleanup, tool.Close)
+				}
+				return true
+			})
+			delete(module.Tools, name)
+		}
+	}
 	x.tools = append(builtins, x.tools...)
 	for index := range x.tools {
 		if bind := x.tools[index].BindDelegation; bind != nil {

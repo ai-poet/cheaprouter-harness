@@ -3,7 +3,9 @@ package node
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/core"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
@@ -28,7 +30,14 @@ func (node *Node) workspaceGitEffect(ctx context.Context, request protocol.Reque
 		if root == "" {
 			return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeNotFound, Message: "project main worktree is unavailable"}
 		}
-		path, err := node.git.CreateWorktree(ctx, root, input.Path, input.Branch, input.Commit)
+		root, err = node.boundedProjectPath(root)
+		if err != nil {
+			return protocol.Output{}, err
+		}
+		path, err := node.git.CreateWorktreeChecked(ctx, root, input.Path, input.Branch, input.Commit, func(target string) error {
+			_, err := node.boundedProjectFile(target)
+			return err
+		})
 		if err != nil {
 			return protocol.Output{}, err
 		}
@@ -47,7 +56,14 @@ func (node *Node) workspaceGitEffect(ctx context.Context, request protocol.Reque
 			return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeWrongTarget, Message: "source worktree belongs to another project"}
 		}
 		id := protocol.NewWorktreeID()
-		path, err := node.git.CreateManagedWorktree(ctx, root, capture.Project.Path, id, *input)
+		main, err := node.boundedProjectPath(capture.Project.Path)
+		if err != nil {
+			return protocol.Output{}, err
+		}
+		if _, err := node.boundedProjectFile(filepath.Join(core.Worktrees(main), id.String())); err != nil {
+			return protocol.Output{}, err
+		}
+		path, err := node.git.CreateManagedWorktree(ctx, root, main, id, *input)
 		if err != nil {
 			return protocol.Output{}, err
 		}
@@ -65,8 +81,12 @@ func (node *Node) workspaceGitEffect(ctx context.Context, request protocol.Reque
 		if node.activeWorkspaceCommands(ctx, input.Worktree) {
 			return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeBusy, Message: "worktree has active commands"}
 		}
+		path, err := node.boundedProjectPath(capture.Worktree.Path)
+		if err != nil {
+			return protocol.Output{}, err
+		}
 		node.transfers.Remove(capture.Worktree.Path)
-		if err = node.git.RemoveWorktree(ctx, capture.Worktree.Path, input.ExpectedHead, input.ExpectedBranch); err != nil {
+		if err = node.git.RemoveWorktree(ctx, path, input.ExpectedHead, input.ExpectedBranch); err != nil {
 			return protocol.Output{}, err
 		}
 		node.watches.remove(capture.Worktree.Path)
@@ -89,6 +109,11 @@ func (node *Node) workspaceGitEffect(ctx context.Context, request protocol.Reque
 	}
 }
 func (node *Node) registerWorkspaceWorktree(value protocol.Worktree, adopt bool, effect *workspaceCompletion) (protocol.Output, error) {
+	path, err := node.boundedProjectPath(value.Path)
+	if err != nil {
+		return protocol.Output{}, err
+	}
+	value.Path = path
 	effect.external = true
 	effect.commit = func(ctx context.Context, db *sql.Conn, out protocol.Output) (protocol.Output, []protocol.Event, error) {
 		value, changes, err := store.RegisterCreatedWorktree(ctx, db, value, adopt)

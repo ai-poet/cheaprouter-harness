@@ -8,13 +8,14 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
-func TestPluginSessionNavigationRetainsExecutionNode(t *testing.T) {
+func TestPluginOpenSessionRetainsExecutionNode(t *testing.T) {
 	local, remote := protocol.DefaultSnapshot(), protocol.DefaultSnapshot()
 	local.Node, remote.Node = protocol.NodeID{1}, protocol.NodeID{2}
 	localSession, remoteSession := protocol.DefaultSession(), protocol.DefaultSession()
 	localSession.ID, remoteSession.ID = protocol.NewSessionID(), protocol.NewSessionID()
 	local.Sessions, remote.Sessions = []protocol.Session{localSession}, []protocol.Session{remoteSession}
 	root := pluginViewFixture(t, &pluginViewTestNode{snapshot: local})
+	root.App.Hooks.OpenDraftOn = root.openDraftOn
 	bound := root.newBinding(ownershipClient(t, remote))
 	t.Cleanup(func() { _ = bound.Close() })
 	root.bindings = map[string]*Runtime{remote.Node.String(): bound}
@@ -31,10 +32,18 @@ func TestPluginSessionNavigationRetainsExecutionNode(t *testing.T) {
 		t.Fatal("scheduled session did not open on its captured execution Node")
 	}
 	unknown := protocol.NodeID{3}
-	state.openSession(localSession.ID, &unknown)
-	state.openSession(localSession.ID, &remote.Node)
-	if root.App.Sidebar.Selected != remoteSession.ID.String() {
-		t.Fatal("unavailable or mismatched host selected another host's session")
+	for _, node := range []protocol.NodeID{unknown, remote.Node} {
+		state.openSession(localSession.ID, &node)
+		draft := root.App.Sidebar.Selected
+		if cv := root.App.Data.Find(draft); cv == nil || !unsentDraft(cv) || cv.Node != node.String() {
+			t.Fatalf("missing session on %s did not open that Node's draft", node)
+		}
+		comp := root.App.Composer(draft)
+		comp.Draft = "Retain this prompt"
+		state.openSession(protocol.SessionID{}, &node)
+		if root.App.Sidebar.Selected != draft || comp.Draft != "Retain this prompt" {
+			t.Fatalf("opening a zero session on %s displaced its draft", node)
+		}
 	}
 	state.openSession(localSession.ID)
 	if root.App.Sidebar.Selected != localSession.ID.String() {

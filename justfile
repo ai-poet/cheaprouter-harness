@@ -92,6 +92,10 @@ check:
     go vet ./...
     go test ./...
 
+# Check native module imports and the frozen Host method list.
+check-module-boundary:
+    go test -count=1 ./internal/node/moduleapi
+
 # Run every default test.
 test:
     go test ./...

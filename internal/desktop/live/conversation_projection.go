@@ -398,6 +398,11 @@ func projectTranscript(state client.ConversationState, language string) ([]conve
 						retry.Exhausted = reason == protocol.ConversationRecoveryStopAttemptsExhausted
 						break
 					}
+					// A wait can expire before this request emits a retry row.
+					// Don't mark an older request across completed work.
+					if reason == protocol.ConversationRecoveryStopWaitExhausted {
+						break
+					}
 				}
 			}
 			title := failureKey(*r.Error)
@@ -807,16 +812,17 @@ func segmentFrom(turn *conversation.Turn) int {
 
 func projectParts(reply *conversation.Reply, parts []protocol.ConversationPart, entry string, turn protocol.TurnID, branch string, pending map[string][]toolAssociation, started map[string]string, launches map[string][]conversation.Child, language string, from int) time.Time {
 	var compacting time.Time
+	sourceTurn := turn.String()
 	for index, part := range parts {
 		switch part.Kind {
 		case "thinking":
 			continue
 		case "text":
 			if text, ok := detail[string](part.Data); ok && text != "" {
-				if n := len(reply.Blocks); n > from && reply.Blocks[n-1].Kind == conversation.TextBlock {
+				if n := len(reply.Blocks); n > from && reply.Blocks[n-1].Kind == conversation.TextBlock && reply.Blocks[n-1].SourceTurn == sourceTurn {
 					reply.Blocks[n-1].Text += text
 				} else {
-					reply.Blocks = append(reply.Blocks, conversation.Block{Kind: conversation.TextBlock, Text: text})
+					reply.Blocks = append(reply.Blocks, conversation.Block{Kind: conversation.TextBlock, Text: text, SourceTurn: sourceTurn})
 				}
 			}
 		case "compaction":

@@ -33,7 +33,9 @@ type AgentInvocation struct {
 	EffectiveCredential  *protocol.CredentialRef
 	AuthorizationFailure *protocol.Fault
 	Instructions         []AgentInstruction
-	CompactionPercent    uint8
+	// ModuleToolPresentation is populated at turn assembly, not persisted in the capture.
+	ModuleToolPresentation *canonical.Presentation
+	CompactionPercent      uint8
 	// Media holds the per-purpose model assignments frozen at admission.
 	Media MediaCapture
 	// Assistant is the declaration frozen by the turn's assistant binding.

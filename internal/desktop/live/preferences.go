@@ -35,7 +35,7 @@ func (r *Runtime) applyPreferences() {
 	m.Notify, m.SidebarMetrics = d.Notifications, d.SidebarMetrics
 	// Demo is a developer launch mode, not a persisted user preference.
 	m.DemoMode = false
-	m.Language, m.MessageDisplay, m.SessionOrder, m.Channel = 0, 0, int(sidebar.SortUpdated), updateChannel(d.UpdateChannel, link.ProductVersion)
+	m.Language, m.MessageDisplay, m.SessionOrder, m.Channel = 0, 0, int(sidebar.SortUpdated), updateChannel(d.UpdateChannel, link.CurrentProductVersion())
 	m.TextSize = settings.DefaultTextSize
 	if d.Language != nil {
 		m.Language = max(0, slices.Index(preferences.Languages, *d.Language))
@@ -160,7 +160,7 @@ func (r *Runtime) capturePreferences() (uint64, []byte, error, bool) {
 	setChoice(&d.MessageTextSize, uint8(m.TextSize), uint8(settings.DefaultTextSize))
 	// A profile that never chose keeps none and follows the running build,
 	// until About shows the channel: what was seen there stays.
-	initial := updateChannels[updater.InitialChannel(link.ProductVersion)]
+	initial := updateChannels[updater.InitialChannel(link.CurrentProductVersion())]
 	if a.Page == shell.SettingsPage && a.Settings.Section == settings.About {
 		initial = ""
 	}

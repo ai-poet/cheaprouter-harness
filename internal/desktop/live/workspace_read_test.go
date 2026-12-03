@@ -85,7 +85,12 @@ func TestWorkspaceReadBackoffToastAndLogging(t *testing.T) {
 			})
 		}, 640, 400)
 		tester.SetLocale("en")
+		previous := time.Now()
 		run := func(action func(*ui.Context)) {
+			// synctest advances the retry clock, not the headless toast clock.
+			now := time.Now()
+			tester.Advance(now.Sub(previous))
+			previous = now
 			act = action
 			tester.Frame()
 			synctest.Wait()

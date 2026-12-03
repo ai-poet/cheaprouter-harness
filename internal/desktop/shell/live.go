@@ -38,7 +38,9 @@ type Hooks struct {
 	OpenKnowledge    func(c *ui.Context, node string, source Source)
 	CaptureSelection func()
 	OpenLogs         func()
-	Conversation     func(*ui.Context, *viewmodel.Conversation, *composer.State) (*composer.Context, ConversationActions)
+	// OpenDraftOn opens an editable draft when a conversation target is unavailable.
+	OpenDraftOn  func(node string)
+	Conversation func(*ui.Context, *viewmodel.Conversation, *composer.State) (*composer.Context, ConversationActions)
 	// DemoConversation lets the controller show over a demo conversation
 	// what reads nothing but the conversation itself: the statistics
 	// package's figures in the composer's context bar. It runs after the

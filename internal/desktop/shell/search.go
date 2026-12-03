@@ -4,12 +4,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
+	"github.com/egoist/mygo/ui"
 )
 
 // Choice is a row of the search: a label with keywords that match too, a
@@ -81,7 +81,7 @@ func (a *App) catalog(c *ui.Context, folder string) []Group {
 			}
 			list = append(list, Choice{ID: id, Label: sidebar.Title(c, cv), Icon: icons.Chat, Keywords: keys,
 				Selected: id == a.Sidebar.Selected && a.Page == ConversationPage, run: func() {
-					a.Page, a.Sidebar.Selected = ConversationPage, id
+					a.OpenConversationOn(cv.Node, id)
 				}})
 		}
 		return []Group{{Choices: list}}

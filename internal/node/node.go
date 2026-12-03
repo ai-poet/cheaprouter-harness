@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/host"
 	knowledgeservice "github.com/ai-poet/cheaprouter-harness/internal/node/knowledge/service"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/mcp"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/moduleapi"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/ports"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/power"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/process"
@@ -76,6 +78,7 @@ type Node struct {
 	processes        *process.Service
 	watches          *workspaceWatches
 	codeIndex        *codeIndexControls
+	projectRoot      string // canonical directory, when configured
 	computerOverlay  computer.Overlay
 	environment      process.Environment
 	processAfter     func(time.Duration) <-chan time.Time
@@ -108,6 +111,10 @@ type Node struct {
 	providerDirectory providers.Directory
 	subscribersMu     sync.Mutex
 	subscribers       map[*events]struct{}
+
+	modules           moduleapi.Assembly
+	registeredModules []registeredModule // indexed in assembly order
+	moduleClock       clockwork.Clock
 }
 
 // commandLane is one ordered queue of admitted jobs and its worker. Project
@@ -142,8 +149,12 @@ type commandJob struct {
 
 var _ link.Handler = (*Node)(nil)
 
-// Options injects native process and clock boundaries for deterministic owners.
+// Options selects native modules and injects process and clock boundaries.
 type Options struct {
+	// ProjectRoot restricts project and workspace file paths to an existing
+	// local directory. Empty preserves normal Node behavior.
+	ProjectRoot   string
+	Assembly      moduleapi.Assembly
 	Headless      bool
 	MCP           *mcp.Options
 	Python        *python.Options
@@ -166,6 +177,24 @@ func Start(ctx context.Context, path string) (*Node, error) {
 }
 
 func StartWithOptions(ctx context.Context, path string, options Options) (*Node, error) {
+	if options.ProjectRoot != "" {
+		root, err := store.WorkspaceDirectory(options.ProjectRoot)
+		if err != nil {
+			return nil, fmt.Errorf("project root: %w", err)
+		}
+		options.ProjectRoot = root
+	}
+	var assembly moduleapi.Assembly
+	if len(options.Assembly.Modules) != 0 {
+		assembly.Modules = slices.Clone(options.Assembly.Modules)
+	}
+	registered, err := registerModules(assembly.Modules)
+	if err != nil {
+		return nil, err
+	}
+	for i := range registered {
+		registered[i].catalog = moduleToolCatalog(assembly.Modules[i].Catalog())
+	}
 	profile, err := OpenProfile(ctx, path)
 	if err != nil {
 		return nil, err
@@ -186,7 +215,11 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		return nil, err
 	}
 	nodeContext, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	value := &Node{cancel: cancel, profile: profile, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
+	value := &Node{cancel: cancel, profile: profile, projectRoot: options.ProjectRoot, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
+	value.modules, value.registeredModules = assembly, registered
+	if len(registered) != 0 {
+		value.moduleClock = options.DispatchClock
+	}
 	value.imageStudio = newNodeImageStudio(profile.Ownership.Path, options.ImageStudio)
 	for index := range value.lanes {
 		value.lanes[index] = commandLane{wake: make(chan struct{}, 1), done: make(chan struct{})}
@@ -276,6 +309,12 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		_ = value.closeWorkspace()
 		_ = profile.Close()
 		return nil, err
+	}
+	// Open services before the turn scheduler or command lanes can use them.
+	if len(value.registeredModules) != 0 {
+		if err := value.openModuleServices(); err != nil {
+			return nil, errors.Join(err, value.abortModuleStartup())
+		}
 	}
 	value.agent.Start()
 	// Register only after startup succeeds; this Node owns both caches.
@@ -381,6 +420,11 @@ func (node *Node) shutdown(grace time.Duration) {
 		})},
 		{"plugin status", quiet(node.closePluginStatus)},
 		{"agent turns", quiet(node.agent.Stop)},
+	}
+	if len(node.registeredModules) != 0 {
+		stages = append(stages, stopStage{"native modules", node.closeModuleServices})
+	}
+	stages = append(stages, []stopStage{
 		{"logins", quiet(node.closeAuth)},
 		{"terminals", node.terminals.Close},
 		{"network", func() error {
@@ -413,7 +457,7 @@ func (node *Node) shutdown(grace time.Duration) {
 		// Every transfer worker has ended and storage is still open.
 		{"attachment collection", quiet(func() { node.collectAttachments(context.Background()) })},
 		{"storage", node.profile.Close},
-	}
+	}...)
 	var reached atomic.Int32
 	finished := make(chan error, 1)
 	go func() {

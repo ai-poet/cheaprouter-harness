@@ -5,13 +5,13 @@ import (
 	"slices"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // NoticeAge is a notice's age as the activity centre writes it: an i18n key
@@ -156,8 +156,8 @@ func (a *App) noticeRow(c *ui.Context, n *preview.Notice) {
 		switch {
 		case n.Link != "":
 			a.openKnowledge(c, n.Node, n.Link)
-		case n.Session != "" && a.Data.Find(n.Session) != nil:
-			a.Page, a.Sidebar.Selected = ConversationPage, n.Session
+		case n.Session != "":
+			a.OpenConversationOn(n.Node, n.Session)
 		}
 	})
 }
@@ -327,7 +327,7 @@ func (a *App) avatar(c *ui.Context, cv *preview.Conversation, l lane) {
 			kit.Agent(c, cv.ID, color, false, 20)
 			kit.StatusRing(c, tone, p.Background).Absolute().Right(0).Bottom(0)
 		})
-	}).OnClick(func() { a.Page, a.Sidebar.Selected = ConversationPage, cv.ID })
+	}).OnClick(func() { a.OpenConversationOn(cv.Node, cv.ID) })
 	a.preview(c, b, cv)
 }
 
@@ -378,7 +378,7 @@ func (a *App) overflowRow(c *ui.Context, cv *preview.Conversation, l lane, open 
 		ui.Icon(c, glyph).FontSize(16).TextColor(color).Shrink(0)
 	}).OnClick(func() {
 		*open = false
-		a.Page, a.Sidebar.Selected = ConversationPage, cv.ID
+		a.OpenConversationOn(cv.Node, cv.ID)
 	})
 	a.preview(c, row, cv)
 }

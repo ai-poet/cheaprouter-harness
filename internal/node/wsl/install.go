@@ -44,7 +44,7 @@ func (installation *Installation) Execute(environment []string, endpoint *link.L
 	if ctx.Err() != nil {
 		return protocol.HostInstallationOutcome{}, &protocol.Fault{Code: protocol.ErrorCodeCancelled, Message: "WSL Host installation was cancelled"}
 	}
-	version := link.ProductVersion
+	version := link.CurrentProductVersion()
 	release, err := ReleaseScript(version, false, network)
 	if err != nil {
 		return protocol.HostInstallationOutcome{}, err

@@ -19,7 +19,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func (node *Node) pluginTools(ctx context.Context, invocation *store.AgentInvocation, native ...[]engine.Tool) (tools []engine.Tool, resultErr error) {
+func (node *Node) pluginTools(ctx context.Context, invocation *store.AgentInvocation, claimed map[string]struct{}, native ...[]engine.Tool) (tools []engine.Tool, resultErr error) {
 	bindings := map[pluginToolBinding]engine.Tool{}
 	labels := map[string][]string{}
 	var candidates []pluginMCPBinding
@@ -62,12 +62,20 @@ func (node *Node) pluginTools(ctx context.Context, invocation *store.AgentInvoca
 		}
 		if info.Extension != nil {
 			for _, declaration := range info.Extension.Tools {
-				if declaration.Display == nil {
+				if claimed == nil && declaration.Display == nil {
 					continue
 				}
 				name := operations.Alias(info.Summary.Name, declaration.Name)
+				exposed := declaration.Name
 				if declaration.Server != nil {
 					name = mcp.Alias(info.Summary.Name, *declaration.Server, declaration.Name)
+					exposed = engine.MCPToolName(*declaration.Server, declaration.Name)
+				}
+				if claimed != nil {
+					claimed[name], claimed[exposed] = struct{}{}, struct{}{}
+				}
+				if declaration.Display == nil {
+					continue
 				}
 				values := []string{declaration.Display.Label}
 				for _, label := range declaration.Display.Locales {

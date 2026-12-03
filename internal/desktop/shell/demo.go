@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -14,6 +13,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
+	"github.com/egoist/mygo/ui"
 )
 
 // Demo mode (Settings, Experimental) shows the demo conversations in place of
@@ -197,7 +197,7 @@ func (a *App) demoProject(pr *viewmodel.Project) {
 		NewSession: func(pr *viewmodel.Project) { a.Sidebar.NewSession(pr) },
 		OpenSession: func(cv *viewmodel.Conversation, done func(bool)) {
 			cv.Archived = false
-			a.Page, a.Sidebar.Selected = ConversationPage, cv.ID
+			a.OpenConversationOn(cv.Node, cv.ID)
 			done(true)
 		},
 		NewTerminal: a.demoTerminal,

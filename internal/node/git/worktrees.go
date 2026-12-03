@@ -12,8 +12,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/go-git/go-git/v5/plumbing"
 )
 
 // Messages of the branch and worktree faults that share a code with other
@@ -220,6 +220,11 @@ func (s *Service) Clone(ctx context.Context, repositoryURL, destination string, 
 	return canonical, nil
 }
 func (s *Service) CreateWorktree(ctx context.Context, root, destination, branch, commit string) (string, error) {
+	return s.CreateWorktreeChecked(ctx, root, destination, branch, commit, nil)
+}
+
+// CreateWorktreeChecked checks the resolved destination before Git creates it.
+func (s *Service) CreateWorktreeChecked(ctx context.Context, root, destination, branch, commit string, check func(string) error) (string, error) {
 	if err := branchName(branch); err != nil {
 		return "", err
 	}
@@ -239,6 +244,11 @@ func (s *Service) CreateWorktree(ctx context.Context, root, destination, branch,
 	target, err := newDestination(destination)
 	if err != nil {
 		return "", err
+	}
+	if check != nil {
+		if err := check(target); err != nil {
+			return "", err
+		}
 	}
 	dir, err := commonDir(r)
 	if err != nil {
