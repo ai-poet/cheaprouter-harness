@@ -10,8 +10,8 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/creack/pty/v2"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/creack/pty/v2"
 )
 
 func launchNative(launch Launch, environment Environment, captureManaged func(string) (string, error)) (_ *nativeProcess, failure error) {
@@ -89,6 +89,15 @@ func launchNative(launch Launch, environment Environment, captureManaged func(st
 		}
 	}
 	if err := command.Start(); err != nil {
+		if launch.Binding != nil && len(launch.Binding.Argv) != 0 {
+			// os/exec can include the private executable in the launch error.
+			if path, ok := errors.AsType[*os.PathError](err); ok {
+				return nil, path.Err
+			}
+			if lookup, ok := errors.AsType[*exec.Error](err); ok {
+				return nil, lookup.Err
+			}
+		}
 		return nil, err
 	}
 	if slave != nil {
@@ -107,6 +116,15 @@ func launchNative(launch Launch, environment Environment, captureManaged func(st
 			return nil
 		}
 		return err
+	}
+	if launch.Binding != nil && launch.Binding.Started != nil {
+		if err := callBindingHook(func() { launch.Binding.Started(id) }); err != nil {
+			if signal(syscall.SIGKILL) != nil {
+				_ = command.Process.Kill()
+			}
+			_ = command.Wait()
+			return nil, err
+		}
 	}
 	var killOnce sync.Once
 	var killError error

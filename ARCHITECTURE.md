@@ -1145,6 +1145,9 @@ advance from each row's recorded start without rebuilding its history.
 Leaving a conversation releases its presentation cache and unbinds
 the transcript payload without resetting scroll. Historical command output opens
 on its original tool row; closing the disclosure releases the read, not the process.
+Bound launches redact configured byte sequences separately per output stream
+before publishing or retaining output. Launch bindings are process-local and do
+not enter command history.
 Command admission reads current Client state independently of rendering.
 For a send from a stale running frame, Desktop submits a normal turn if the
 session is idle. In a busy session, addressed agent or team messages and

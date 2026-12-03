@@ -32,6 +32,11 @@ func launchNative(launch Launch, environment Environment, _ func(string) (string
 		values = map[string]string{}
 	}
 	maps.Copy(values, launch.Environment)
+	if launch.Binding != nil && launch.Binding.Environment != nil {
+		if err := callBindingHook(func() { launch.Binding.Environment(values) }); err != nil {
+			return nil, err
+		}
+	}
 	if launch.Inputs != "" {
 		values["SAILRY_ATTACHMENTS"] = launch.Inputs
 	}
@@ -44,19 +49,26 @@ func launchNative(launch Launch, environment Environment, _ func(string) (string
 	if launch.Pty {
 		values["TERM"] = ptyTerm
 	}
-	shell := environment.Shell()
-	if strings.EqualFold(shell, "cmd.exe") {
-		system, err := windows.GetSystemDirectory()
-		if err != nil {
-			return nil, err
+	var executable, commandLine string
+	if launch.Binding != nil && len(launch.Binding.Argv) != 0 {
+		executable = launch.Binding.Argv[0]
+		commandLine = windows.ComposeCommandLine(launch.Binding.Argv)
+	} else {
+		executable = environment.Shell()
+		if strings.EqualFold(executable, "cmd.exe") {
+			system, err := windows.GetSystemDirectory()
+			if err != nil {
+				return nil, err
+			}
+			executable = filepath.Join(system, "cmd.exe")
 		}
-		shell = filepath.Join(system, "cmd.exe")
+		commandLine = windows.EscapeArg(executable) + ` /D /S /C "` + launch.Command + `"`
 	}
-	application, err := windows.UTF16PtrFromString(shell)
+	application, err := windows.UTF16PtrFromString(executable)
 	if err != nil {
 		return nil, err
 	}
-	line, err := windows.UTF16PtrFromString(windows.EscapeArg(shell) + ` /D /S /C "` + launch.Command + `"`)
+	line, err := windows.UTF16PtrFromString(commandLine)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +205,12 @@ func launchNative(launch Launch, environment Environment, _ func(string) (string
 	if err = windows.AssignProcessToJobObject(job, information.Process); err != nil {
 		_ = windows.TerminateProcess(information.Process, 1)
 		return nil, err
+	}
+	if launch.Binding != nil && launch.Binding.Started != nil {
+		if err := callBindingHook(func() { launch.Binding.Started(int(information.ProcessId)) }); err != nil {
+			_ = windows.TerminateJobObject(job, 1)
+			return nil, err
+		}
 	}
 	if _, err = windows.ResumeThread(information.Thread); err != nil {
 		_ = windows.TerminateJobObject(job, 1)

@@ -522,7 +522,7 @@ func TestEnvironmentSnapshot(t *testing.T) {
 }
 
 func TestCompletedRunnerReleasesInputWhileReceiptIsPending(t *testing.T) {
-	runnerDone, released, gate := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	runnerDone, released, bindingClosed, gate := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	service, err := New(Options{Profile: t.TempDir(), Run: func(ctx context.Context, _ Launch, emit func(protocol.ProcessOutputOutputStream, []byte), _ <-chan []byte) (protocol.ProcessCompletion, error) {
 		select {
 		case <-runnerDone:
@@ -536,6 +536,7 @@ func TestCompletedRunnerReleasesInputWhileReceiptIsPending(t *testing.T) {
 	}
 	defer service.Close()
 	launch := Launch{ID: protocol.NewRequestID(), Session: protocol.NewSessionID(), Turn: protocol.NewTurnID(), Root: t.TempDir(), Command: "fixture", Access: protocol.ProcessAccessWorkspace, Background: true, TimeoutMs: 1000,
+		Binding:     &CommandBinding{Close: func() { close(bindingClosed) }},
 		Environment: map[string]string{"FIXTURE": "value"}, Release: func() { close(released) }, CompletionGate: gate}
 	if _, err := service.Start(launch); err != nil {
 		t.Fatal(err)
@@ -545,13 +546,18 @@ func TestCompletedRunnerReleasesInputWhileReceiptIsPending(t *testing.T) {
 	}
 	close(runnerDone)
 	<-released
+	select {
+	case <-bindingClosed:
+	default:
+		t.Error("binding did not close before completion admission")
+	}
 	if n, err := service.Write(launch.Session, launch.ID, "too late", nil); n != 0 || err == nil {
 		t.Errorf("accepted input after the runner exited: %d bytes, %v", n, err)
 	}
 	service.mu.Lock()
 	entry := service.entries[launch.ID]
-	if entry.input != nil || entry.launch.Environment != nil || entry.launch.Release != nil {
-		t.Errorf("stopped runner retains %d queued inputs, environment=%t, release callback=%t", len(entry.input), entry.launch.Environment != nil, entry.launch.Release != nil)
+	if entry.input != nil || entry.launch.Environment != nil || entry.launch.Release != nil || entry.launch.Binding != nil {
+		t.Errorf("stopped runner retains %d queued inputs, environment=%t, release callback=%t, binding=%t", len(entry.input), entry.launch.Environment != nil, entry.launch.Release != nil, entry.launch.Binding != nil)
 	}
 	service.mu.Unlock()
 	close(gate)
