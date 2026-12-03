@@ -206,6 +206,8 @@ type Queued struct {
 	// Notice is a background notice, Compaction a compaction request:
 	// neither is edited, sent ahead or dragged.
 	Notice, Compaction bool
+	// NoEdit protects input authored by another discussion participant.
+	NoEdit bool
 	// Marker names a turn a package continues by itself: an automatic row
 	// as a notice is, with the package's label for its text.
 	Marker *Text

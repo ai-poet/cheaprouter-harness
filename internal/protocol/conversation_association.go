@@ -4,6 +4,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 )
 
 const (
@@ -36,6 +37,15 @@ func (value *ConversationAssociation) IsDirectoryDiscussion() bool {
 	return value != nil && value.Directory != ""
 }
 
+// IsOwnerReview identifies a native review association without treating it as
+// a directory contact or conferring any access to the associated review.
+func (value *ConversationAssociation) IsOwnerReview() bool {
+	return value != nil && value.Namespace != "" && value.Namespace != "plugin" &&
+		!strings.HasPrefix(value.Namespace, "plugin:") &&
+		(value.Kind == "owner_approval" || value.Kind == "owner_pre_review") &&
+		strings.TrimSpace(value.ID) != "" && value.Bot == nil && value.Team == nil &&
+		!value.IsDirectoryDiscussion()
+}
 func DefaultConversationAssociation() ConversationAssociation {
 	return ConversationAssociation{
 		Namespace: "",

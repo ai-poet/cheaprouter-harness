@@ -139,6 +139,7 @@ turn_completed: 완료됨
 turn_thinking: 생각
 tool_failed: 도구 실행 실패
 approval_pending: 승인을 기다리는 중
+approval_discussion_source: '대화: %{session} · 봇: %{bot}'
 content_copied: 복사됨
 tool_copy: 복사
 tool_rows_earlier: 이전 항목 %{count}개 표시
@@ -263,6 +264,8 @@ content_copy: 복사
 workspace_copy_title: 제목 복사
 session_copy_id: 세션 ID 복사
 workspace_copy_path: 경로 복사
+conversation_participant_user: 사용자
+conversation_participant_system: 시스템
 conversation_export: 내보내기
 conversation_export_markdown: Markdown
 conversation_export_html: HTML

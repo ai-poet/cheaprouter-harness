@@ -645,6 +645,11 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	}
 	ctx.References, ctx.Commands = r.references(cv, comp)
 	comp.Running = cv.Running()
+	if run, ok := activeConversationRun(page); ok && run.Silent {
+		// The transcript and its local interaction cards remain live without
+		// replacing the composer's Send action with the running-turn controls.
+		comp.Running = false
+	}
 	// Keep model controls durable without treating UI-only location edits as config.
 	teamUnsettled := r.teams != nil && r.teams.composers[cv.ID] != nil && (r.teams.composers[cv.ID].saving || r.teams.composers[cv.ID].pending != nil)
 	config, err := r.selectedComposerConfig(cv.ID, comp, ctx.Models)
@@ -869,7 +874,7 @@ func (r *Runtime) references(cv *viewmodel.Conversation, comp *composer.State) (
 	refs := []composer.Reference{{ID: "context", Kind: composer.Page, Label: "reference_context", Key: true, Group: "reference_group_context", Icon: icons.Folder, Children: locations}}
 	var sessions []composer.Reference
 	for _, s := range snapshot.Sessions {
-		if s.ID.String() == cv.ID || s.Archived {
+		if s.ID.String() == cv.ID || s.Archived || s.Association.IsOwnerReview() {
 			continue
 		}
 		same := s.Project == nil && comp.Project == "" || s.Project != nil && s.Project.String() == comp.Project
@@ -906,7 +911,7 @@ func (r *Runtime) references(cv *viewmodel.Conversation, comp *composer.State) (
 		commands = append(commands, composer.Reference{ID: prompt, Kind: composer.Prompt, Label: "/" + prompt, Insert: "composer_prompt_" + prompt, Icon: icons.Writing, Group: "composer_group_prompts"})
 	}
 	refs = append(refs, r.teamReferences(cv, comp)...)
-	if session, ok := r.session(cv.ID); !ok || !delegated(session) && (session.Config.Resource == nil || session.Config.Assistant != nil) {
+	if session, ok := r.session(cv.ID); cv.Directory == nil && (!ok || !delegated(session) && (session.Config.Resource == nil || session.Config.Assistant != nil)) {
 		refs = append(refs, squadReferences(snapshot.Teams)...)
 	}
 	return refs, commands

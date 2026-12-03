@@ -32,6 +32,7 @@ type InputSource string
 
 const (
 	InputUser   InputSource = "user"
+	InputSystem InputSource = "system"
 	InputParent InputSource = "parent"
 	InputPlugin InputSource = "plugin"
 	InputNotice InputSource = "notice"

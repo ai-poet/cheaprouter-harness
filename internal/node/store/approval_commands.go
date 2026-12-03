@@ -223,6 +223,11 @@ func resolveApproval(ctx context.Context, db *sql.Conn, input protocol.CommandRe
 	if value.Session != input.Session {
 		return protocol.Output{}, nil, fault(protocol.ErrorCodeWrongTarget, "approval belongs to another session")
 	}
+	if input.FromSession != nil {
+		if err := checkCrossSessionApproval(ctx, db, input, value); err != nil {
+			return protocol.Output{}, nil, err
+		}
+	}
 	state := protocol.ConversationApprovalStateApproved
 	var choice *protocol.ConversationApprovalChoice
 	var reason *string

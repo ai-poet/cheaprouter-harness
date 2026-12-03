@@ -139,6 +139,7 @@ turn_completed: 完了
 turn_thinking: 思考
 tool_failed: ツールの実行に失敗しました
 approval_pending: 承認待ち
+approval_discussion_source: 会話：%{session}・Bot：%{bot}
 content_copied: コピー
 tool_copy: コピー
 tool_rows_earlier: 前の %{count} 件を表示
@@ -263,6 +264,8 @@ content_copy: コピー
 workspace_copy_title: タイトルをコピー
 session_copy_id: セッション ID をコピー
 workspace_copy_path: パスをコピー
+conversation_participant_user: ユーザー
+conversation_participant_system: システム
 conversation_export: エクスポート
 conversation_export_markdown: Markdown
 conversation_export_html: HTML

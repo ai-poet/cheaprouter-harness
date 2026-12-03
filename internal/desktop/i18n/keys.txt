@@ -146,6 +146,7 @@ turn_completed
 turn_thinking
 tool_failed
 approval_pending
+approval_discussion_source
 content_copied
 # Tools and turns
 tool_copy
@@ -277,6 +278,8 @@ content_copy
 workspace_copy_title
 session_copy_id
 workspace_copy_path
+conversation_participant_user
+conversation_participant_system
 conversation_export
 conversation_export_markdown
 conversation_export_html

@@ -95,8 +95,12 @@ func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (p
 	value := protocol.DefaultQueuedTurn()
 	value.ID = turn
 	var session, request, kind string
-	var config, roles, plugins []byte
-	err := db.QueryRowContext(ctx, "SELECT t.session,t.request,t.revision,r.config,t.kind,t.roles,t.plugins FROM turns t JOIN session_revisions r ON r.session=t.session AND r.revision=t.revision WHERE t.id=?1", turn.String()).Scan(&session, &request, &value.Revision, &config, &kind, &roles, &plugins)
+	var config, roles, plugins, speaker, inputSpeaker []byte
+	var silent bool
+	err := db.QueryRowContext(ctx, `SELECT t.session,t.request,t.revision,r.config,t.kind,t.roles,t.plugins,
+		json_extract(a.body,'$.speaker'),json_extract(a.body,'$.input_speaker'),coalesce(json_extract(a.body,'$.silent'),0)
+		FROM turns t JOIN session_revisions r ON r.session=t.session AND r.revision=t.revision
+		JOIN agent_runs a ON a.turn=t.id WHERE t.id=?1`, turn.String()).Scan(&session, &request, &value.Revision, &config, &kind, &roles, &plugins, &speaker, &inputSpeaker, &silent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, fault(protocol.ErrorCodeNotFound, "turn capture does not exist")
 	}
@@ -113,6 +117,7 @@ func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (p
 	if err = json.Unmarshal(config, &value.Config); err != nil {
 		return value, err
 	}
+	value.Config.Silent = value.Config.Silent || silent
 	if len(roles) > 0 {
 		if err = json.Unmarshal(roles, &value.Roles); err != nil {
 			return value, err
@@ -120,6 +125,25 @@ func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (p
 	}
 	if err = json.Unmarshal(plugins, &value.Plugins); err != nil {
 		return value, err
+	}
+	if len(inputSpeaker) != 0 {
+		if err = json.Unmarshal(inputSpeaker, &value.InputSpeaker); err != nil {
+			return value, err
+		}
+	}
+	if len(speaker) != 0 {
+		if err = json.Unmarshal(speaker, &value.Speaker); err != nil {
+			return value, err
+		}
+		if value.Roles.Team != nil && value.Speaker != nil {
+			index := slices.IndexFunc(value.Roles.Profiles, func(role protocol.RoleProfile) bool { return role.ID.String() == value.Speaker.ID })
+			if index < 0 {
+				return value, invalid("discussion speaker is absent from the frozen roster")
+			}
+			if value.Config, _, err = discussionModel(value.Config, value.Roles, value.Roles.Profiles[index]); err != nil {
+				return value, err
+			}
+		}
 	}
 	if err = bindTurnAssistant(&value); err != nil {
 		return value, err
@@ -134,9 +158,14 @@ type turnSettings struct {
 	hooks      []byte
 	compaction uint8
 	media      []byte
+	module     string
 }
 
 func admitAgentTurn(ctx context.Context, db *sql.Conn, node, caller protocol.NodeID, request protocol.Request, session protocol.Session, kind protocol.ConversationRunKind, ready bool) (protocol.QueuedTurn, error) {
+	return admitTurn(ctx, db, node, caller, request, session, kind, ready, "")
+}
+
+func admitTurn(ctx context.Context, db *sql.Conn, node, caller protocol.NodeID, request protocol.Request, session protocol.Session, kind protocol.ConversationRunKind, ready bool, module string) (protocol.QueuedTurn, error) {
 	settings, err := captureTurnSettings(ctx, db, node, session, kind)
 	if err != nil {
 		return settings.turn, err
@@ -152,7 +181,12 @@ func admitAgentTurn(ctx context.Context, db *sql.Conn, node, caller protocol.Nod
 				return settings.turn, err
 			}
 		}
+		if err = captureDiscussionSpeakers(ctx, db, node, session, input, module, request.Command.Kind == "deliver_background", &settings); err != nil {
+			return settings.turn, err
+		}
 	}
+	settings.module = module
+	settings.turn.Config.Silent = settings.turn.Config.Silent || module != ""
 	return insertAgentTurn(ctx, db, caller, request, session, settings, ready)
 }
 
@@ -356,6 +390,8 @@ func insertAgentTurn(ctx context.Context, db *sql.Conn, caller protocol.NodeID, 
 	run.Sequence = seq
 	run.Revision = value.Revision
 	run.Status = protocol.ConversationStatusQueued
+	run.Speaker, run.InputSpeaker = value.Speaker, value.InputSpeaker
+	run.Silent, run.Module = value.Config.Silent, settings.module
 	body, err := encode(run)
 	if err != nil {
 		return value, err
@@ -372,7 +408,7 @@ func insertAgentTurn(ctx context.Context, db *sql.Conn, caller protocol.NodeID, 
 	if err = bumpQueue(ctx, db, session.ID); err != nil {
 		return value, err
 	}
-	if ready {
+	if ready && settings.module == "" {
 		_, err = db.ExecContext(ctx, "UPDATE agent_queues SET paused=0,pause_reason=NULL WHERE session=?1", session.ID.String())
 	}
 	return value, err
@@ -607,7 +643,7 @@ func claimAgentInvocation(ctx context.Context, db *sql.Conn, turn protocol.TurnI
 	// predecessor raised: the session is working by itself again, and the
 	// turn that ends the chain raises the mark. Otherwise every automatic
 	// turn of a package loop would flag a session the user has already read.
-	if run.Notice || run.Continuation != nil {
+	if !run.Silent && (run.Notice || run.Continuation != nil) {
 		if _, err = db.ExecContext(ctx, "UPDATE session_attention SET revision=revision+1,unread=0 WHERE session=?1 AND unread=1", run.Session.String()); err != nil {
 			return nil, nil, err
 		}
@@ -709,7 +745,7 @@ func FinishTurn(ctx context.Context, db *sql.Conn, turn protocol.TurnID, status 
 	}
 	// Attention marks a main task turn that ended without the user: completed,
 	// failed or interrupted. Stopped turns, compaction and child runs do not.
-	if origin == nil && run.Kind == protocol.ConversationRunKindTask && status != protocol.ConversationStatusCancelled {
+	if !run.Silent && origin == nil && run.Kind == protocol.ConversationRunKindTask && status != protocol.ConversationStatusCancelled {
 		if _, err = db.ExecContext(ctx, "INSERT INTO session_attention(session,revision,unread) VALUES(?1,1,1) ON CONFLICT(session) DO UPDATE SET revision=revision+1,unread=1", run.Session.String()); err != nil {
 			return run, nil, err
 		}

@@ -427,6 +427,9 @@ type ConversationRun struct {
 	Joined       *TurnID                        `json:"joined,omitempty"`
 	Notice       bool                           `json:"notice"`
 	Module       string                         `json:"module,omitempty"`
+	Speaker      *ConversationSpeaker           `json:"speaker,omitempty"`
+	InputSpeaker *ConversationSpeaker           `json:"input_speaker,omitempty"`
+	Silent       bool                           `json:"silent,omitempty"`
 	Notices      []ConversationBackgroundNotice `json:"notices"`
 	Input        *ConversationSentInput         `json:"input,omitempty"`
 	Waiting      *ConversationRunWaiting        `json:"waiting,omitempty"`
@@ -715,17 +718,18 @@ func (value ConversationQueue) MarshalJSON() ([]byte, error) {
 }
 
 type ConversationPending struct {
-	Turn           TurnID              `json:"turn"`
-	Notice         bool                `json:"notice"`
-	Request        *RequestID          `json:"request,omitempty"`
-	Kind           ConversationRunKind `json:"kind"`
-	Revision       uint64              `json:"revision"`
-	ConfigRevision uint64              `json:"config_revision"`
-	Ready          bool                `json:"ready"`
-	Guidance       *TurnID             `json:"guidance"`
-	Preview        string              `json:"preview"`
-	Truncated      bool                `json:"truncated"`
-	Attachments    []Attachment        `json:"attachments"`
+	Turn           TurnID               `json:"turn"`
+	Notice         bool                 `json:"notice"`
+	InputSpeaker   *ConversationSpeaker `json:"input_speaker,omitempty"`
+	Request        *RequestID           `json:"request,omitempty"`
+	Kind           ConversationRunKind  `json:"kind"`
+	Revision       uint64               `json:"revision"`
+	ConfigRevision uint64               `json:"config_revision"`
+	Ready          bool                 `json:"ready"`
+	Guidance       *TurnID              `json:"guidance"`
+	Preview        string               `json:"preview"`
+	Truncated      bool                 `json:"truncated"`
+	Attachments    []Attachment         `json:"attachments"`
 }
 
 func DefaultConversationPending() ConversationPending {

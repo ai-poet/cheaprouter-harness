@@ -526,9 +526,23 @@ func (r *Runtime) teamSelectionCommand(session protocol.Session, comp *composer.
 
 func (r *Runtime) teamReferences(cv *viewmodel.Conversation, _ *composer.State) []composer.Reference {
 	var agents []composer.Reference
-	roles := r.snapshot().Roles
+	snapshot := r.snapshot()
+	roles := snapshot.Roles
 	if session, ok := r.session(cv.ID); ok {
 		roles = session.Roles.Profiles
+	} else if cv.Directory != nil {
+		contact := cv.Directory
+		roles = slices.DeleteFunc(slices.Clone(roles), func(role protocol.RoleProfile) bool {
+			if contact.Kind == protocol.DirectoryBot {
+				return role.ID.String() != contact.ID
+			}
+			for _, team := range snapshot.Teams {
+				if team.ID.String() == contact.ID {
+					return !slices.Contains(team.Members, role.ID)
+				}
+			}
+			return true
+		})
 	}
 	for _, role := range roles {
 		encoded, _ := json.Marshal(protocol.RoleReference{ID: role.ID, Revision: role.Revision})

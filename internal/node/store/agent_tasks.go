@@ -9,7 +9,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
-func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, caller protocol.NodeID, request protocol.Request) (protocol.Output, []protocol.Event, error) {
+func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, caller protocol.NodeID, request protocol.Request, module string) (protocol.Output, []protocol.Event, error) {
 	draft := *request.Command.Data.(*protocol.ConversationStart)
 	var session protocol.Session
 	var changes []protocol.Event
@@ -49,7 +49,7 @@ func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profi
 	if err = validateAgentReferences(ctx, db, session, draft.Message, nil); err != nil {
 		return protocol.Output{}, nil, err
 	}
-	turn, err := admitAgentTurn(ctx, db, node, caller, request, session, protocol.ConversationRunKindTask, true)
+	turn, err := admitTurn(ctx, db, node, caller, request, session, protocol.ConversationRunKindTask, true, module)
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}

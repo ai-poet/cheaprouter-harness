@@ -432,6 +432,9 @@ func (r *Runtime) turn(x *execution) error {
 			if inv.Session.Delegation != nil {
 				source := canonical.InputParent
 				record.Metadata.Input.Source = &source
+			} else if inv.Run.InputSpeaker != nil && inv.Run.InputSpeaker.Kind == protocol.ConversationSpeakerSystem {
+				source := canonical.InputSystem
+				record.Metadata.Input.Source = &source
 			}
 			initial = append(initial, record)
 		}

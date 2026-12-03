@@ -507,6 +507,23 @@ including archived history. Missing sessions use the normal same-Node draft
 fallback. The registered native module host can queue a local Bot turn using
 the same reuse path, with durable request identity and module provenance.
 
+Directory turns freeze input and reply speakers on the canonical run before
+entering the queue. The authenticated user supplies the human identity, a native
+module supplies its registered system identity, and a Bot or a frozen Team
+member supplies the reply identity, name and portrait. Team turns address one
+member by structured reference, or use the captured Lead in its absence. They
+execute in the same transcript, not in a delegated session. Their model input
+and history retain their normal ordering. Visible system input uses the
+notice edit guard, without hiding it as model-only background input. Older
+turns without speaker metadata keep their original presentation.
+
+The Node captures `SessionConfig.Silent` per run. A native module wake is silent
+without changing the session default or later user turns. Silent runs still
+publish history and interaction state but do not produce automatic notices or
+unread marks. Their replies do not take over the Desktop composer; new input
+runs separately. Native owner-review associations remain explicitly addressable
+but do not become directory contacts or ordinary chat list entries.
+
 Source builds default to `~/.sailry-go`. Release packaging sets `core.Default` to
 `~/.sailry` at link time. Development checks use isolated profiles as described in
 [CONTRIBUTING.md](CONTRIBUTING.md#setup).
@@ -872,8 +889,13 @@ them. Only tools admitted to a turn contribute module presentation and discovery
 labels. A native module can list pending tool approvals in an accessible session
 and deny approvals outside its own turn session. This capability is available to
 local or internal callers only and uses Node's existing approval records and
-publication path. The project task board contract lets a product own its card
-storage without transferring Node's authorization or execution responsibilities.
+publication path. Desktop can also show a waiting directory Bot's tool card in
+another conversation on the local Node. The user's decision identifies both
+sessions and the exact approval; Node checks access and the run's captured
+tenant, then applies the ordinary resolver without remembering a grant. This
+path does not authorize modules to approve on behalf of users. The project task
+board contract lets a product own its card storage without transferring Node's
+authorization or execution responsibilities.
 No board is installed by default. Each approval settles before its effect.
 The batch queues native coding tools by
 their prepared arguments, with up to eight execution slots. Reads and writes to

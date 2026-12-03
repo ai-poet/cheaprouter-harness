@@ -4728,6 +4728,9 @@ type CommandResolveApprovalPayload struct {
 	Session  SessionID            `json:"session"`
 	Approval ApprovalID           `json:"approval"`
 	Decision ConversationDecision `json:"decision"`
+	// FromSession marks a local user's one-off decision from another conversation.
+	// Session still identifies the exact run session that owns the approval.
+	FromSession *SessionID `json:"from_session,omitempty"`
 }
 
 func DefaultCommandResolveApprovalPayload() CommandResolveApprovalPayload {

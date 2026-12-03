@@ -24,7 +24,7 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 	case "retry_child_turn":
 		return RetryChildTurn(ctx, db, node, caller, request, request.Command.Data.(*protocol.CommandRetryChildTurnPayload).Turn, now)
 	case "start_session":
-		return startSession(ctx, db, node, profile, caller, request)
+		return startSession(ctx, db, node, profile, caller, request, "")
 	case "submit_task":
 		return submitTask(ctx, db, node, caller, request)
 	case "set_session_roles", "set_session_team", "set_session_member_model":
@@ -118,6 +118,9 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
+		if target.Speaker != nil || target.Silent {
+			return protocol.Output{}, nil, invalid("discussion and silent turns do not accept guidance")
+		}
 		origin, err := readDelegation(ctx, db, target.Turn)
 		if err != nil {
 			return protocol.Output{}, nil, err
@@ -192,7 +195,11 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 	case "replace_turn":
 		return replaceConversationTurn(ctx, db, node, caller, request)
 	case "resolve_approval":
-		return resolveApproval(ctx, db, *request.Command.Data.(*protocol.CommandResolveApprovalPayload))
+		input := *request.Command.Data.(*protocol.CommandResolveApprovalPayload)
+		if input.FromSession != nil && (caller != node || request.Plugin != nil) {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "cross-session approval requires a local controller")
+		}
+		return resolveApproval(ctx, db, input)
 	case "resolve_question":
 		return resolveQuestion(ctx, db, node, caller, request)
 	case "save_compaction_settings":
@@ -236,6 +243,9 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
+		if run.InputReadOnly() || run.Kind != protocol.ConversationRunKindTask {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "queued maintenance input is read-only")
+		}
 		if err = validateAgentInput(v.Message); err != nil {
 			return protocol.Output{}, nil, err
 		}
@@ -263,7 +273,7 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err = validateAgentReferences(ctx, db, owner, v.Message, queued.Plugins); err != nil {
 			return protocol.Output{}, nil, err
 		}
-		if queued.Roles.Team != nil || squadRecipient(v.Message) != nil {
+		if queued.Speaker != nil || queued.Roles.Team != nil || squadRecipient(v.Message) != nil {
 			before, err := queuedInvocationInput(ctx, db, v.Turn)
 			if err != nil {
 				return protocol.Output{}, nil, err
@@ -271,9 +281,9 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 			if !sameSquadRecipient(before.Message, v.Message) {
 				return protocol.Output{}, nil, invalid("a queued turn's team recipient cannot change; send a new turn")
 			}
-		}
-		if run.Notice || run.Kind != protocol.ConversationRunKindTask {
-			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "queued maintenance input is read-only")
+			if queued.Speaker != nil && !sameDiscussionRecipient(before.Message, v.Message) {
+				return protocol.Output{}, nil, invalid("a queued discussion speaker cannot change; send a new turn")
+			}
 		}
 		if err = bindAgentAttachments(ctx, db, v.Turn, run.Worktree, v.Message.Attachments); err != nil {
 			return protocol.Output{}, nil, err
@@ -330,6 +340,9 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 			return protocol.Output{}, nil, err
 		}
 		for _, r := range active {
+			if r.Silent || r.Speaker != nil {
+				continue
+			}
 			// Send now interrupts the running turn like a user stop.
 			stopped, e := interruptAgentTurn(ctx, db, r.Turn, now)
 			if e != nil {

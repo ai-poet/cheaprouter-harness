@@ -139,6 +139,7 @@ turn_completed: 已完成
 turn_thinking: 正在思考
 tool_failed: 工具执行失败
 approval_pending: 等待审批
+approval_discussion_source: 会话：%{session} · Bot：%{bot}
 content_copied: 已复制
 tool_copy: 复制
 tool_rows_earlier: 显示更早的 %{count} 项
@@ -263,6 +264,8 @@ content_copy: 复制
 workspace_copy_title: 复制标题
 session_copy_id: 复制会话 ID
 workspace_copy_path: 复制路径
+conversation_participant_user: 用户
+conversation_participant_system: 系统
 conversation_export: 导出
 conversation_export_markdown: Markdown
 conversation_export_html: HTML

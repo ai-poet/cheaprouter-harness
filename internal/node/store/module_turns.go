@@ -50,19 +50,11 @@ func QueueModuleTurn(ctx context.Context, db *sql.Conn, node protocol.NodeID, pr
 		}
 		return turn, nil, nil
 	}
-	out, events, err := startSession(ctx, db, node, profile, node, request)
+	out, events, err := startSession(ctx, db, node, profile, node, request, module)
 	if err != nil {
 		return zero, nil, err
 	}
 	turn := out.Data.(protocol.QueuedTurn)
-	run, err := ReadAgentRun(ctx, db, turn.ID)
-	if err != nil {
-		return zero, nil, err
-	}
-	run.Module = module
-	if err := putAgentRun(ctx, db, run); err != nil {
-		return zero, nil, err
-	}
 	if err := admission.Complete(ctx, db, node, id, link.Response{Output: out}); err != nil {
 		return zero, nil, err
 	}

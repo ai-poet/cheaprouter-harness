@@ -45,6 +45,9 @@ func insertNotice(ctx context.Context, db *sql.Conn, packageName string, content
 // reports only a failure or an interruption: its success is a step of a chain
 // whose owner reports the outcome, and a chain that broke is not silent.
 func runNoticed(run protocol.ConversationRun, delegated, scheduled bool) bool {
+	if run.Silent {
+		return false
+	}
 	switch run.Status {
 	case protocol.ConversationStatusCompleted:
 		return !delegated && (scheduled || !automaticRun(run))
@@ -150,6 +153,10 @@ func compactionNotice(ctx context.Context, db *sql.Conn, session protocol.Sessio
 	if record.Provenance.Author != "system" || record.Metadata.Compaction == nil || record.Metadata.Compaction.Failure == nil {
 		return nil, nil
 	}
+	run, err := ReadAgentRun(ctx, db, record.Turn)
+	if err != nil || run.Silent {
+		return nil, err
+	}
 	notice, err := insertNotice(ctx, db, "", protocol.NotificationDraft{
 		Kind: protocol.NotificationKindError, Session: &session,
 		Details: &protocol.NotificationDetails{Kind: "diagnostic", Data: &protocol.NotificationDetailsDiagnostic{
@@ -180,7 +187,7 @@ func waitingNotice(ctx context.Context, db *sql.Conn, session protocol.SessionID
 	if err != nil {
 		return nil, err
 	}
-	waiting := summary.Run != nil && summary.Run.Status == protocol.ConversationStatusRunning && summary.Waiting != nil
+	waiting := summary.Run != nil && !summary.Run.Silent && summary.Run.Status == protocol.ConversationStatusRunning && summary.Waiting != nil
 	kind := protocol.NotificationKindInfo
 	if waiting && *summary.Waiting == protocol.ActivityWaitingApproval {
 		kind = protocol.NotificationKindWarning

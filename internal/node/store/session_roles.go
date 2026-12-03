@@ -45,6 +45,7 @@ func CaptureSessionRoles(ctx context.Context, db *sql.Conn, node protocol.NodeID
 func readTeamRoster(ctx context.Context, db *sql.Conn, selected protocol.TeamProfile, models map[protocol.RoleID]protocol.RoleModel) (protocol.RoleSnapshot, error) {
 	value := protocol.DefaultRoleSnapshot()
 	value.Team = &protocol.TeamReference{ID: selected.ID, Revision: selected.Revision}
+	value.Lead = selected.EffectiveLead()
 	value.Instructions = selected.Instructions
 	value.Models = teamMemberModels(selected, models)
 	for _, id := range selected.Members {

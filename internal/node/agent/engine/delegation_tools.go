@@ -104,6 +104,10 @@ func selectedSquad(input protocol.ConversationInput) bool {
 }
 
 func (r *Runtime) selectedAgent(x *execution, state store.AgentState) (bool, error) {
+	// A directory mention already selected the executing speaker at admission.
+	if x.inv.Session.Association.IsDirectoryDiscussion() && x.inv.Run.Speaker != nil {
+		return false, nil
+	}
 	selected := selectedRole(x.inv.Message)
 	squad := selectedSquad(x.inv.Message)
 	if selected == nil && !squad {

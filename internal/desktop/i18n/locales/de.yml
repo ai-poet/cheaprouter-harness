@@ -139,6 +139,7 @@ turn_completed: Abgeschlossen
 turn_thinking: Denken
 tool_failed: Werkzeugausführung fehlgeschlagen
 approval_pending: Warten auf Genehmigung
+approval_discussion_source: 'Unterhaltung: %{session} · Bot: %{bot}'
 content_copied: Kopiert
 tool_copy: Kopieren
 tool_rows_earlier: '%{count} frühere Einträge anzeigen'
@@ -263,6 +264,8 @@ content_copy: Kopieren
 workspace_copy_title: Titel kopieren
 session_copy_id: Sitzungs-ID kopieren
 workspace_copy_path: Pfad kopieren
+conversation_participant_user: Benutzer
+conversation_participant_system: System
 conversation_export: Exportieren
 conversation_export_markdown: Markdown
 conversation_export_html: HTML

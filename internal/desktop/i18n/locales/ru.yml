@@ -139,6 +139,7 @@ turn_completed: Завершено
 turn_thinking: Мысли
 tool_failed: Не удалось выполнить инструмент
 approval_pending: Ожидается утверждение
+approval_discussion_source: 'Беседа: %{session} · Бот: %{bot}'
 content_copied: Копировано
 tool_copy: Копировать
 tool_rows_earlier: Показать предыдущие записи (%{count})
@@ -263,6 +264,8 @@ content_copy: Копировать
 workspace_copy_title: Копировать название
 session_copy_id: Копировать идентификатор сеанса
 workspace_copy_path: Копировать путь
+conversation_participant_user: Пользователь
+conversation_participant_system: Система
 conversation_export: Экспорт
 conversation_export_markdown: Markdown
 conversation_export_html: HTML

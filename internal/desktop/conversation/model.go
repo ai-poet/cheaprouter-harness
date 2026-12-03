@@ -50,8 +50,9 @@ const (
 
 // Turn is a conversation exchange, with input and reply when present.
 type Turn struct {
-	ID   string
-	User string
+	ID           string
+	User         string
+	InputSpeaker Speaker
 	// Sent is when the user message was sent; the footer shows it on hover.
 	Sent time.Time
 	// Images and Files are the message's attachments: thumbnails and file cards
@@ -77,21 +78,36 @@ type Turn struct {
 	Controls Controls
 }
 
-// Segment starts with its user inputs and ends before the next segment's From.
+// Speaker identifies a structured discussion participant. Ordinary turns
+// have no participant metadata and keep the standard transcript layout.
+type Speaker struct {
+	Kind, ID, Name, Portrait string
+}
+
+func (s Speaker) localInput() bool {
+	return s.Kind == "" || s.Kind == "user"
+}
+
+func (t *Turn) editableInput() bool {
+	return !t.Reply.Notice && t.InputSpeaker.localInput()
+}
+
+// Segment starts with its inputs and ends before the next segment's From.
 // Only the final segment carries the task's live status and reply actions.
 type Segment struct {
 	Inputs []Input
 	From   int
 }
 
-// Input retains the identity and attachments of one user message. Attachment
+// Input retains the identity and attachments of one message. Attachment
 // indices refer to the turn's enriched Images and Files, avoiding stale copies.
 type Input struct {
-	ID     string
-	User   string
-	Sent   time.Time
-	Images []int
-	Files  []int
+	ID      string
+	User    string
+	Speaker Speaker
+	Sent    time.Time
+	Images  []int
+	Files   []int
 }
 
 // Editing is a sent message being edited in its bubble: the text the editor
@@ -115,6 +131,7 @@ type Controls struct {
 
 // Reply is the assistant's part of a turn: blocks in order.
 type Reply struct {
+	Speaker Speaker
 	Status  RunStatus
 	Elapsed time.Duration
 	Phase   Phase

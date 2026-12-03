@@ -31,6 +31,7 @@ type Conversation struct {
 	Bot               *conversation.Bot
 	Directory         *DirectoryContact // a verified discussion or a contact-bound draft
 	FreshDirectory    bool              // a draft that must start a new discussion
+	OwnerReview       bool              // available by explicit link, not an ordinary chat
 	Status            Status
 	Pinned            bool
 	// PinOrder is where a pin goes among the pinned: nil for a pin made before
@@ -149,6 +150,7 @@ type Notice struct {
 	Host       string
 	Time       time.Time
 	Read       bool
+	Bot        string // captured speaker for a pending discussion approval
 
 	// Presentation is the publishing package's own heading and persistence.
 	Presentation *protocol.NotificationPresentation

@@ -129,7 +129,7 @@ func (s *State) pinned() []*preview.Conversation {
 	byID := map[string]*preview.Conversation{}
 	var pins []Pin
 	s.each(func(cv *preview.Conversation) {
-		if cv.Pinned && !cv.Archived {
+		if cv.Pinned && !cv.Archived && !cv.OwnerReview {
 			byID[cv.ID] = cv
 			pins = append(pins, Pin{ID: cv.ID, Order: cv.PinOrder, LastRun: cv.Updated, Created: cv.Created})
 		}
@@ -168,7 +168,7 @@ func (s *State) sessions(list []*preview.Conversation) []*preview.Conversation {
 	byID := map[string]*preview.Conversation{}
 	var entries []Entry
 	for _, cv := range list {
-		if !cv.Archived {
+		if !cv.Archived && !cv.OwnerReview {
 			byID[cv.ID] = cv
 			entries = append(entries, Entry{ID: cv.ID, Name: cv.Title, Updated: cv.Updated})
 		}

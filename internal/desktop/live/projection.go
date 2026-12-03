@@ -65,6 +65,7 @@ func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data
 			continue
 		}
 		cv := &viewmodel.Conversation{Node: owner, ID: s.ID.String(), Title: s.Activity.Title, Archived: s.Archived, Created: int(s.CreationOrder), Revision: s.Revision, AttentionRevision: s.Activity.Attention.Revision}
+		cv.OwnerReview = s.Project == nil && s.Config.Assistant == nil && s.Association.IsOwnerReview()
 		if s.Association != nil && s.Association.Bot != nil {
 			if bot, ok := roles[*s.Association.Bot]; ok {
 				cv.Bot = &bot
@@ -158,6 +159,9 @@ func Notices(list []client.Notice) []*viewmodel.Notice {
 		}
 		if n.Session != nil {
 			v.Session = n.Session.String()
+		}
+		if n.Discussion != nil {
+			v.Session, v.Title, v.Bot = n.Discussion.Session.String(), n.Discussion.Title, n.Discussion.Bot
 		}
 		if n.Details != nil {
 			v.Details = n.Details

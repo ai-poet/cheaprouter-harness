@@ -120,6 +120,9 @@ func (node *Node) authorizeCommand(ctx context.Context, caller protocol.NodeID, 
 
 func (node *Node) authorizeCommandDB(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request protocol.Request) error {
 	if captured, _ := ctx.Value(capturedDispatchKey{}).(bool); captured {
+		if input, ok := request.Command.Data.(*protocol.CommandResolveApprovalPayload); ok && input.FromSession != nil {
+			return permissionDenied()
+		}
 		switch request.Command.Kind {
 		case "read_bot_memory", "save_bot_memory", "undo_bot_memory":
 			return permissionDenied()

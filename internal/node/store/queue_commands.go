@@ -172,6 +172,7 @@ func ReadQueue(ctx context.Context, db *sql.Conn, session protocol.SessionID) (p
 		pending := protocol.DefaultConversationPending()
 		pending.Turn = run.Turn
 		pending.Notice = run.Notice
+		pending.InputSpeaker = run.InputSpeaker
 		pending.Request = &id
 		pending.Kind = run.Kind
 		pending.Revision = revision
@@ -376,10 +377,10 @@ func tagGuidance(ctx context.Context, db *sql.Conn, turn, recipient protocol.Tur
 	if err != nil {
 		return err
 	}
-	if target.Kind != protocol.ConversationRunKindTask || target.Status != protocol.ConversationStatusRunning {
+	if target.Kind != protocol.ConversationRunKindTask || target.Status != protocol.ConversationStatusRunning || target.Speaker != nil || target.Silent {
 		return fault(protocol.ErrorCodeConflict, "guidance requires an active task recipient")
 	}
-	if source.Kind != protocol.ConversationRunKindTask || source.Notice || source.Continuation != nil || target.Session != source.Session || target.Worktree != source.Worktree {
+	if source.Kind != protocol.ConversationRunKindTask || source.InputReadOnly() || source.Continuation != nil || target.Session != source.Session || target.Worktree != source.Worktree {
 		return fault(protocol.ErrorCodeConflict, "guidance belongs to another execution scope")
 	}
 	compatible, err := sameCapture(ctx, db, turn, recipient)

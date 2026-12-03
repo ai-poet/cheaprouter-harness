@@ -31,10 +31,17 @@ func (r *Runtime) captureResources(x *execution) error {
 		x.modeContext = mode.Declaration.Instructions
 	}
 	a := x.inv.Session.Association
-	if a.IsDirectoryDiscussion() && a.Directory == protocol.DirectoryBot && a.Bot != nil {
+	if a.IsDirectoryDiscussion() {
+		id := ""
+		if x.inv.Run.Speaker != nil && x.inv.Run.Speaker.Kind == protocol.ConversationSpeakerBot {
+			id = x.inv.Run.Speaker.ID
+		} else if a.Directory == protocol.DirectoryBot && a.Bot != nil {
+			// Pre-speaker Bot directory turns still use their verified actor.
+			id = a.Bot.String()
+		}
 		for i := range x.inv.Turn.Roles.Profiles {
 			role := &x.inv.Turn.Roles.Profiles[i]
-			if role.ID == *a.Bot {
+			if role.ID.String() == id {
 				x.directoryBot = role
 				break
 			}

@@ -1,0 +1,3 @@
+conversation_participant_user: "Benutzer"
+conversation_participant_system: "System"
+approval_discussion_source: "Unterhaltung: %{session} · Bot: %{bot}"

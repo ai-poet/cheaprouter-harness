@@ -143,6 +143,8 @@ func (value CredentialRef) MarshalJSON() ([]byte, error) {
 }
 
 type SessionConfig struct {
+	// Silent suppresses automatic turn notifications and unread marks.
+	Silent     bool                                  `json:"silent,omitempty"`
 	Assistant  *PluginConversationBinding            `json:"assistant,omitempty"`
 	Resource   *ConnectionResource                   `json:"resource,omitempty"`
 	Provider   ProviderID                            `json:"provider"`
@@ -437,14 +439,16 @@ func (value TurnSummary) MarshalJSON() ([]byte, error) {
 }
 
 type QueuedTurn struct {
-	ID       TurnID              `json:"id"`
-	Kind     ConversationRunKind `json:"kind"`
-	Session  SessionID           `json:"session"`
-	Request  RequestID           `json:"request"`
-	Revision uint64              `json:"revision"`
-	Config   SessionConfig       `json:"config"`
-	Roles    RoleSnapshot        `json:"roles"`
-	Plugins  []PluginReference   `json:"plugins"`
+	InputSpeaker *ConversationSpeaker `json:"input_speaker,omitempty"`
+	Speaker      *ConversationSpeaker `json:"speaker,omitempty"`
+	ID           TurnID               `json:"id"`
+	Kind         ConversationRunKind  `json:"kind"`
+	Session      SessionID            `json:"session"`
+	Request      RequestID            `json:"request"`
+	Revision     uint64               `json:"revision"`
+	Config       SessionConfig        `json:"config"`
+	Roles        RoleSnapshot         `json:"roles"`
+	Plugins      []PluginReference    `json:"plugins"`
 }
 
 func DefaultQueuedTurn() QueuedTurn {

@@ -21,7 +21,13 @@ func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 	root := r.localRuntime()
 	if session, err := protocol.ParseSessionID(notice.Session); err == nil {
 		owner := root.runtimeFor(notice.Node)
-		if owner != nil && owner.conversationSeen[session] {
+		shown := owner != nil && owner.conversationSeen[session]
+		// An approval card can observe a background discussion without
+		// showing its transcript. That must not suppress its arrival toast.
+		if notice.Bot != "" {
+			shown = root.App.Page == shell.ConversationPage && root.App.Sidebar.Selected == notice.Session
+		}
+		if shown {
 			// conversationSeen holds the conversations the last frame built.
 			return
 		}
@@ -40,7 +46,7 @@ func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 		toastID := "notice/" + notice.ID
 		if notice.Session != "" {
 			// Use the notice kind, not its visual style: several kinds share "info".
-			toastID = "notice/session/" + notice.Session + "/" + strconv.Itoa(int(notice.Kind))
+			toastID = "notice/session/" + notice.Node + "/" + notice.Session + "/" + strconv.Itoa(int(notice.Kind))
 		}
 		toast := ui.Toast{ID: toastID, Type: kind, Title: title, Description: body, Timeout: kit.ToastDuration(c)}
 		// While Demo mode shows, the window's own conversations and notices

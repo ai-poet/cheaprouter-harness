@@ -139,6 +139,7 @@ turn_completed: Achevée
 turn_thinking: Penser
 tool_failed: L'exécution de l'outil a échoué
 approval_pending: En attente d'approbation
+approval_discussion_source: 'Conversation : %{session} · Bot : %{bot}'
 content_copied: Copié
 tool_copy: Copier
 tool_rows_earlier: Afficher les %{count} éléments précédents
@@ -263,6 +264,8 @@ content_copy: Copier
 workspace_copy_title: Copier le titre
 session_copy_id: Copier l'ID de session
 workspace_copy_path: Copier le chemin
+conversation_participant_user: Utilisateur
+conversation_participant_system: Système
 conversation_export: Exporter
 conversation_export_markdown: Markdown
 conversation_export_html: HTML
