@@ -234,7 +234,11 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 		}
 		invalidKey := anyCode(codes, invalidKeyCodes...)
 		message := ""
-		for _, path := range [][]string{{"error", "message"}, {"response", "error", "message"}, {"message"}, {"detail"}} {
+		if body == nil {
+			// A JSON string can be the entire upstream diagnostic.
+			_ = json.Unmarshal(provider.ResponseBody, &message)
+		}
+		for _, path := range [][]string{{"error", "message"}, {"response", "error", "message"}, {"message"}, {"detail"}, {"error"}, {"response", "error"}} {
 			if value := jsonString(body, path...); value != "" {
 				message = value
 				break
@@ -242,6 +246,12 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 		}
 		for _, path := range [][]string{{"error", "reason"}, {"response", "error", "reason"}, {"reason"}} {
 			usageMissing = usageMissing || containsCode(jsonString(body, path...), "upstream_usage_missing")
+		}
+		diagnostic := strings.ToLower(message)
+		if body == nil && !json.Valid(provider.ResponseBody) {
+			// Plain text is itself the diagnostic. Structured responses can
+			// carry unrelated request text outside the diagnostic fields.
+			diagnostic = strings.ToLower(string(provider.ResponseBody))
 		}
 		usageMissing = (status == 0 || status >= 200 && status <= 299) && (usageMissing || strings.HasPrefix(message, `error: code=502 reason="UPSTREAM_USAGE_MISSING" message="`))
 		if len(provider.ResponseBody) > 0 {
@@ -261,17 +271,14 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			// account of why the stream broke.
 			f.Message += ": " + cause
 		}
-		lower := strings.ToLower(string(provider.ResponseBody))
-		concurrencyLimit := anyCode(codes, concurrencyLimitCodes...) ||
-			concurrencyLimitMessage(message) || concurrencyLimitMessage(string(provider.ResponseBody))
+		concurrencyLimit := anyCode(codes, concurrencyLimitCodes...) || concurrencyLimitMessage(diagnostic)
 		switch {
 		case status >= 300 && status <= 399:
 			f.Kind = InvalidRequest
-		case overflow || strings.Contains(lower, "maximum context length") ||
-			strings.Contains(strings.ToLower(message), "input exceeds the context window"):
+		case overflow || contextOverflowMessage(diagnostic):
 			f.Kind = ContextOverflow
 		case !invalidKey && (status == 402 || anyCode(codes, "insufficient_quota", "credits_exhausted", "billing_not_active", "quota_exceeded", "billing_hard_limit_reached", "insufficient_balance", "insufficient_credits", "payment_required") ||
-			strings.Contains(lower, "all available accounts exhausted")):
+			strings.Contains(diagnostic, "all available accounts exhausted")):
 			// A declared balance code is checked before the authentication
 			// rule, since gateways send it with 403. A refusal stated only in
 			// prose stays a 403 and is shown with the provider's own message.
@@ -369,6 +376,13 @@ func anyCode(values []string, codes ...string) bool {
 
 func contextOverflowCode(code string) bool {
 	return containsCode(code, "context_length_exceeded", "context_window_exceeded", "prompt_too_long", "request_too_large")
+}
+
+func contextOverflowMessage(message string) bool {
+	text := strings.ToLower(message)
+	return contextOverflowCode(strings.TrimSpace(text)) || strings.Contains(text, "context_length_exceeded") ||
+		strings.Contains(text, "maximum context length") || strings.Contains(text, "input exceeds the context window") ||
+		strings.Contains(text, "context window exhausted")
 }
 
 func isTCPDialTimeout(err error) bool {
