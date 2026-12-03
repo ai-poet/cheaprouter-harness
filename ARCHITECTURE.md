@@ -800,6 +800,9 @@ Tools come from the captured enabled declarations. Everyday file, command, Git,
 code and web tools are initially exposed; `tool_search` discovers other declared
 tools without granting permission. An optional compile-time Node module can
 contribute tools to the same turn and reuse its scoped operations and approvals.
+The Desktop assembly enables no modules by default. When explicitly assembled,
+the `bots` module contributes the deferred, read-only `list_roles` tool. It reads
+the same Node role catalog that Settings shows.
 Captured package declarations keep their names; module tools do not replace
 them. Only tools admitted to a turn contribute module presentation and discovery
 labels. A native module can list pending tool approvals in an accessible session

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	hostassembly "github.com/ai-poet/cheaprouter-harness/internal/assembly/host"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/live"
@@ -125,8 +126,9 @@ func openBackend(ctx context.Context, options startupOptions) (*desktopBackend, 
 		backend.reports = catchCrashes()
 	}
 	backend.Node, err = node.StartWithOptions(ctx, path, node.Options{
-		MCP:     &mcp.Options{Warm: true},
-		Network: startupScope(options.Relays, backend.Preferences.Data.IrohRelays),
+		Assembly: hostassembly.Harness(),
+		MCP:      &mcp.Options{Warm: true},
+		Network:  startupScope(options.Relays, backend.Preferences.Data.IrohRelays),
 	})
 	if err != nil {
 		backend.closeLogs()
