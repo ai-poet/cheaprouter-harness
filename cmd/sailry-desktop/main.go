@@ -47,6 +47,7 @@ func main() {
 
 func run() error {
 	computer.Trampoline()
+	link.SetProductVersion(mygo.App.Version())
 	options, err := parseOptions(os.Args[1:])
 	if err != nil {
 		return err
@@ -128,7 +129,7 @@ func run() error {
 		if configErr != nil {
 			log.Printf("Update config: %v", configErr)
 		}
-		updates = live.NewNativeUpdates(store, link.ProductVersion, func() {
+		updates = live.NewNativeUpdates(store, link.CurrentProductVersion(), func() {
 			mygo.RunOnMain(func() {
 				guard.passing = true
 				mygo.App.Relaunch()

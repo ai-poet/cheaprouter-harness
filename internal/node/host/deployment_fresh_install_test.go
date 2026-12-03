@@ -34,7 +34,7 @@ func TestFreshHostInstallRecovery(t *testing.T) {
 		t.Run(fixture.name, func(t *testing.T) {
 			directory, home, installer, tools := freshHostInstaller(t)
 			run := func(failure string, data, cleanup bool) ([]byte, error) {
-				command := exec.CommandContext(t.Context(), "/bin/bash", installer, "--version", link.ProductVersion)
+				command := exec.CommandContext(t.Context(), "/bin/bash", installer, "--version", link.CurrentProductVersion())
 				command.Env = append(os.Environ(),
 					"PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"),
 					"SAILRY_INSTALL_FIXTURE="+directory,
@@ -120,7 +120,7 @@ func freshHostInstaller(t *testing.T) (directory, home, installer, tools string)
 	installer = filepath.Join(directory, "install-host.sh")
 	write(installer, strings.ReplaceAll(string(script), "$HOME", "$SAILRY_INSTALL_FIXTURE_HOME"))
 	files := map[string][]byte{
-		"sailry-host": []byte("#!/bin/sh\nprintf '%s\\n' 'Sailry Host " + link.ProductVersion + "'\n"),
+		"sailry-host": []byte("#!/bin/sh\nprintf '%s\\n' 'Sailry Host " + link.CurrentProductVersion() + "'\n"),
 	}
 	for _, name := range []string{"sailry", "service.sh"} {
 		body, err := os.ReadFile("deployment/package/" + name)

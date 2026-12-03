@@ -247,7 +247,7 @@ func newFixtureLink(t *testing.T) *Link {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	link := &Link{
-		ctx: ctx, cancel: cancel, softwareVersion: ProductVersion,
+		ctx: ctx, cancel: cancel, softwareVersion: CurrentProductVersion(),
 		store:   &fixturePeerStore{trusted: map[protocol.NodeID]bool{}, directions: map[protocol.NodeID]PeerDirection{}, addresses: map[protocol.NodeID]EndpointAddress{}},
 		trusted: map[protocol.NodeID]bool{}, directions: map[protocol.NodeID]PeerDirection{}, addresses: map[protocol.NodeID]EndpointAddress{},
 		outgoing: map[protocol.NodeID]*outgoingSlot{}, work: make(chan func(), maxTasks),

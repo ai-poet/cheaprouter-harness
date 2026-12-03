@@ -171,7 +171,7 @@ func bindConfigured(ctx context.Context, options EndpointOptions, config iroh.Co
 		selection: selection, relayURLs: relays, ticks: connectionTicks,
 	}
 	if link.softwareVersion == "" {
-		link.softwareVersion = ProductVersion
+		link.softwareVersion = CurrentProductVersion()
 	}
 	for _, peer := range peers {
 		if !peer.Direction.Valid() || link.trusted[peer.ID] {

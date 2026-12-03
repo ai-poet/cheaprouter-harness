@@ -421,8 +421,10 @@ Command output is bounded both per stream and across the Node.
 The current Link protocol is version 2. The Agent Plugins manifest and Sailry
 extension contract remain version 1; they are separate version boundaries.
 Desktop, Host and Mobile peers must support the same Link protocol. Compatibility
-compares protocol numbers, not product version strings. The hand-maintained
-decoder distinguishes the source and purpose of input:
+compares protocol numbers, not product version strings. Desktop publishes its
+packaged product version before starting Node, and Link endpoints capture their
+advertised version at bind time. Unpackaged builds use the compiled default.
+The hand-maintained decoder distinguishes the source and purpose of input:
 
 | Input | Unknown object members | Unknown enum values or union variants |
 | --- | --- | --- |
