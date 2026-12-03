@@ -1320,6 +1320,10 @@ authenticates the endpoint and persists trust. Reconnect reuses that trust. An
 iroh data relay carries encrypted traffic when direct transport is unavailable;
 the pairing service and data relay are distinct services.
 
+Link observers reacquire closed telemetry, reusing the transport if it is still
+open. Failed reconnect attempts back off from one second to eight seconds;
+publishing a connection wakes observers immediately.
+
 A pairing code connects to an already-running Node and follows the relay address
 in its invitation; the claiming device does not choose or change its own relay
 selection. Relay selection belongs to the Node whose address is being published,

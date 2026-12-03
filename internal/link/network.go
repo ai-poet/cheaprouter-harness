@@ -86,6 +86,7 @@ type Link struct {
 	selection       *protocol.NetworkSelection
 	relayURLs       []string
 	peerChanged     chan struct{}
+	connChanged     chan struct{}
 	paired          func(protocol.NodeID)
 	offerMu         sync.Mutex
 	offer           *pairingOffer
