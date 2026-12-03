@@ -166,7 +166,7 @@ func TestParentSettlementRetriesChildWrites(t *testing.T) {
 			lateStop := row.boundary != ""
 			step := response(text("Parent response"), finish())
 			if !lateStop {
-				step = response(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "fixture failure"}})
+				step = response(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidRequest, Message: "fixture failure"}})
 			}
 			language := &scriptedModel{scripts: []script{step}}
 			// Don't start the dispatcher: the parent's direct settlement must own

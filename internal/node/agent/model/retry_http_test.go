@@ -312,6 +312,38 @@ func TestSDKTruncatedStreamsRetryTheSameRequestAndResetOutput(t *testing.T) {
 	}
 }
 
+func TestSDKMalformedHTTP200Resend(t *testing.T) {
+	success := fixture(t, "responses-text.sse")
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if requests.Add(1) == 1 {
+			_, _ = io.WriteString(w, "data: {broken\n\n")
+			return
+		}
+		_, _ = w.Write(success)
+	}))
+	t.Cleanup(server.Close)
+	language, err := newSDK(t.Context(), transportConfig{Kind: "responses", Model: "fixture", Endpoint: server.URL, Key: "fixture-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts []Attempt
+	err = Run(t.Context(), language, requestCall(t, "responses"), Main, &policyClock{}, func(attempt Attempt) error {
+		attempts = append(attempts, attempt)
+		return nil
+	}, nil, nil)
+	if err != nil || requests.Load() != 2 || len(attempts) != 2 {
+		t.Fatalf("malformed HTTP 200 recovery: requests=%d attempts=%d error=%v", requests.Load(), len(attempts), err)
+	}
+	first := attempts[0]
+	if first.Status == nil || *first.Status != http.StatusOK || first.Failure == nil || first.Failure.Kind != InvalidResponse ||
+		first.Failure.Retryable() || first.RetryDelay == nil || *first.RetryDelay != 300*time.Millisecond {
+		t.Fatalf("malformed HTTP 200 did not take the quick resend: %+v", first)
+	}
+}
+
 func TestSDKTerminalEventsDoNotWaitForHTTPStreamClosure(t *testing.T) {
 	for _, kind := range []string{"responses", "anthropic"} {
 		for _, content := range []string{"text", "tool"} {

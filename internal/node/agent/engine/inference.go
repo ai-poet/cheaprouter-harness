@@ -143,8 +143,10 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		call.ProviderOptions = fantasy.ProviderOptions{}
 	}
 	call.ProviderOptions[observation.ProviderKey] = inventory
-	// Source empty-response recovery is separate from transient HTTP recovery.
+	// Empty and malformed responses must not stack retries for this step.
 	// Every retry reuses this exact request without prompt rewriting.
+	var responseRetry model.ResponseRetry
+	stepCtx := model.WithResponseRetry(x.ctx, &responseRetry)
 	purpose := canonical.PurposeMain
 	recording := r.scopeTrace(&call, languageModel, x, binding, purpose)
 	newOutput := func() streamOutput {
@@ -167,7 +169,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		var attempts []model.Attempt
 		metric := r.telemetry.Capture()
 		visibleRetryStart := false
-		streamCtx := model.WithCooldown(x.ctx, r.cooldowns, model.CredentialCooldownKey(binding))
+		streamCtx := model.WithCooldown(stepCtx, r.cooldowns, model.CredentialCooldownKey(binding))
 		if observeRequest != nil {
 			// The outer empty-response policy retries the very same request. Delay
 			// delivery until it too has settled, counting both kinds of attempt.
@@ -226,15 +228,15 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 			}
 			billing = append(billing, record)
 		}
-		retryEmpty := empty && err == nil && !out.limited && !successfulTool(state.Records)
-		if retryEmpty {
+		emptyResponse := empty && err == nil && !out.limited && !successfulTool(state.Records)
+		if emptyResponse {
 			diagnostic = model.RequestObservation{Failure: model.InvalidResponse}
 		}
-		if x.ctx.Err() != nil || !retryEmpty || emptyAttempt == 3 {
+		if x.ctx.Err() != nil || !emptyResponse || emptyAttempt == 3 || !responseRetry.TakeEmptyRetry() {
 			if observeRequest != nil && diagnostic.Failure != "" && x.ctx.Err() == nil && (err == nil || model.Classify(err).RequestObserved()) {
 				diagnostic.Attempts = requestAttempts
 				diagnostic.Outcome = model.RequestRecovered
-				if retryEmpty || err != nil {
+				if emptyResponse || err != nil {
 					diagnostic.Outcome = model.RequestFailed
 				}
 				observeRequest(diagnostic)
