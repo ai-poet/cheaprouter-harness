@@ -2,9 +2,10 @@ package protocol
 
 // RoleCatalogOrigin identifies the catalog identity and version of a Bot.
 type RoleCatalogOrigin struct {
-	ID      string `json:"id,omitempty"`
-	Version string `json:"version,omitempty"`
-	Digest  string `json:"digest,omitempty"`
+	ID           string            `json:"id,omitempty"`
+	Version      string            `json:"version,omitempty"`
+	Digest       string            `json:"digest,omitempty"`
+	SkillDigests map[string]string `json:"skill_digests,omitempty"`
 }
 
 // RoleSkillSummary does not carry the private skill's prompt.

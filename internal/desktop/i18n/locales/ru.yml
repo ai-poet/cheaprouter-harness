@@ -1475,10 +1475,12 @@ market_category_entertainment: Развлечения
 market_plugins: Плагины
 market_skills: Навыки
 market_themes: Темы
+market_bots: Боты
 market_kind: Тип каталога
 market_search_plugins: Поиск плагинов
 market_search_skills: Поиск навыков
 market_search_themes: Поиск тем
+market_search_bots: Поиск ботов
 market_all: Все
 market_installed_only: Только установленные
 market_theme_current: Используется
@@ -1492,6 +1494,8 @@ market_skill_catalog_invalid_response: Недопустимый ответ ка�
 market_skill_catalog_timeout: Время ожидания ответа каталога истекло
 market_theme_apply: Применить
 market_no_themes: Подходящих тем нет
+market_no_bots: Подходящих ботов нет
+market_bot_conflict: Бот изменился. Проверьте каталог, прежде чем повторить попытку.
 market_theme_builtin: Встроенная
 plugins_settings_title: Настройка плагина
 plugins_failed: Операция с плагином не удалась

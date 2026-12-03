@@ -1475,10 +1475,12 @@ market_category_entertainment: Unterhaltung
 market_plugins: Plugins
 market_skills: Skills
 market_themes: Designs
+market_bots: Bots
 market_kind: Marktplatztyp
 market_search_plugins: Plugins suchen
 market_search_skills: Skills suchen
 market_search_themes: Designs suchen
+market_search_bots: Bots suchen
 market_all: Alle
 market_installed_only: Nur installierte
 market_theme_current: Aktiv
@@ -1492,6 +1494,8 @@ market_skill_catalog_invalid_response: Ungültige Katalogantwort
 market_skill_catalog_timeout: Zeitüberschreitung bei der Kataloganfrage
 market_theme_apply: Anwenden
 market_no_themes: Keine passenden Designs
+market_no_bots: Keine passenden Bots
+market_bot_conflict: Der Bot wurde geändert. Prüfe den Katalog und versuche es erneut.
 market_theme_builtin: Integriert
 plugins_settings_title: Konfiguration des Plugins
 plugins_failed: Plugin-Operation fehlgeschlagen

@@ -44,7 +44,7 @@ func installTeamTemplate(ctx context.Context, db *sql.Conn, key string) (protoco
 		id, found := ids[role.Key]
 		if !found {
 			role.ID = protocol.NewRoleID()
-			saved, err := saveRole(ctx, db, role, 0, role.Key)
+			saved, err := saveRole(ctx, db, role, 0, role.Key, nil)
 			if err != nil {
 				return protocol.Output{}, nil, err
 			}

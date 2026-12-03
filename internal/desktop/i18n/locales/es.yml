@@ -1475,10 +1475,12 @@ market_category_entertainment: Entretenimiento
 market_plugins: Plugins
 market_skills: Habilidades
 market_themes: Temas
+market_bots: Bots
 market_kind: Tipo de mercado
 market_search_plugins: Buscar plugins
 market_search_skills: Buscar habilidades
 market_search_themes: Buscar temas
+market_search_bots: Buscar bots
 market_all: Todos
 market_installed_only: Solo instalados
 market_theme_current: En uso
@@ -1492,6 +1494,8 @@ market_skill_catalog_invalid_response: Respuesta del catálogo no válida
 market_skill_catalog_timeout: La solicitud del catálogo agotó el tiempo de espera
 market_theme_apply: Aplicar
 market_no_themes: No hay temas coincidentes
+market_no_bots: No hay bots que coincidan
+market_bot_conflict: El bot ha cambiado. Consulta el catálogo antes de volver a intentarlo.
 market_theme_builtin: Integrado
 plugins_settings_title: Configuración del plugin
 plugins_failed: Falló la operación del plugin

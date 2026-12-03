@@ -39,7 +39,7 @@ func TestPersonalRoleCommandsRefusePlugin(t *testing.T) {
 	for _, kind := range []string{
 		"read_bot_memory", "save_bot_memory", "undo_bot_memory",
 		"read_role_skills", "put_role_skill", "remove_role_skill",
-		"install_team_template", "install_bot_template",
+		"install_team_template", "install_bot_template", "read_bot_catalog", "install_market_bot",
 	} {
 		t.Run(kind, func(t *testing.T) {
 			if got := commandPolicies[kind]; got != accessPersonal {

@@ -1088,10 +1088,28 @@ permissions or offering an update, and checks local requirements for packages
 with Desktop contributions. The loader checks those requirements again for
 remote UI code. Bundled installation also honors withdrawals in the embedded
 catalog, including offline fallback and default initialization.
-Desktop Market browses only the official plugin catalog. Node retains the
-third-party catalog protocol for older clients and the agent's plugin tools.
+The Desktop Market's Plugins tab browses only the official plugin catalog.
+Node retains the third-party catalog protocol for older clients and the agent's plugin tools.
 The Skills tab loads one page per source in each round. Desktop follows each
 source's cursor independently and preserves results when another source fails.
+
+The Bots tab reads the controller Node's separate Bot template catalog. The
+built-in entries come from the personal Bot templates. An optional HTTPS
+catalog is fetched only on catalog reads after the operator sets
+`SAILRY_BOTS_CATALOG_URL`; an empty setting makes no request. Node revalidates
+the last successful catalog after its 15-minute TTL or when the Bots tab
+opens, using its ETag when available. A failed refresh returns only built-in
+Bots without discarding the last verified cache. The disk cache is never an
+offline source of remote Bots.
+
+Bot installation resolves the selected ID and digest against the Node's
+available catalog. Catalog IDs are reserved separately from editable role keys.
+The existing personal role installation path, private skill rows, optional team
+membership, events and request receipt commit together. Reinstalling an
+unchanged template is a no-op; changed content updates the same role. A
+recommended model is a hint, not a provider selection. An update only manages
+the private skills it installed and conflicts rather than overwriting an
+independently edited skill.
 
 Installations keep exact content provenance separately from their ongoing update
 source and pinned preference. Official updates continue following the official

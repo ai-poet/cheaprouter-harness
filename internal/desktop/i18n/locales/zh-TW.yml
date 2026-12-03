@@ -1475,10 +1475,12 @@ market_category_entertainment: 娛樂
 market_plugins: 外掛
 market_skills: 技能
 market_themes: 主題
+market_bots: Bot
 market_kind: 市集類型
 market_search_plugins: 搜尋外掛
 market_search_skills: 搜尋技能
 market_search_themes: 搜尋主題
+market_search_bots: 搜尋 Bot
 market_all: 全部
 market_installed_only: 只看已安裝
 market_theme_current: 使用中
@@ -1492,6 +1494,8 @@ market_skill_catalog_invalid_response: 技能目錄回應格式無效
 market_skill_catalog_timeout: 技能目錄請求逾時
 market_theme_apply: 套用
 market_no_themes: 沒有符合的主題
+market_no_bots: 沒有符合的 Bot
+market_bot_conflict: Bot 已變更，請查看目錄後再試。
 market_theme_builtin: 內建
 plugins_settings_title: 外掛配置
 plugins_failed: 外掛操作失敗

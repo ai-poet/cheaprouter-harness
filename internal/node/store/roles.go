@@ -149,10 +149,10 @@ func listedRoleProvider(ctx context.Context, db *sql.Conn, id protocol.ProviderI
 	return *stored.Provider, nil
 }
 func putRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expected uint64) (protocol.RoleProfile, error) {
-	return saveRole(ctx, db, role, expected, "")
+	return saveRole(ctx, db, role, expected, "", nil)
 }
 
-func saveRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expected uint64, templateKey string) (protocol.RoleProfile, error) {
+func saveRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expected uint64, templateKey string, catalog *protocol.RoleCatalogOrigin) (protocol.RoleProfile, error) {
 	if err := ValidateRole(role); err != nil {
 		return role, err
 	}
@@ -170,10 +170,14 @@ func saveRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expe
 	revision := uint64(0)
 	// Install origin and private skill summaries are not editable fields.
 	role.TemplateKey = templateKey
+	role.Catalog = catalog
 	role.BotSkills = nil
 	if current != nil {
 		revision = current.Revision
 		role.TemplateKey = current.TemplateKey
+		if catalog == nil {
+			role.Catalog = current.Catalog
+		}
 		role.BotSkills = current.BotSkills
 	}
 	if err = checkRevision(revision, expected); err != nil {

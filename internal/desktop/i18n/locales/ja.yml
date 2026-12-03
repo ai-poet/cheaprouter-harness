@@ -1475,10 +1475,12 @@ market_category_entertainment: エンタメ
 market_plugins: プラグイン
 market_skills: スキル
 market_themes: テーマ
+market_bots: ボット
 market_kind: マーケットの種類
 market_search_plugins: プラグインを検索
 market_search_skills: スキルを検索
 market_search_themes: テーマを検索
+market_search_bots: ボットを検索
 market_all: すべて
 market_installed_only: インストール済みのみ
 market_theme_current: 使用中
@@ -1492,6 +1494,8 @@ market_skill_catalog_invalid_response: カタログの応答が無効です
 market_skill_catalog_timeout: カタログのリクエストがタイムアウトしました
 market_theme_apply: 適用
 market_no_themes: 一致するテーマがありません
+market_no_bots: 一致するボットがありません
+market_bot_conflict: ボットが変更されました。カタログを確認してから再試行してください。
 market_theme_builtin: 内蔵
 plugins_settings_title: プラグイン設定
 plugins_failed: プラグイン操作に失敗しました

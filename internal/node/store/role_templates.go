@@ -13,21 +13,26 @@ func installBotTemplate(ctx context.Context, db *sql.Conn, key string) (protocol
 		if draft.Key != key {
 			continue
 		}
-		// Allocate the first available personal key in the same write
-		// transaction as the new role. Built-in roles also occupy keys.
 		roles, err := ReadRoles(ctx, db)
 		if err != nil {
 			return protocol.RoleProfile{}, err
 		}
-		used := make(map[string]bool, len(roles))
-		for _, role := range roles {
-			used[role.Key] = true
-		}
-		for suffix := 2; used[draft.Key]; suffix++ {
-			draft.Key = key + "-" + strconv.Itoa(suffix)
-		}
-		draft.ID = protocol.NewRoleID()
-		return saveRole(ctx, db, draft, 0, key)
+		return saveRole(ctx, db, newTemplateRole(draft, roles), 0, key, nil)
 	}
 	return protocol.RoleProfile{}, invalid("unknown Bot template")
+}
+
+// Allocate the first available personal key in the installation transaction.
+// Built-in roles also occupy keys.
+func newTemplateRole(draft protocol.RoleProfile, roles []protocol.RoleProfile) protocol.RoleProfile {
+	key := draft.Key
+	used := make(map[string]bool, len(roles))
+	for _, role := range roles {
+		used[role.Key] = true
+	}
+	for suffix := 2; used[draft.Key]; suffix++ {
+		draft.Key = key + "-" + strconv.Itoa(suffix)
+	}
+	draft.ID = protocol.NewRoleID()
+	return draft
 }

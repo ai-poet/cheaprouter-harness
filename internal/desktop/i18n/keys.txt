@@ -1487,10 +1487,12 @@ market_category_entertainment
 market_plugins
 market_skills
 market_themes
+market_bots
 market_kind
 market_search_plugins
 market_search_skills
 market_search_themes
+market_search_bots
 market_all
 market_installed_only
 market_theme_current
@@ -1504,6 +1506,8 @@ market_skill_catalog_invalid_response
 market_skill_catalog_timeout
 market_theme_apply
 market_no_themes
+market_no_bots
+market_bot_conflict
 market_theme_builtin
 plugins_settings_title
 plugins_failed

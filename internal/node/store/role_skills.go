@@ -139,13 +139,17 @@ func PutRoleSkill(ctx context.Context, db *sql.Conn, role protocol.RoleID, expec
 	if count >= maxRoleSkillsPerBot {
 		return protocol.RoleProfile{}, invalid("bot exceeds maximum private skills limit")
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO role_skills(role,skill_id,name,description,content,digest) VALUES(?1,?2,?3,?4,?5,?6)
-ON CONFLICT(role,skill_id) DO UPDATE SET name=excluded.name,description=excluded.description,content=excluded.content,digest=excluded.digest`,
-		role.String(), skill.ID, skill.Name, skill.Description, skill.Content, skill.Digest)
-	if err != nil {
+	if err := writeRoleSkill(ctx, db, role, skill); err != nil {
 		return protocol.RoleProfile{}, err
 	}
 	return writeRoleSkillRevision(ctx, db, role, *current)
+}
+
+func writeRoleSkill(ctx context.Context, db *sql.Conn, role protocol.RoleID, skill protocol.RoleSkill) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO role_skills(role,skill_id,name,description,content,digest) VALUES(?1,?2,?3,?4,?5,?6)
+ON CONFLICT(role,skill_id) DO UPDATE SET name=excluded.name,description=excluded.description,content=excluded.content,digest=excluded.digest`,
+		role.String(), skill.ID, skill.Name, skill.Description, skill.Content, skill.Digest)
+	return err
 }
 
 // RemoveRoleSkill removes an existing private skill and advances the role's
@@ -181,6 +185,11 @@ func writeRoleSkillRevision(ctx context.Context, db *sql.Conn, id protocol.RoleI
 	if err != nil {
 		return protocol.RoleProfile{}, err
 	}
+	role.Revision = revision
+	return writeRoleSkillSummaries(ctx, db, id, role)
+}
+
+func writeRoleSkillSummaries(ctx context.Context, db *sql.Conn, id protocol.RoleID, role protocol.RoleProfile) (protocol.RoleProfile, error) {
 	rows, err := db.QueryContext(ctx, "SELECT skill_id,name,description FROM role_skills WHERE role=?1 ORDER BY skill_id", id.String())
 	if err != nil {
 		return protocol.RoleProfile{}, err
@@ -199,17 +208,16 @@ func writeRoleSkillRevision(ctx context.Context, db *sql.Conn, id protocol.RoleI
 	}
 	// Do not re-encode the role or copy any private skill payload into its body.
 	if len(role.BotSkills) == 0 {
-		_, err = db.ExecContext(ctx, "UPDATE roles SET body=CAST(json_remove(json_set(body,'$.revision',?2),'$.bot_skills') AS BLOB) WHERE id=?1", id.String(), revision)
+		_, err = db.ExecContext(ctx, "UPDATE roles SET body=CAST(json_remove(json_set(body,'$.revision',?2),'$.bot_skills') AS BLOB) WHERE id=?1", id.String(), role.Revision)
 	} else {
 		summaries, encodeErr := encode(role.BotSkills)
 		if encodeErr != nil {
 			return protocol.RoleProfile{}, encodeErr
 		}
-		_, err = db.ExecContext(ctx, "UPDATE roles SET body=CAST(json_set(body,'$.revision',?2,'$.bot_skills',json(?3)) AS BLOB) WHERE id=?1", id.String(), revision, string(summaries))
+		_, err = db.ExecContext(ctx, "UPDATE roles SET body=CAST(json_set(body,'$.revision',?2,'$.bot_skills',json(?3)) AS BLOB) WHERE id=?1", id.String(), role.Revision, string(summaries))
 	}
 	if err != nil {
 		return protocol.RoleProfile{}, err
 	}
-	role.Revision = revision
 	return role, nil
 }

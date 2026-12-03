@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -107,6 +108,7 @@ type Node struct {
 	forwarding        sync.Map      // request IDs whose forward is in flight
 	mediaPoll         time.Duration // interval between video job reads
 	imageStudio       *nodeImageStudio
+	botMarket         *botMarket
 	feed              *feed.Hub
 	providerDirectory providers.Directory
 	subscribersMu     sync.Mutex
@@ -223,6 +225,7 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		value.moduleClock = options.DispatchClock
 	}
 	value.imageStudio = newNodeImageStudio(profile.Ownership.Path, options.ImageStudio)
+	value.botMarket = newBotMarket(profile.Ownership.Path, os.Getenv(botMarketURL))
 	for index := range value.lanes {
 		value.lanes[index] = commandLane{wake: make(chan struct{}, 1), done: make(chan struct{})}
 	}
@@ -751,7 +754,7 @@ func supportedCommand(kind string) bool {
 		return true
 	case "deliver_background", "continue_turn":
 		return true
-	case "read_bot_memory", "save_bot_memory", "undo_bot_memory":
+	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_bot_catalog", "install_market_bot":
 		return true
 	case "create_project", "update_project", "remove_project", "register_worktree", "create_session", "import_session", "rename_session", "set_session_archived", "set_session_read", "archive_sessions", "remove_session", "remove_sessions", "set_session_order", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "publish_notification", "save_power_settings", "reset_telemetry_identity", "save_telemetry_settings":
 		return true
@@ -765,6 +768,11 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 	ctx, accessErr = node.authorizeCommand(ctx, caller, request)
 	if accessErr != nil {
 		return response(protocol.Output{}, accessErr)
+	}
+	if request.Command.Kind == "read_bot_catalog" {
+		input := request.Command.Data.(*protocol.ReadBotCatalog)
+		listing := node.botMarket.listing(ctx, input.Revalidate)
+		return response(protocol.Output{Kind: "bot_catalog", Data: listing}, ctx.Err())
 	}
 	if q, ok := request.Command.Data.(*protocol.TraceExportQuery); ok {
 		out, err := node.transfers.DownloadTrace(ctx, caller, *q)
@@ -1036,6 +1044,8 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 				}
 			case job.request.Command.Kind == "save_bot_memory" || job.request.Command.Kind == "undo_bot_memory":
 				output, operationErr = botMemoryMutation(ctx, db, job.request.Command)
+			case job.request.Command.Kind == "install_market_bot":
+				output, changes, operationErr = node.installMarketBot(ctx, db, job.request.Command.Data.(*protocol.InstallMarketBot))
 			case store.SupportsTeamCommand(job.request.Command.Kind):
 				output, changes, operationErr = store.ExecuteTeamCommand(ctx, db, job.request.Command)
 			case job.request.Command.Kind == "deliver_background" || job.request.Command.Kind == "continue_turn":
