@@ -106,4 +106,5 @@ func (m *Model) CloseNodeDialogs() {
 	m.loginWarning = loginWarning{}
 	m.connector, m.mcp, m.connDetails, m.connRemoving = connectorEditor{}, mcpEditor{}, "", ""
 	m.teamEdit, m.roleEdit, m.teamRemoving, m.roleRemoving = teamEditor{}, roleEditor{}, "", ""
+	m.botTemplates = botTemplateDialog{}
 }

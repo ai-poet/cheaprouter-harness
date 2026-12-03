@@ -1350,6 +1350,20 @@ role_avatar: アバター
 role_avatar_seed: アバター %{seed}
 role_avatar_shuffle: シャッフル
 role_avatar_none: デフォルト
+settings_bots: ボット
+bots_empty: ボットがありません
+bot_from_template: テンプレートから作成
+bot_new: 新しいボット
+bot_edit: ボットを編集
+bot_delete_prompt: ボット「%{name}」を削除しますか？所属チームからも削除されます。
+bot_created: ボットを作成しました
+bot_template_assistant: アシスタント
+bot_template_assistant_description: 計画、質問、日々の作業を支援
+bot_template_explore: 探索
+bot_template_explore_description: コードベースを調べ、正確なパス付きで結果を報告
+bot_template_research: 調査
+bot_template_research_description: 公開情報を調べ、根拠を引用
+bot_avatar_more: 他のアバター
 market_plugin_details: プラグイン詳細
 market_skill_details: スキル詳細
 market_theme_details: テーマ詳細

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/host"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
@@ -20,6 +21,14 @@ import (
 func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data {
 	owner := hex.EncodeToString(snapshot.Node[:])
 	d := &viewmodel.Data{Workspace: &viewmodel.Workspace{Hosts: []viewmodel.Host{{ID: owner, Name: "local_host_name", Platform: hostOS(runtime.GOOS), Local: true}}}}
+	roles := make(map[protocol.RoleID]conversation.Bot, len(snapshot.Roles))
+	for _, role := range snapshot.Roles {
+		bot := conversation.Bot{ID: role.ID.String(), Name: role.Name, Avatar: roleAvatar(role.Appearance)}
+		roles[role.ID] = bot
+		if !delegationPreset(role) {
+			d.Bots = append(d.Bots, bot)
+		}
+	}
 	projects := map[protocol.ProjectID]*viewmodel.Project{}
 	var pinOrders []uint64
 	if prefs.Pins != nil {
@@ -51,6 +60,11 @@ func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data
 			continue
 		}
 		cv := &viewmodel.Conversation{Node: owner, ID: s.ID.String(), Title: s.Activity.Title, Archived: s.Archived, Created: int(s.CreationOrder), Revision: s.Revision, AttentionRevision: s.Activity.Attention.Revision}
+		if s.Association != nil && s.Association.Bot != nil {
+			if bot, ok := roles[*s.Association.Bot]; ok {
+				cv.Bot = &bot
+			}
+		}
 		if last := lastRun(s); last != nil {
 			cv.Updated = time.UnixMilli(*last)
 		}

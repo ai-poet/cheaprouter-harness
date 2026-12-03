@@ -467,8 +467,17 @@ Bot notes and private skills in Node storage belong to the owner of the
 canonical role, not to its conversation or team. A directory hint on a wire
 request is not a Node-verified directory binding. The model invocation's
 executing Bot context comes from the frozen role of a named delegation, not
-from a roster or association. Bot memory, skill and template commands are
-declared on the wire but do not have Node handlers yet.
+from a roster or association. Bot memory, skill and Team template commands
+are declared on the wire but do not have Node handlers yet.
+
+The personal Bot roster projects saved roles without changing how delegation
+selects them. The untouched legacy delegation presets remain on the Roles tab.
+`install_bot_template` resolves a bundled template on the Node, then commits
+a fresh role through the same revision and event path as `put_role`. Bot
+portraits are validated identifiers in `RoleProfile.Appearance.Icon`. Desktop
+resolves legacy seeds to gallery portraits at display time without rewriting
+stored records. An accessible session's existing Bot association names its
+welcome hero; the roster does not create or grant access to directory chats.
 
 Source builds default to `~/.sailry-go`. Release packaging sets `core.Default` to
 `~/.sailry` at link time. Development checks use isolated profiles as described in

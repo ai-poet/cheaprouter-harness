@@ -100,6 +100,11 @@ func (r *Runtime) initNodeSettings() {
 				done(kit.Failed)
 			}
 		},
+		InstallBot: func(key string, done func(kit.Outcome)) {
+			if !on(func(owner *Runtime) { owner.installBot(key, done) }) {
+				done(kit.Failed)
+			}
+		},
 		RemoveTeam: func(team viewmodel.Team, done func(kit.Outcome)) {
 			if !on(func(owner *Runtime) { owner.removeTeam(team, done) }) {
 				done(kit.Failed)

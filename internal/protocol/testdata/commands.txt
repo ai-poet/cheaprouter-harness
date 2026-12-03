@@ -369,3 +369,4 @@ read_role_skills
 put_role_skill
 remove_role_skill
 install_team_template
+install_bot_template

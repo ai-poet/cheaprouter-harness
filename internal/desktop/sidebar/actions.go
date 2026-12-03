@@ -34,6 +34,7 @@ type Actions struct {
 	Export        func(*viewmodel.Conversation, conversation.ExportFormat)
 	OpenWorkspace func(*viewmodel.Project, *viewmodel.Conversation)
 	OpenHost      func(string)
+	OpenBot       func(id string)
 	Overview      func(*viewmodel.Project)
 	NewTerminal   func(*viewmodel.Project)
 	// Terminals lists a project's running Node terminals, whichever

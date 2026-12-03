@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // teamState retains immutable editor bases and pending commands, not history.
@@ -66,14 +66,17 @@ func (r *Runtime) teamsFrame() {
 
 func roleView(role protocol.RoleProfile) viewmodel.Role {
 	model, effort := roleModelView(role.Model)
-	return viewmodel.Role{ID: role.ID.String(), Revision: role.Revision, Key: role.Key, Name: role.Name, Description: role.Description, Model: model, Effort: effort, ReadOnly: role.ReadOnly, ConfigurationReadOnly: role.Source != nil, Instructions: role.Instructions, Features: roleFeatures(role.Model), Avatar: roleAvatar(role.Appearance)}
+	return viewmodel.Role{ID: role.ID.String(), Revision: role.Revision, Key: role.Key, Name: role.Name, Description: role.Description, Model: model, Effort: effort, ReadOnly: role.ReadOnly, ConfigurationReadOnly: role.Source != nil, DelegationPreset: delegationPreset(role), Instructions: role.Instructions, Features: roleFeatures(role.Model), Avatar: roleAvatar(role.Appearance)}
 }
 
 // roleAvatar is the avatar a role's appearance names: its icon, when that
 // is an avatar this build has the picture of. Any other icon, one a newer
 // peer stored too, is "" and the role shows its mark.
 func roleAvatar(appearance *protocol.ProjectsAppearance) string {
-	if appearance == nil || icons.Avatar(appearance.Icon) == nil {
+	if appearance == nil {
+		return ""
+	}
+	if _, legacy := protocol.RoleAvatarSeed(appearance.Icon); !legacy && !protocol.ValidBotAvatar(appearance.Icon) {
 		return ""
 	}
 	return appearance.Icon

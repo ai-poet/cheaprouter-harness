@@ -87,6 +87,10 @@ mkdir "$task_output/source-notices"
 cp "$task_root/cmd/sailry-desktop/resources/providers/LICENSE.models.dev" "$task_output/source-notices/"
 cp "$task_root/cmd/sailry-desktop/resources/ai-logo/LICENSE" "$task_output/source-notices/ai-logo-LICENSE"
 cp "$task_root/cmd/sailry-desktop/resources/ai-logo/THIRD_PARTY_NOTICES.md" "$task_output/source-notices/ai-logo-THIRD_PARTY_NOTICES.md"
+if test "$task_command" = ./cmd/sailry-desktop; then
+  cp "$task_root"/third_party_licenses/oneworks-avatar{.md,-MIT.txt} \
+    "$task_root/third_party_licenses/runeglow-MIT.txt" "$task_output/source-notices/"
+fi
 cp "$task_root"/native/*-LICENSE "$task_root"/native/*.lock.json "$task_output/source-notices/"
 cp "$task_root/native/turso/LICENSE-Turso" "$task_output/source-notices/turso-LICENSE"
 cp "$task_root/native/turso/SOURCE" "$task_output/source-notices/turso-SOURCE"

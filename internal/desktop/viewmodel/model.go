@@ -28,6 +28,7 @@ type Conversation struct {
 	AttentionRevision uint64
 	ID                string
 	Title             string
+	Bot               *conversation.Bot
 	Status            Status
 	Pinned            bool
 	// PinOrder is where a pin goes among the pinned: nil for a pin made before
@@ -74,6 +75,7 @@ type Project struct {
 type Data struct {
 	Projects   []*Project
 	Unassigned []*Conversation // chats without a project
+	Bots       []conversation.Bot
 	Models     []Model
 	Providers  []Provider
 	Plugins    []Plugin

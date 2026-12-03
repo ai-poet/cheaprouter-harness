@@ -6,12 +6,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // The Teams page: the child concurrency, the Teams and Roles tabs with New,
@@ -44,6 +45,7 @@ type teamEditor struct {
 // roleEditor edits a role, a new one when role.ID == "".
 type roleEditor struct {
 	open            bool
+	bot             bool
 	role            preview.Role
 	pending, locked bool
 	request         *bool
@@ -197,9 +199,14 @@ func teams(c *ui.Context, m *Model) {
 			m.teamRemoving = ""
 		}
 	}
+	confirmRoleRemoval(c, m, "teams_role_delete_prompt")
+}
+
+func confirmRoleRemoval(c *ui.Context, m *Model, prompt string) {
+	t := func(k string, a ...any) string { return i18n.T(c, k, a...) }
 	if r := m.role(m.roleRemoving); r != nil {
 		open := true
-		if confirm(c, "delete-role", &open, t("settings_delete"), t("teams_role_delete_prompt", "name", r.Name), t("settings_delete")) {
+		if confirm(c, "delete-role", &open, t("settings_delete"), t(prompt, "name", r.Name), t("settings_delete")) {
 			if m.Live && m.TeamActions != nil {
 				id := r.ID
 				m.TeamActions.RemoveRole(*r, func(outcome kit.Outcome) {
@@ -540,11 +547,17 @@ func roleDialog(c *ui.Context, m *Model) {
 	if e.role.ID == "" {
 		title = t("role_new")
 	}
+	if e.bot {
+		title = t("bot_edit")
+		if e.role.ID == "" {
+			title = t("bot_new")
+		}
+	}
 	locked := e.pending || e.locked
 	kit.Dialog(c.Key("role-editor"), &e.open, func() {
 		ui.Text(c, title).FontSize(16).FontWeight(600)
 		ui.Scroll(c.Key("body")).Grow(1).Shrink(1).Gap(16).Children(func() {
-			if e.role.ID == "" {
+			if e.role.ID == "" && !e.bot {
 				kit.Field(c, "presets", t("role_presets"), "", func() {
 					ui.Row(c).Wrap().Gap(6).Children(func() {
 						for _, pr := range rolePresets {
@@ -570,7 +583,11 @@ func roleDialog(c *ui.Context, m *Model) {
 					})
 				})
 			})
-			avatarField(c, roleAvatars(e.role.ID), &e.role.Avatar, e.pending || e.locked)
+			avatars := roleAvatars(e.role.ID)
+			if e.bot {
+				avatars.gallery = protocol.BotAvatarChoices()
+			}
+			avatarField(c, avatars, &e.role.Avatar, locked)
 			kit.Field(c, "description", t("teams_description"), "", func() {
 				ui.TextInput(c.Key("input"), &e.role.Description).Label(t("teams_description")).FillWidth().Disabled(locked)
 			})

@@ -17,6 +17,7 @@ single owning package, and this index lists every location.
 | CrychicUI components and their bundled Lucide icons, linked into Desktop | MIT, ISC | [crychicui.md](crychicui.md), [crychicui-MIT.txt](crychicui-MIT.txt), [crychicui-THIRD_PARTY_NOTICES.md](crychicui-THIRD_PARTY_NOTICES.md) |
 | pele-go Mermaid renderer, linked into Desktop through CrychicUI's `diagram` package | MIT | [pele-go.md](pele-go.md), [pele-go-MIT.txt](pele-go-MIT.txt) |
 | libghostty-vt terminal engine, shipped by the MyGo terminal plugin | MIT | [ghostty-terminal.md](ghostty-terminal.md), [ghostty-MIT.txt](ghostty-MIT.txt) |
+| OneWorks Avatar Bot portraits and compatibility with Runeglow identifiers | MIT | [oneworks-avatar.md](oneworks-avatar.md), [oneworks-avatar-MIT.txt](oneworks-avatar-MIT.txt), [runeglow-MIT.txt](runeglow-MIT.txt) |
 | loading-dev indicators, followed by the MyGo loading plugin that draws Desktop's loading marks | MIT | [loading-dev.md](loading-dev.md), [loading-dev-MIT.txt](loading-dev-MIT.txt) |
 | llama.cpp and ggml runtime | MIT | [llama.md](llama.md) |
 | LLVM OpenMP runtime in the Windows llama.cpp packages | Apache-2.0 with LLVM exceptions, MIT | [llvm-OpenMP-LICENSE](llvm-OpenMP-LICENSE) |

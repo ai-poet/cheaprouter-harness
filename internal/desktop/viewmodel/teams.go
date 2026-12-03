@@ -11,9 +11,9 @@ type Role struct {
 	Features              map[string]string
 	ReadOnly              bool
 	ConfigurationReadOnly bool
+	DelegationPreset      bool
 	Instructions          string
-	// Avatar is the identifier of the role's picture (icons.Avatar), as
-	// "avatar-fox"; "" shows the default face on the color its ID picks.
+	// Avatar is a portrait ID or legacy seed; "" uses the role identity.
 	Avatar string
 }
 

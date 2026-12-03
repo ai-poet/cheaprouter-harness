@@ -66,6 +66,11 @@ Desktop ships the unmodified libghostty-vt library pinned by the MyGo terminal
 plugin. Provenance and the retained MIT notice are in
 third_party_licenses/ghostty-terminal.md and third_party_licenses/ghostty-MIT.txt.
 
+Bot portraits
+Desktop embeds OneWorks Avatar gallery cards (MIT, Copyright (c) 2026-present
+One Works contributors). Provenance and the retained OneWorks and Runeglow
+notices are indexed in third_party_licenses/oneworks-avatar.md.
+
 Loading indicators
 Desktop's loading marks are drawn by the loading plugin of the pinned MyGo
 module, which follows the indicators of loading-dev

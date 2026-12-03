@@ -1350,6 +1350,20 @@ role_avatar: Avatar
 role_avatar_seed: Avatar %{seed}
 role_avatar_shuffle: Otros
 role_avatar_none: Predeterminado
+settings_bots: Bots
+bots_empty: Aún no hay bots
+bot_from_template: Empezar con una plantilla
+bot_new: Nuevo bot
+bot_edit: Editar bot
+bot_delete_prompt: ¿Eliminar el bot «%{name}»? Se quitará de los equipos que lo usan.
+bot_created: Bot creado
+bot_template_assistant: Asistente
+bot_template_assistant_description: Ayuda con planes, preguntas y tareas cotidianas
+bot_template_explore: Exploración
+bot_template_explore_description: Inspecciona el código e informa con rutas exactas
+bot_template_research: Investigación
+bot_template_research_description: Consulta fuentes públicas y cita las pruebas
+bot_avatar_more: Más retratos
 market_plugin_details: Detalles del plugin
 market_skill_details: Detalles del skill
 market_theme_details: Detalles del tema

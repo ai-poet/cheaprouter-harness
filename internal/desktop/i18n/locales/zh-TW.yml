@@ -1350,6 +1350,20 @@ role_avatar: 頭像
 role_avatar_seed: 頭像 %{seed}
 role_avatar_shuffle: 換一批
 role_avatar_none: 預設頭像
+settings_bots: Bot
+bots_empty: 還沒有 Bot
+bot_from_template: 從範本開始
+bot_new: 新增 Bot
+bot_edit: 編輯 Bot
+bot_delete_prompt: 刪除 Bot「%{name}」？它也會從使用它的團隊中移除。
+bot_created: 已建立 Bot
+bot_template_assistant: 助理
+bot_template_assistant_description: 協助規劃、解答問題和處理日常任務
+bot_template_explore: 探索
+bot_template_explore_description: 查閱程式碼庫並回報發現，附上確切路徑
+bot_template_research: 研究
+bot_template_research_description: 查閱公開來源並引用證據
+bot_avatar_more: 更多頭像
 market_plugin_details: 外掛詳情
 market_skill_details: 技能詳情
 market_theme_details: 主題詳情

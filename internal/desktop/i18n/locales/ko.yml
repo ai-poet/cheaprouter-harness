@@ -1350,6 +1350,20 @@ role_avatar: 아바타
 role_avatar_seed: 아바타 %{seed}
 role_avatar_shuffle: 다른 아바타
 role_avatar_none: 기본 아바타
+settings_bots: 봇
+bots_empty: 봇이 없습니다
+bot_from_template: 템플릿에서 시작
+bot_new: 새 봇
+bot_edit: 봇 편집
+bot_delete_prompt: 봇 ‘%{name}’을(를) 삭제할까요? 이 봇을 사용하는 팀에서도 제거됩니다.
+bot_created: 봇을 만들었습니다
+bot_template_assistant: 도우미
+bot_template_assistant_description: 계획, 질문, 일상 작업 지원
+bot_template_explore: 탐색
+bot_template_explore_description: 코드베이스를 살펴보고 정확한 경로와 함께 결과 보고
+bot_template_research: 조사
+bot_template_research_description: 공개 자료를 조사하고 근거 인용
+bot_avatar_more: 아바타 더 보기
 market_plugin_details: 플러그인 세부 정보
 market_skill_details: 스킬 세부 정보
 market_theme_details: 테마 세부 정보

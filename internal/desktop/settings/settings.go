@@ -27,6 +27,7 @@ const (
 	CheapAccount Section = "cheaprouter_account"
 	ImageAPI     Section = "settings_image_api"
 	Connectors   Section = "settings_connectors"
+	Bots         Section = "settings_bots"
 	Teams        Section = "settings_teams"
 	Plugins      Section = "settings_plugins"
 	Skills       Section = "settings_skills"
@@ -59,7 +60,7 @@ var Groups = []struct {
 		{Shortcuts, icons.ALargeSmall},
 	}},
 	{"settings_group_ai", []Item{
-		{CheapAccount, icons.CircleUser}, {ImageAPI, icons.FileImage}, {Providers, icons.Cpu}, {Connectors, icons.Plug}, {Teams, icons.Users}, {Plugins, icons.Gallery},
+		{CheapAccount, icons.CircleUser}, {ImageAPI, icons.FileImage}, {Providers, icons.Cpu}, {Connectors, icons.Plug}, {Bots, icons.Bot}, {Teams, icons.Users}, {Plugins, icons.Gallery},
 		{Skills, icons.Bot}, {Knowledge, icons.BookOpen}, {Media, icons.Image},
 	}},
 	{"settings_group_tools", []Item{
@@ -177,6 +178,8 @@ func Page(c *ui.Context, s *State, d *preview.Data, look Look) {
 			providers(c, s)
 		case Connectors:
 			connectors(c, s.Model)
+		case Bots:
+			bots(c, s.Model)
 		case Teams:
 			teams(c, s.Model)
 		case Plugins:

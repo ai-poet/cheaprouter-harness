@@ -858,7 +858,7 @@ func (a *App) conversation(c *ui.Context, cv *preview.Conversation, focus ui.Han
 	if len(cv.Turns) == 0 && !cv.Session.Loading && cv.Session.Connection == conversation.Connected {
 		// A new session welcomes with the theme's hero and the mode
 		// cards, whose prompts go to the composer as drafts.
-		conversation.Welcome(c, a.Messages, func() {
+		conversation.Welcome(c, a.Messages, cv.Bot, func() {
 			composer.View(c, comp, ctx, act)
 		}, func(prompt string) { comp.Draft = prompt })
 		return

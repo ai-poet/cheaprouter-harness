@@ -1,48 +1,32 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
-// Avatars are a picture in a rounded square size across, its corners a
-// quarter of the size. A role's own face (icons.Avatar) is on a pale tile
-// of its body's color, and a role without one has a white face on a solid
-// color, which tells such roles apart by their color alone. A team's
-// picture fills its tile.
-
-// face draws picture in a tile of fill.
+// face draws the legacy team artwork in a rounded square.
 func face(c *ui.Context, picture *ui.SVG, fill ui.Color, size float32) ui.Element {
 	return ui.Box(c).Size(size, size).Shrink(0).Radius(size / 4).Clip().Background(fill).Children(func() {
 		ui.Image(c, picture).Fill().Fit(ui.Contain)
 	})
 }
 
-// avatarTint is how strongly a face's body color fills its tile: enough to
-// tell the tile from the page, light enough for the face to stand out.
-func avatarTint(c *ui.Context) float32 {
-	if theme.Of(c).Dark {
-		return 0.22
-	}
-	return 0.3
-}
-
-// Avatar draws the picture of a role avatar's identifier. It reports
-// false, and draws nothing, for an identifier without a picture: the
-// caller draws the role's default then.
+// Avatar draws a Bot portrait or the portrait that a legacy avatar maps to.
+// It reports false and draws nothing for other icons.
 func Avatar(c *ui.Context, avatar string, size float32) (ui.Element, bool) {
-	picture := icons.Avatar(avatar)
-	if picture == nil {
+	id := protocol.ResolveBotAvatar(avatar)
+	if id == "" {
 		return ui.Element{}, false
 	}
-	return face(c, picture.Face, picture.Body.Alpha(avatarTint(c)), size), true
+	return botPortrait(c, id, size), true
 }
 
-// DefaultAvatar is a role without an avatar: the default face on the
-// color its ID picks.
+// DefaultAvatar draws the gallery portrait seeded by a role's ID.
 func DefaultAvatar(c *ui.Context, id string, size float32) ui.Element {
-	return face(c, icons.DefaultFace(), AgentColor(c, id), size)
+	return botPortrait(c, protocol.BotAvatarFor(id), size)
 }
 
 // LeadAvatar is a team's lead: its own face on the primary color.
@@ -50,9 +34,8 @@ func LeadAvatar(c *ui.Context, size float32) ui.Element {
 	return face(c, icons.LeadFace(), theme.Of(c).Primary, size)
 }
 
-// RoleAvatar is how a role shows: its avatar's picture, or the default
-// face on its color for a role without an avatar or with one this build
-// has no picture of.
+// RoleAvatar draws a role's saved portrait, or the portrait seeded by its ID
+// when the saved icon has no portrait.
 func RoleAvatar(c *ui.Context, id, avatar string, size float32) ui.Element {
 	if picture, ok := Avatar(c, avatar, size); ok {
 		return picture

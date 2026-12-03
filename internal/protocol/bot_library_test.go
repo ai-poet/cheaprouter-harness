@@ -21,6 +21,7 @@ func TestBotLibraryCommandContracts(t *testing.T) {
 		{"put_role_skill", &PutRoleSkill{Role: role, ExpectedRevision: new(uint64), Skill: &RoleSkill{ID: "notes", Name: "Notes", Description: "Take notes", Content: "# Notes"}}, true},
 		{"remove_role_skill", &RemoveRoleSkill{Role: role, ExpectedRevision: new(uint64), SkillID: "notes"}, true},
 		{"install_team_template", &InstallTeamTemplate{Key: "explore"}, true},
+		{"install_bot_template", &InstallBotTemplate{Key: "assistant"}, true},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			body, err := json.Marshal(Command{Kind: tc.kind, Data: tc.input})

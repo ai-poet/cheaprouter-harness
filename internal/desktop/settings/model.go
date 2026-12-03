@@ -228,6 +228,7 @@ type Model struct {
 	roleEdit     roleEditor
 	teamRemoving string
 	roleRemoving string
+	botTemplates botTemplateDialog
 
 	// Plugins, Skills and Market (plugins*, skills,
 	// market*): the installed packages, the market's
