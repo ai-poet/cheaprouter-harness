@@ -281,7 +281,7 @@ func TestProviderVisionUsesChannelOrCanonicalModel(t *testing.T) {
 		{name: "native support overrides older false flag", endpoint: "https://api.deepseek.com", model: modelID, nativeVision: new(true), want: true},
 		{name: "manual capability overrides catalog", endpoint: "https://custom.invalid/v1", model: modelID, manual: true},
 		{name: "manual capability overrides native denial", endpoint: "https://api.deepseek.com", model: modelID, manual: true, savedVision: true, nativeVision: new(false), want: true},
-		{name: "conflicting model identities", endpoint: "https://custom.invalid/v1", model: "fixture-ambiguous"},
+		{name: "conflicting model identities", endpoint: "https://custom.invalid/v1", model: "fixture-ambiguous", want: true},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			provider := providerFixture()
@@ -311,6 +311,9 @@ func TestProviderVisionUsesChannelOrCanonicalModel(t *testing.T) {
 					return err
 				}
 				catalogVision := row.want && !row.manual && (row.nativeVision == nil || !*row.nativeVision) || row.manual && row.endpoint == "https://custom.invalid/v1" || row.nativeVision != nil && !*row.nativeVision && row.endpoint == "https://custom.invalid/v1"
+				if row.model == "fixture-ambiguous" {
+					catalogVision = false // An ambiguous identity does not assert image support.
+				}
 				if len(page.Models) != 1 || slices.Contains(page.Models[0].Inputs, "image") != catalogVision {
 					return fmt.Errorf("channel catalog lookup = %+v, want vision %v", page, catalogVision)
 				}
@@ -356,6 +359,74 @@ func TestProviderVisionUsesChannelOrCanonicalModel(t *testing.T) {
 				}
 				if provider.Models[0].Vision != row.want {
 					return fmt.Errorf("completed vision = %v, want %v", provider.Models[0].Vision, row.want)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestBundledDeepSeekVisionThroughProviderCapture(t *testing.T) {
+	t.Parallel()
+	_, _, storage := schemaFixture(t)
+	for _, row := range []struct {
+		name, endpoint, id string
+		discovered         *protocol.ConversationDiscoveryCapabilities
+		want               bool
+	}{
+		{"catalog entry", "https://api.deepseek.com/v1", "deepseek-flash", nil, true},
+		{"canonical base", "https://api.deepseek.com/v1", "deepseek-v4.1-flash", nil, true},
+		{"canonical release", "https://api.deepseek.com/v1", "deepseek-v4.1-flash-1017", nil, true},
+		{"qualified canonical release", "https://api.deepseek.com/v1", "deepseek/deepseek-v4.1-flash-1017", nil, true},
+		{"gateway base", "https://custom.invalid/v1", "deepseek-v4.1-flash", nil, true},
+		{"gateway release", "https://custom.invalid/v1", "DeepSeek-V4.1-Flash-1017", nil, true},
+		{"gateway alias", "https://custom.invalid/v1", "deepseek-flash", nil, true},
+		{"gateway alias without native vision", "https://custom.invalid/v1", "deepseek-flash", &protocol.ConversationDiscoveryCapabilities{}, true},
+		{"dated alias", "https://custom.invalid/v1", "deepseek-flash-2026-10-17", nil, true},
+		{"unknown model", "https://custom.invalid/v1", "unlisted-fixture-model", nil, true},
+		{"text-only channel entry", "https://gateway.dothoosh.com/v1", "deepseek-flash", nil, false},
+		{"native denial", "https://custom.invalid/v1", "deepseek-v4.1-flash", &protocol.ConversationDiscoveryCapabilities{Vision: new(false)}, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			provider := providerFixture()
+			provider.Endpoint, provider.DefaultModel = row.endpoint, row.id
+			entry := &provider.Models[0]
+			entry.ID, entry.Capabilities, entry.Vision = row.id, row.discovered, false
+			err := storage.Node.Read(t.Context(), func(db *sql.Conn) error {
+				namespace := metadataCatalogProvider(row.endpoint, provider.Authentication)
+				evidence, err := catalogVision(t.Context(), db, true, namespace, row.id)
+				if err != nil {
+					return err
+				}
+				switch {
+				case row.name == "unknown model":
+					if evidence != nil {
+						return fmt.Errorf("catalog asserted vision for an unknown model: %v", *evidence)
+					}
+				case row.name == "text-only channel entry":
+					if evidence == nil || *evidence {
+						return fmt.Errorf("catalog did not preserve the channel's explicit denial")
+					}
+				default:
+					if evidence == nil || !*evidence {
+						return fmt.Errorf("catalog did not resolve vision for %q", row.id)
+					}
+				}
+				captured, err := captureTurnProvider(t.Context(), db, provider, row.id)
+				if err != nil {
+					return err
+				}
+				if got := captured.Models[0]; got.ID != row.id || got.Vision != row.want {
+					return fmt.Errorf("captured model %q vision = %v, want %q vision = %v", got.ID, got.Vision, row.id, row.want)
+				}
+				if err := fillProviderMetadata(t.Context(), db, &provider); err != nil {
+					return err
+				}
+				if got := provider.Models[0]; got.ID != row.id || got.Vision != row.want {
+					return fmt.Errorf("completed model %q vision = %v, want %q vision = %v", got.ID, got.Vision, row.id, row.want)
 				}
 				return nil
 			})
