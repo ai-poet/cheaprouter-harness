@@ -164,8 +164,11 @@ func putRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expec
 		return role, err
 	}
 	revision := uint64(0)
+	// Skill summaries come from the private skill store, not role drafts.
+	role.BotSkills = nil
 	if current != nil {
 		revision = current.Revision
+		role.BotSkills = current.BotSkills
 	}
 	if err = checkRevision(revision, expected); err != nil {
 		return role, err
@@ -221,6 +224,14 @@ func ValidateTeam(team protocol.TeamProfile) error {
 			return invalid("team members must be distinct")
 		}
 		seen[id] = true
+	}
+	if team.Lead != nil && !seen[*team.Lead] {
+		return invalid("team lead must be a member")
+	}
+	for id, selection := range team.MemberModels {
+		if !seen[id] || strings.TrimSpace(selection.Model) == "" {
+			return invalid("team model overrides must select a member and model")
+		}
 	}
 	return nil
 }

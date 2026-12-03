@@ -73,7 +73,10 @@ CREATE TABLE IF NOT EXISTS session_associations (
     session TEXT PRIMARY KEY REFERENCES sessions(id),
     namespace TEXT NOT NULL,
     kind TEXT NOT NULL,
-    identity TEXT NOT NULL
+    identity TEXT NOT NULL,
+    bot TEXT,
+    team TEXT,
+    directory TEXT
 );
 CREATE INDEX IF NOT EXISTS session_association_identity ON session_associations(namespace,kind,identity);
 CREATE TABLE IF NOT EXISTS artifacts (
@@ -300,6 +303,21 @@ CREATE TABLE IF NOT EXISTS roles (
     user TEXT REFERENCES users(id),
     key TEXT NOT NULL UNIQUE,
     body BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_notes (
+    role TEXT NOT NULL PRIMARY KEY REFERENCES roles(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK(revision>0),
+    text TEXT NOT NULL,
+    undo TEXT
+);
+CREATE TABLE IF NOT EXISTS role_skills (
+    role TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    skill_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    content TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY(role,skill_id)
 );
 CREATE TABLE IF NOT EXISTS teams (
     id TEXT PRIMARY KEY,

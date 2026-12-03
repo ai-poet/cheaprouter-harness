@@ -96,6 +96,10 @@ func ExecuteTeamCommand(ctx context.Context, db *sql.Conn, command protocol.Comm
 				continue
 			}
 			team.Members = members
+			if team.Lead != nil && *team.Lead == v.Role {
+				team.Lead = nil
+			}
+			delete(team.MemberModels, v.Role)
 			team.Revision, err = nextRevision(team.Revision)
 			if err != nil {
 				return protocol.Output{}, nil, err

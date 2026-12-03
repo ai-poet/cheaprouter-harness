@@ -463,6 +463,13 @@ preserved when the normal schema update adds per-user configuration tables;
 initialization runs once with those tables so later restarts do not resurrect
 removed configuration.
 
+Bot notes and private skills in Node storage belong to the owner of the
+canonical role, not to its conversation or team. A directory hint on a wire
+request is not a Node-verified directory binding. The model invocation's
+executing Bot context comes from the frozen role of a named delegation, not
+from a roster or association. Bot memory, skill and template commands are
+declared on the wire but do not have Node handlers yet.
+
 Source builds default to `~/.sailry-go`. Release packaging sets `core.Default` to
 `~/.sailry` at link time. Development checks use isolated profiles as described in
 [CONTRIBUTING.md](CONTRIBUTING.md#setup).

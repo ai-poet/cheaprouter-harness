@@ -13,6 +13,16 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
+func (x *execution) botModelContext(ctx context.Context) context.Context {
+	// The child role is resolved from its frozen delegation, not a roster
+	// candidate or the target named by a conversation association.
+	var role protocol.RoleID
+	if x.childRole != nil {
+		role = x.childRole.ID
+	}
+	return store.WithExecutingBot(ctx, role)
+}
+
 func (r *Runtime) captureResources(x *execution) error {
 	var err error
 	x.resources, err = operations.CaptureResources(x.ctx, r.profile, x.inv.Turn.Plugins)

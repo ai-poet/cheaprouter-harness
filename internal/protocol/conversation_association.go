@@ -7,9 +7,19 @@ import (
 )
 
 type ConversationAssociation struct {
-	Namespace string `json:"namespace"`
-	Kind      string `json:"kind"`
-	ID        string `json:"id"`
+	Namespace string  `json:"namespace"`
+	Kind      string  `json:"kind"`
+	ID        string  `json:"id"`
+	Bot       *RoleID `json:"bot_id,omitempty"`
+	Team      *TeamID `json:"team_id,omitempty"`
+	// RequestedDirectory is a draft hint, not a Node-verified association.
+	RequestedDirectory string `json:"directory,omitempty"`
+	// Directory is bound by the Node and restored from storage, never from JSON.
+	Directory string `json:"-"`
+}
+
+func (value *ConversationAssociation) IsDirectoryDiscussion() bool {
+	return value != nil && value.Directory != ""
 }
 
 func DefaultConversationAssociation() ConversationAssociation {

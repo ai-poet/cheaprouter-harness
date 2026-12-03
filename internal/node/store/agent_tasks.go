@@ -44,7 +44,7 @@ func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profi
 	}
 	session := output.Data.(protocol.Session)
 	if draft.Association != nil {
-		if _, err = db.ExecContext(ctx, "INSERT INTO session_associations(session,namespace,kind,identity) VALUES(?1,?2,?3,?4)", session.ID.String(), draft.Association.Namespace, draft.Association.Kind, draft.Association.ID); err != nil {
+		if err := insertSessionAssociation(ctx, db, session.ID, *draft.Association); err != nil {
 			return protocol.Output{}, nil, err
 		}
 	}

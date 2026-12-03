@@ -52,10 +52,9 @@ func ReadSession(ctx context.Context, db *sql.Conn, id protocol.SessionID) (prot
 			return value, err
 		}
 	}
-	association := protocol.ConversationAssociation{}
-	err = db.QueryRowContext(ctx, "SELECT namespace,kind,identity FROM session_associations WHERE session=?1", id.String()).Scan(&association.Namespace, &association.Kind, &association.ID)
+	association, err := scanSessionAssociation(db.QueryRowContext(ctx, "SELECT "+sessionAssociationColumns+" FROM session_associations WHERE session=?1", id.String()))
 	if err == nil {
-		value.Association = &association
+		value.Association = association
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return value, err
 	}
@@ -233,19 +232,19 @@ func ReadSessions(ctx context.Context, db *sql.Conn) ([]protocol.Session, error)
 			return nil, err
 		}
 		allowedArg := string(allowedJSON)
-		assocRows, err := db.QueryContext(ctx, "SELECT session,namespace,kind,identity FROM session_associations WHERE session IN (SELECT value FROM json_each(?1))", allowedArg)
+		assocRows, err := db.QueryContext(ctx, "SELECT session,"+sessionAssociationColumns+" FROM session_associations WHERE session IN (SELECT value FROM json_each(?1))", allowedArg)
 		if err != nil {
 			return nil, err
 		}
 		for assocRows.Next() {
 			var sessionText string
-			assoc := protocol.ConversationAssociation{}
-			if err = assocRows.Scan(&sessionText, &assoc.Namespace, &assoc.Kind, &assoc.ID); err != nil {
+			assoc, err := scanSessionAssociation(assocRows, &sessionText)
+			if err != nil {
 				_ = assocRows.Close()
 				return nil, err
 			}
 			session := sessionsByID[sessionText]
-			session.Association = &assoc
+			session.Association = assoc
 			sessionsByID[sessionText] = session
 		}
 		if err = errors.Join(assocRows.Err(), assocRows.Close()); err != nil {

@@ -59,7 +59,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	if binding.Secret != nil && (captured.Secret == nil || binding.Secret.Expose() != captured.Secret.Expose()) {
 		// The transport holds the credential it was built with.
 		if x.renewedModel == nil || x.renewedSecret.Expose() != binding.Secret.Expose() {
-			if x.renewedModel, err = r.model(x.ctx, binding); err != nil {
+			if x.renewedModel, err = r.model(x.botModelContext(x.ctx), binding); err != nil {
 				return err
 			}
 			x.renewedSecret = *binding.Secret
@@ -152,7 +152,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	// Empty and malformed responses must not stack retries for this step.
 	// Every retry reuses this exact request without prompt rewriting.
 	var responseRetry model.ResponseRetry
-	stepCtx := model.WithResponseRetry(x.ctx, &responseRetry)
+	stepCtx := model.WithResponseRetry(x.botModelContext(x.ctx), &responseRetry)
 	purpose := canonical.PurposeMain
 	recording := r.scopeTrace(&call, languageModel, x, binding, purpose)
 	newOutput := func() streamOutput {

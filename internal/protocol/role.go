@@ -137,6 +137,7 @@ func (value RoleModel) MarshalJSON() ([]byte, error) {
 
 type RoleProfile struct {
 	Source       *ConfigurationOrigin      `json:"source,omitempty"`
+	Catalog      *RoleCatalogOrigin        `json:"catalog,omitempty"`
 	ID           RoleID                    `json:"id"`
 	Revision     uint64                    `json:"revision"`
 	Key          string                    `json:"key"`
@@ -147,6 +148,7 @@ type RoleProfile struct {
 	Model        *RoleModel                `json:"model"`
 	MaxTurns     *uint32                   `json:"max_turns"`
 	Skills       []string                  `json:"skills"`
+	BotSkills    []RoleSkillSummary        `json:"bot_skills,omitempty"`
 	Tools        *[]PluginConversationTool `json:"tools,omitempty"`
 	Instructions string                    `json:"instructions"`
 }

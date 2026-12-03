@@ -96,6 +96,8 @@ type TeamProfile struct {
 	Appearance   *ProjectsAppearance  `json:"appearance"`
 	Description  string               `json:"description"`
 	Model        *RoleModel           `json:"model"`
+	Lead         *RoleID              `json:"lead,omitempty"`
+	MemberModels map[RoleID]RoleModel `json:"member_models,omitempty"`
 	Instructions string               `json:"instructions"`
 	Members      []RoleID             `json:"members"`
 }

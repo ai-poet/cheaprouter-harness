@@ -159,8 +159,8 @@ func TestCommandKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := strings.Fields(string(data))
-	if len(want) != 364 {
-		t.Fatalf("command inventory contains %d entries, want the 362 of Rust less 7 removed plus 2 plugin version and 7 trace operations", len(want))
+	if len(want) != 371 {
+		t.Fatalf("command inventory contains %d entries, want the 364 previous entries plus 7 Bot and template commands", len(want))
 	}
 	for _, removed := range []string{"put_credential", "revoke_credential", "set_defaults", "bind_connection_session", "validate_provider", "read_catalog_status", "read_file_checkpoint"} {
 		if slices.Contains(want, removed) {

@@ -340,7 +340,7 @@ func (r *Runtime) turn(x *execution) error {
 	if err != nil {
 		return err
 	}
-	languageModel, err := r.model(x.ctx, binding)
+	languageModel, err := r.model(x.botModelContext(x.ctx), binding)
 	if err != nil {
 		return err
 	}
