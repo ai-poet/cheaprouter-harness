@@ -18,6 +18,7 @@ type ChildState struct {
 	Response      *string
 	Recipient     *protocol.TurnID
 	Paused        bool
+	TurnLimit     bool
 }
 
 func ReleaseChildren(ctx context.Context, db *sql.Conn, parent protocol.TurnID, children []protocol.TurnID) ([]protocol.Event, error) {
@@ -239,6 +240,10 @@ func readChildState(ctx context.Context, db *sql.Conn, parent protocol.TurnID, c
 		if err != nil {
 			return state, err
 		}
+		state.TurnLimit, err = childTurnLimitReached(ctx, db, state.Run.Turn)
+		if err != nil {
+			return state, err
+		}
 	}
 	if withFileRevisions && state.Run.Status != protocol.ConversationStatusQueued &&
 		state.Run.Status != protocol.ConversationStatusRunning &&
@@ -360,7 +365,7 @@ func childResponse(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (*st
 	}
 	for _, record := range records {
 		message := record.Message()
-		if message == nil || message.Role != canonical.Assistant {
+		if message == nil || message.Role != canonical.Assistant || record.Metadata.Runtime != nil && !record.Metadata.Runtime.AgentVisible {
 			continue
 		}
 		var text strings.Builder
@@ -375,13 +380,32 @@ func childResponse(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (*st
 				}
 			}
 		}
-		if valid && text.Len() > 0 {
+		if valid && strings.TrimSpace(text.String()) != "" {
 			value := text.String()
 			return &value, nil
 		}
 	}
 	return nil, nil
 }
+
+const ChildTurnLimitSummary = "Stopped at its action limit before finishing; guide_agent can continue it."
+
+// ChildTurnLimitNotice keeps the explanation and an optional UTF-8 preview
+// within the notice budget. The separate response keeps its own limit.
+func ChildTurnLimitNotice(response *string) string {
+	if response == nil {
+		return ChildTurnLimitSummary
+	}
+	const prefix = "Partial result at the action limit; guide_agent can continue this session.\n"
+	return prefix + referencePrefix(*response, 512-len(prefix))
+}
+
+func childTurnLimitReached(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (bool, error) {
+	var reached bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_events WHERE turn=?1 AND json_extract(body,'$.metadata.runtime.notes.turn_limit')=1)", turn.String()).Scan(&reached)
+	return reached, err
+}
+
 func PendingGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) (bool, error) {
 	var pending bool
 	err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_pending p JOIN agent_runs a ON a.turn=p.turn WHERE p.recipient=?1 AND json_extract(a.body,'$.status')='queued')", recipient.String()).Scan(&pending)

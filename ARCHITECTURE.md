@@ -845,9 +845,11 @@ checks the role again against its own executors.
 Children cannot schedule workers or use role/team catalog operations. Progress
 updates are excluded from their default tools but an explicit role may select
 them. A delegated turn without a role-specific limit gets 12 model steps in
-Plan or a read-only role, otherwise 20. The model sees usage from halfway
-onward and a wrap-up cue within the last two steps. Parent turns have no child
-budget.
+Plan or a read-only role, otherwise 200. The model sees usage from halfway
+onward and a wrap-up cue before the last step. The last step is a text handoff
+of completed work, actual checks and remaining work: tools are neither offered
+nor executed, and the reply and turn-limit note commit together. A child that
+finishes earlier returns a normal result. Parent turns have no child budget.
 Team settings control child concurrency, with a default of eight per root session.
 
 `list_subagents` reads a bounded page of direct child sessions from durable
@@ -865,8 +867,12 @@ and delivers its result as background work. A stop in the parent session
 cancels a claimed retry and waits for admitted work to settle.
 
 Input received during a running task is durable guidance, consumed at a model
-boundary. At a child step limit, unconsumed guidance runs as a successor in
-the same child session rather than joining a turn with no inference left.
+boundary. A child at its step limit returns a partial result and does not
+restart on its own. `wait_agent` with the exact turn returns the full handoff
+and `partial: true`; completion notices carry a bounded preview. The parent
+can use `guide_agent` to continue in the same child session. Explicit guidance
+already admitted for the child runs as a successor rather than joining a turn
+with no inference left.
 A delegated child that fails or is stopped holds its own queue, so
 guidance it settles without joining ends cancelled with it;
 the parent sees the child's outcome and can guide it again. Node recovery
