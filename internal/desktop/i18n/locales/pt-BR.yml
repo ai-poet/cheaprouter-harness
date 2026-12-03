@@ -33,6 +33,33 @@ activity_waiting: Precisa de atenção
 notification_unread: Não lidas
 project_sessions_empty: Não há sessões
 project_archived: Arquivado
+project_tasks: Tarefas
+project_tasks_empty: Nenhuma tarefa
+project_tasks_new: Nova tarefa
+project_tasks_title: Título
+project_tasks_description: Descrição
+project_tasks_criteria: Critérios de aceitação (um por linha)
+project_tasks_dispatch: Atribuir e iniciar
+project_tasks_recipient: Destinatário
+project_tasks_select_recipient: Selecione um bot ou uma equipe
+project_tasks_bot: Bot
+project_tasks_team: Equipe
+project_tasks_mode: Modo de trabalho
+project_tasks_worktree: Árvore de trabalho
+project_tasks_default_worktree: Padrão do projeto
+project_tasks_todo: A fazer
+project_tasks_in_progress: Em andamento
+project_tasks_needs_input: Requer intervenção
+project_tasks_done: Concluída
+project_tasks_failed: Falhou
+project_tasks_load_failed: Não foi possível carregar as tarefas.
+project_tasks_created: Tarefa criada.
+project_tasks_started: Tarefa iniciada.
+project_tasks_changed: A tarefa ou as configurações mudaram. Revise e tente novamente.
+project_tasks_check: Verificar resultado
+project_tasks_uncertain: Resultado não confirmado. Verifique a solicitação original.
+project_tasks_unconfirmed: Não foi possível confirmar o resultado. Consulte o quadro antes de tentar novamente.
+project_tasks_more: Carregar mais
 settings_group_app: Aplicação
 settings_group_ai: AI
 settings_group_tools: Ferramentas e conexões

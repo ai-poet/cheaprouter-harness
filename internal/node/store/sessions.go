@@ -669,10 +669,13 @@ func removeSessionTrees(ctx context.Context, db *sql.Conn, ids []protocol.Sessio
 	if len(active) > 0 {
 		return protocol.Output{}, nil, errors.Join(fault(protocol.ErrorCodeBusy, "stop the session before deleting it"), ErrSessionRemovalActive)
 	}
+	var events []protocol.Event
 	for _, id := range ids {
-		if err := discardQueuedRuns(ctx, db, id, now); err != nil {
+		changed, err := discardQueuedRuns(ctx, db, id, now)
+		if err != nil {
 			return protocol.Output{}, nil, err
 		}
+		events = append(events, changed...)
 		if err := dismissSessionBackground(ctx, db, id); err != nil {
 			return protocol.Output{}, nil, err
 		}
@@ -687,7 +690,7 @@ func removeSessionTrees(ctx context.Context, db *sql.Conn, ids []protocol.Sessio
 	if err := pruneRemovedSessions(ctx, db); err != nil {
 		return protocol.Output{}, nil, err
 	}
-	return protocol.Output{Kind: "sessions_removed", Data: ids}, []protocol.Event{{Kind: "sessions_removed", Data: ids}}, nil
+	return protocol.Output{Kind: "sessions_removed", Data: ids}, append(events, protocol.Event{Kind: "sessions_removed", Data: ids}), nil
 }
 
 func batchSessions(ctx context.Context, db *sql.Conn, expected []protocol.SessionRevision, removing bool) (protocol.Output, []protocol.Event, error) {

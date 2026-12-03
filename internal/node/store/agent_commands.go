@@ -174,6 +174,9 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 			return protocol.Output{}, nil, err
 		}
 		events, err := activityEvent(ctx, db, run.Session)
+		if err == nil {
+			events, err = appendProjectTaskTurnEvent(ctx, db, events, run)
+		}
 		return protocol.Output{Kind: "run", Data: run}, events, err
 	case "start_queued_turn":
 		run, err := startQueued(ctx, db, request.Command.Data.(*protocol.CommandStartQueuedTurnPayload).Turn)
@@ -181,6 +184,9 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 			return protocol.Output{}, nil, err
 		}
 		events, err := activityEvent(ctx, db, run.Session)
+		if err == nil {
+			events, err = retryProjectTaskTurn(ctx, db, events, run, now)
+		}
 		return protocol.Output{Kind: "run", Data: run}, events, err
 	case "fork_conversation":
 		value, events, err := forkConversation(ctx, db, *request.Command.Data.(*protocol.CommandForkConversationPayload))
@@ -236,6 +242,7 @@ func bindAgentAttachments(ctx context.Context, db *sql.Conn, turn protocol.TurnI
 }
 func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request protocol.Request, now time.Time) (protocol.Output, []protocol.Event, error) {
 	var session protocol.SessionID
+	var boardEvents []protocol.Event
 	changed := []protocol.ConversationRun{}
 	switch v := request.Command.Data.(type) {
 	case *protocol.CommandEditQueuedTurnPayload:
@@ -315,6 +322,10 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
+		boardEvents, err = appendProjectTaskTurnEvent(ctx, db, nil, run)
+		if err != nil {
+			return protocol.Output{}, nil, err
+		}
 		session = run.Session
 		changed = append(changed, run)
 	case *protocol.CommandSendQueuedTurnPayload:
@@ -351,6 +362,10 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 			changed = append(changed, stopped)
 		}
 		run, err = startQueued(ctx, db, v.Turn)
+		if err != nil {
+			return protocol.Output{}, nil, err
+		}
+		boardEvents, err = retryProjectTaskTurn(ctx, db, nil, run, now)
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
@@ -468,7 +483,7 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		return protocol.Output{}, nil, err
 	}
 	events, err := activityEvent(ctx, db, session)
-	return protocol.Output{Kind: "queue", Data: protocol.ConversationQueueUpdate{Session: session, Queue: queue, Runs: changed}}, events, err
+	return protocol.Output{Kind: "queue", Data: protocol.ConversationQueueUpdate{Session: session, Queue: queue, Runs: changed}}, append(events, boardEvents...), err
 }
 func ReadAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID, command protocol.Command) (protocol.Output, error) {
 	return ReadAgentCommandForCaller(ctx, db, node, node, command)

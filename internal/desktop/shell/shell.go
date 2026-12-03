@@ -334,6 +334,14 @@ func (a *App) Composer(id string) *composer.State {
 // View builds the window.
 func (a *App) View(c *ui.Context) {
 	defer a.updateFileSaveMenu(c)
+	defer func() {
+		if state := a.overview; state != nil {
+			if !state.tasks.shown || a.Page != ProjectPage || state.tab != projectTaskTab {
+				state.tasks.hide()
+			}
+			state.tasks.shown = false
+		}
+	}()
 	kit.BindDiffSplit(c, &a.DiffSplit)
 	panel.BindListShare(c, &a.ListShare)
 	kit.SetPreferences(c, kit.Preferences{ToastSeconds: uint64(settings.ToastSeconds[min(max(a.Settings.Toast, 0), len(settings.ToastSeconds)-1)]), MessageTextSize: uint8(a.Settings.TextSize)})

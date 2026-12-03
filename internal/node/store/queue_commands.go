@@ -383,6 +383,15 @@ func tagGuidance(ctx context.Context, db *sql.Conn, turn, recipient protocol.Tur
 	if source.Kind != protocol.ConversationRunKindTask || source.InputReadOnly() || source.Continuation != nil || target.Session != source.Session || target.Worktree != source.Worktree {
 		return fault(protocol.ErrorCodeConflict, "guidance belongs to another execution scope")
 	}
+	// Guidance has no independent outcome: joining completes its run
+	// before the recipient finishes. A board card owns its own turn.
+	var boardTask bool
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_task_cards WHERE turn=?1)`, turn.String()).Scan(&boardTask); err != nil {
+		return err
+	}
+	if boardTask {
+		return fault(protocol.ErrorCodeConflict, "project task input cannot be joined to another turn")
+	}
 	compatible, err := sameCapture(ctx, db, turn, recipient)
 	if err != nil {
 		return err

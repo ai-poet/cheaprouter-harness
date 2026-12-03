@@ -152,6 +152,18 @@ CREATE TABLE IF NOT EXISTS turns (
     FOREIGN KEY(caller,request) REFERENCES requests(caller,id)
 );
 CREATE INDEX IF NOT EXISTS turns_session ON turns(session);
+CREATE TABLE IF NOT EXISTS project_task_cards (
+    project TEXT NOT NULL REFERENCES projects(id),
+    item INTEGER NOT NULL CHECK(item>0),
+    task TEXT NOT NULL,
+    turn TEXT UNIQUE REFERENCES turns(id),
+    revision INTEGER NOT NULL CHECK(revision>0),
+    state TEXT NOT NULL CHECK(state IN ('todo','in_progress','submitted','failed')),
+    body BLOB NOT NULL,
+    PRIMARY KEY(project,item),
+    UNIQUE(project,task),
+    CHECK((state='todo')=(turn IS NULL))
+);
 CREATE TABLE IF NOT EXISTS events (
     cursor INTEGER PRIMARY KEY,
     audience BLOB,

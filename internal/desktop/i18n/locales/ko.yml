@@ -33,6 +33,33 @@ activity_waiting: 주의가 필요합니다
 notification_unread: 읽지 않음
 project_sessions_empty: 세션 없음
 project_archived: 보관됨
+project_tasks: 작업
+project_tasks_empty: 작업 없음
+project_tasks_new: 새 작업
+project_tasks_title: 제목
+project_tasks_description: 설명
+project_tasks_criteria: 수락 기준(한 줄에 하나씩)
+project_tasks_dispatch: 할당 후 시작
+project_tasks_recipient: 담당 대상
+project_tasks_select_recipient: 봇 또는 팀 선택
+project_tasks_bot: 봇
+project_tasks_team: 팀
+project_tasks_mode: 작업 모드
+project_tasks_worktree: 작업 트리
+project_tasks_default_worktree: 프로젝트 기본값
+project_tasks_todo: 할 일
+project_tasks_in_progress: 진행 중
+project_tasks_needs_input: 입력 필요
+project_tasks_done: 완료
+project_tasks_failed: 실패
+project_tasks_load_failed: 작업을 불러올 수 없습니다.
+project_tasks_created: 작업을 만들었습니다.
+project_tasks_started: 작업을 시작했습니다.
+project_tasks_changed: 작업 또는 할당 설정이 변경되었습니다. 확인 후 다시 시도하세요.
+project_tasks_check: 결과 확인
+project_tasks_uncertain: 결과가 확인되지 않았습니다. 원래 요청을 확인하세요.
+project_tasks_unconfirmed: 결과를 확인할 수 없습니다. 다시 시도하기 전에 작업 보드를 확인하세요.
+project_tasks_more: 더 불러오기
 settings_group_app: 응용 프로그램
 settings_group_ai: AI
 settings_group_tools: 도구 및 연결

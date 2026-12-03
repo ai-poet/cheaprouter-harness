@@ -514,6 +514,20 @@ including archived history. Missing sessions use the normal same-Node draft
 fallback. The registered native module host can queue a local Bot turn using
 the same reuse path, with durable request identity and module provenance.
 
+The local owner can dispatch a durable project-board card to a Bot or Team.
+The built-in board implements the native card interface using the same Node
+writer transaction as the request receipt, directory discussion and admitted
+turn. Project work reuses the latest active discussion for the same owner,
+contact, project and worktree; it never reuses a standalone discussion.
+The current recipient model and roster are resolved during admission. The
+task's mode and permission set the execution revision before admitting the
+turn without changing the conversation's own settings. Later session changes
+do not rewrite that capture. Plan requests become Code, and an omitted
+executor permission requires approval.
+The card follows the bound turn's durable terminal state, including interrupted
+runs on restart. Board invalidation is local-owner only and contains no card
+content. There is no cross-Node board routing.
+
 Directory turns freeze input and reply speakers on the canonical run before
 entering the queue. The authenticated user supplies the human identity, a native
 module supplies its registered system identity, and a Bot or a frozen Team
@@ -1203,7 +1217,8 @@ with that pane and do not join splits. A terminal ID has one surface at a
 time; moving it keeps its Node attachment. Closing a main surface releases its
 observation while the Node process continues, available through terminal activity.
 Explicitly closing a right-panel terminal stops its shell. Project overview lists
-active and archived conversations separately.
+active and archived conversations separately. The local project's Tasks view
+reads its board while visible and uses the same session navigation for work links.
 
 Client restores the previously loaded history range after a new authoritative
 conversation snapshot, preserving that target even if another reconnect

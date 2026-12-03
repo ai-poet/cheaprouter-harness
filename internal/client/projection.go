@@ -19,14 +19,16 @@ const (
 
 // Projection reduces one Node's committed updates for one subscription generation.
 type Projection struct {
-	node       protocol.NodeID
-	generation uint64
-	snapshot   *protocol.Snapshot
-	recovery   bool
-	changes    pluginChangeCursors
-	credential uint64
-	resources  uint64
-	directory  uint64
+	node          protocol.NodeID
+	generation    uint64
+	snapshot      *protocol.Snapshot
+	recovery      bool
+	changes       pluginChangeCursors
+	credential    uint64
+	resources     uint64
+	directory     uint64
+	taskInventory uint64
+	taskBoards    map[protocol.ProjectID]uint64
 }
 
 func NewProjection(node protocol.NodeID, generation uint64) *Projection {
@@ -87,6 +89,7 @@ func (projection *Projection) Apply(generation uint64, update protocol.Update) (
 		}
 		projection.snapshot, projection.recovery = &snapshot, false
 		projection.credential++
+		projection.taskInventory++
 		return Applied, nil
 	case "event":
 		envelope, err := payload[protocol.EventEnvelope](update.Data)
@@ -135,6 +138,8 @@ func (projection *Projection) Apply(generation uint64, update protocol.Update) (
 			projection.resources++
 		case "resource_catalog_changed":
 			projection.directory++
+		case "role_changed", "role_removed", "team_changed", "team_removed", "team_settings_changed":
+			projection.taskInventory++
 		}
 		return Applied, nil
 	default:
@@ -168,6 +173,15 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 		return true, nil
 	case "cursor":
 		return false, nil
+	case "project_task_work_changed":
+		change, err := payload[protocol.EventProjectTaskWorkChangedPayload](event.Data)
+		if err != nil {
+			return false, err
+		}
+		if projection.taskBoards == nil {
+			projection.taskBoards = make(map[protocol.ProjectID]uint64)
+		}
+		projection.taskBoards[change.Project] = snapshot.Cursor + 1
 	case "project_registered", "project_changed", "project_removed":
 		// Registration also creates the main worktree in the same transaction.
 		return true, nil

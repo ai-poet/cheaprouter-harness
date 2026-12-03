@@ -166,6 +166,7 @@ func (r *Runtime) openProjectOverviewAt(project *viewmodel.Project, selectedPath
 			done(ok)
 		})
 	}
+	actions.Tasks = root.projectTaskActions(project, selectedPath)
 	currentWorkspace()
 	root.App.OpenProject(project, actions)
 }

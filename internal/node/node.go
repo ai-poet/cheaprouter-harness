@@ -735,6 +735,9 @@ func externalCommand(command protocol.Command) bool {
 }
 
 func supportedCommand(kind string) bool {
+	if projectTaskCommand(kind) {
+		return true
+	}
 	if kind == "identity" || SupportsConfigurationFollow(kind) || store.SupportsAgentCommand(kind) || store.SupportsProviderCommand(kind) || store.SupportsTeamRead(kind) || store.SupportsTeamCommand(kind) {
 		return true
 	}
@@ -815,6 +818,13 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 			}
 		}
 		switch request.Command.Kind {
+		case "list_project_task_work":
+			if err := node.authorizeCommandDB(ctx, db, caller, request); err != nil {
+				return err
+			}
+			var err error
+			output, err = node.readProjectTaskBoard(ctx, db, *request.Command.Data.(*protocol.ReadProjectTaskInput))
+			return err
 		case "identity":
 			var err error
 			output, err = store.ReadIdentityCommand(ctx, db, node.ID(), caller, request.Command)
@@ -1008,6 +1018,8 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 		}
 		if operationErr == nil {
 			switch {
+			case projectTaskCommand(job.request.Command.Kind):
+				output, changes, operationErr = node.executeProjectTaskCommand(ctx, db, job.caller, job.request)
 			case job.request.Command.Kind == "identity":
 				output, changes, operationErr = store.ExecuteIdentityCommand(ctx, db, node.ID(), job.caller, job.request)
 				if operationErr == nil {

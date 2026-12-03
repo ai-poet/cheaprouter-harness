@@ -214,7 +214,7 @@ func (v *BinaryEncoding) DecodeJSON(decoder *protocol.Decoder) error {
 }
 func (v *InputSource) UnmarshalJSON(data []byte) error { return protocol.DecodeValue(data, v) }
 func (v *InputSource) DecodeJSON(decoder *protocol.Decoder) error {
-	s, e := stringEnum(decoder, "user", "parent", "plugin", "notice")
+	s, e := stringEnum(decoder, string(InputUser), string(InputSystem), string(InputParent), string(InputPlugin), string(InputNotice))
 	*v = InputSource(s)
 	return e
 }

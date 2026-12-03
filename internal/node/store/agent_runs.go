@@ -766,6 +766,10 @@ func FinishTurn(ctx context.Context, db *sql.Conn, turn protocol.TurnID, status 
 	if err != nil {
 		return run, nil, err
 	}
+	events, err = appendProjectTaskTurnEvent(ctx, db, events, run)
+	if err != nil {
+		return run, nil, err
+	}
 	notice, err := runNotice(ctx, db, run)
 	if err != nil {
 		return run, nil, err

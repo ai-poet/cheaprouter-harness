@@ -16,9 +16,18 @@ func requestsDirectory(a *protocol.ConversationAssociation) bool {
 // prepareContactStart resolves the recipient under the authenticated user,
 // and binds the association only after verifying the current catalog.
 func prepareContactStart(ctx context.Context, db *sql.Conn, draft *protocol.ConversationStart, reuseExisting bool) (protocol.SessionID, error) {
+	if draft.Project != nil || draft.Worktree != nil {
+		return protocol.SessionID{}, invalid("invalid directory discussion start")
+	}
+	return prepareScopedContactStart(ctx, db, draft, reuseExisting)
+}
+
+// Only Node's project-task admission can bind a project-scoped directory
+// discussion. Public directory chat hints remain projectless.
+func prepareScopedContactStart(ctx context.Context, db *sql.Conn, draft *protocol.ConversationStart, reuseExisting bool) (protocol.SessionID, error) {
 	var zero protocol.SessionID
 	a := draft.Association
-	if !requestsDirectory(a) || a.Kind != a.RequestedDirectory || draft.Project != nil || draft.Worktree != nil ||
+	if !requestsDirectory(a) || a.Kind != a.RequestedDirectory ||
 		draft.Config != nil && (draft.Config.Assistant != nil || draft.Config.Resource != nil) || draft.Model != nil {
 		return zero, invalid("invalid directory discussion start")
 	}
@@ -69,25 +78,33 @@ func prepareContactStart(ctx context.Context, db *sql.Conn, draft *protocol.Conv
 	if !reuseExisting {
 		return zero, nil
 	}
-	ids, err := activeDirectorySessions(ctx, db, bound, true)
+	ids, err := activeDirectorySessions(ctx, db, bound, draft.Project, draft.Worktree, true)
 	if err != nil || len(ids) == 0 {
 		return zero, err
 	}
 	return ids[0], nil
 }
 
-func activeDirectorySessions(ctx context.Context, db *sql.Conn, a *protocol.ConversationAssociation, latest bool) ([]protocol.SessionID, error) {
+func activeDirectorySessions(ctx context.Context, db *sql.Conn, a *protocol.ConversationAssociation, project *protocol.ProjectID, worktree *protocol.WorktreeID, latest bool) ([]protocol.SessionID, error) {
 	user, err := CurrentUser(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 	query := `SELECT json_quote(s.id) FROM session_associations a JOIN sessions s ON s.id=a.session
 WHERE a.namespace=?1 AND a.kind=?2 AND a.identity=?3 AND a.directory=?4 AND s.owner=?5
-AND s.project IS NULL AND s.state='active' ORDER BY s.rowid DESC`
+AND s.state='active'`
+	args := []any{a.Namespace, a.Kind, a.ID, a.Directory, user.ID.String()}
+	if project == nil {
+		query += " AND s.project IS NULL"
+	} else {
+		query += " AND s.project=?6 AND s.worktree=?7"
+		args = append(args, project.String(), worktree.String())
+	}
+	query += " ORDER BY s.rowid DESC"
 	if latest {
 		query += " LIMIT 1"
 	}
-	return readBodies[protocol.SessionID](ctx, db, query, a.Namespace, a.Kind, a.ID, a.Directory, user.ID.String())
+	return readBodies[protocol.SessionID](ctx, db, query, args...)
 }
 
 func createContactSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, draft protocol.ConversationStart, effective protocol.SessionConfig, forwarded *protocol.SessionProfile) (protocol.Session, []protocol.Event, error) {
@@ -98,11 +115,11 @@ func createContactSession(ctx context.Context, db *sql.Conn, node protocol.NodeI
 	if err != nil {
 		return protocol.Session{}, nil, err
 	}
-	previous, err := activeDirectorySessions(ctx, db, draft.Association, false)
+	previous, err := activeDirectorySessions(ctx, db, draft.Association, draft.Project, draft.Worktree, false)
 	if err != nil {
 		return protocol.Session{}, nil, err
 	}
-	out, _, err := createProfiledSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Config: &effective}, forwarded, &roles)
+	out, _, err := createProfiledSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Config: &effective, Project: draft.Project, Worktree: draft.Worktree}, forwarded, &roles)
 	if err != nil {
 		return protocol.Session{}, nil, err
 	}

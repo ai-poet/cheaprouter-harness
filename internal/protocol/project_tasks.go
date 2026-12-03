@@ -2,19 +2,21 @@ package protocol
 
 import "encoding/json"
 
-// StartProjectTaskInput identifies the work and an optional, revision-bound recipient.
-// Controllers supply a stable Task ID. A Bot can omit it to use the approved
-// request ID.
+// StartProjectTaskInput identifies work and its executor. The local board
+// requires an existing project card and revision and one Bot or Team. Task,
+// when supplied, must match the card's stable ID.
 type StartProjectTaskInput struct {
-	Task     *RequestID     `json:"task,omitempty"`
-	Item     *uint64        `json:"item,omitempty"`
-	Revision *uint64        `json:"revision,omitempty"`
-	Project  ProjectID      `json:"project,omitempty,omitzero"`
-	Worktree *WorktreeID    `json:"worktree,omitempty"`
-	Team     *TeamSelection `json:"team,omitempty"`
-	Role     *RoleReference `json:"role,omitempty"`
-	Message  string         `json:"message,omitempty"`
-	Title    string         `json:"title,omitempty"`
+	Task       *RequestID     `json:"task,omitempty"`
+	Item       *uint64        `json:"item,omitempty"`
+	Revision   *uint64        `json:"revision,omitempty"`
+	Project    ProjectID      `json:"project,omitempty,omitzero"`
+	Worktree   *WorktreeID    `json:"worktree,omitempty"`
+	Team       *TeamSelection `json:"team,omitempty"`
+	Role       *RoleReference `json:"role,omitempty"`
+	Mode       string         `json:"mode,omitempty"`
+	Permission *Permission    `json:"permission,omitempty"`
+	Message    string         `json:"message,omitempty"`
+	Title      string         `json:"title,omitempty"`
 }
 
 // ProjectTaskOwnerSelection identifies a card's primary owner, not an executor.
@@ -109,27 +111,47 @@ func (value *ProjectTaskWorkState) UnmarshalText(data []byte) error {
 	return value.UnmarshalJSON(encoded)
 }
 
-// ProjectTaskWork describes a Node-owned execution for the board. Its work
-// state is not the outcome of a conversation turn.
+// ProjectTaskWork describes a board card and its linked Node execution.
 type ProjectTaskWork struct {
-	ID            RequestID            `json:"id,omitempty,omitzero"`
-	Project       ProjectID            `json:"project,omitempty,omitzero"`
-	Worktree      WorktreeID           `json:"worktree,omitempty,omitzero"`
-	BoardItem     uint64               `json:"board_item,omitempty"`
-	BoardRevision uint64               `json:"board_revision,omitempty"`
-	Team          *TeamSelection       `json:"team,omitempty"`
-	Role          *RoleReference       `json:"role,omitempty"`
-	Title         string               `json:"title,omitempty"`
-	Message       string               `json:"message,omitempty"`
-	Source        *SessionID           `json:"source_session,omitempty"`
-	SourceTurn    *TurnID              `json:"source_turn,omitempty"`
-	Session       *SessionID           `json:"session,omitempty"`
-	Turn          *TurnID              `json:"turn,omitempty"`
-	State         ProjectTaskWorkState `json:"state,omitempty"`
-	Detail        string               `json:"detail,omitempty"`
-	Revision      uint64               `json:"revision,omitempty"`
-	CreatedAt     int64                `json:"created_at,omitempty"`
-	UpdatedAt     int64                `json:"updated_at,omitempty"`
+	ID                 RequestID                 `json:"id,omitempty,omitzero"`
+	Project            ProjectID                 `json:"project,omitempty,omitzero"`
+	Worktree           WorktreeID                `json:"worktree,omitempty,omitzero"`
+	BoardItem          uint64                    `json:"board_item,omitempty"`
+	BoardRevision      uint64                    `json:"board_revision,omitempty"`
+	Team               *TeamSelection            `json:"team,omitempty"`
+	Role               *RoleReference            `json:"role,omitempty"`
+	Owner              ProjectTaskOwnerSelection `json:"owner,omitzero"`
+	Mode               WorkMode                  `json:"mode,omitempty"`
+	Permission         Permission                `json:"permission,omitempty"`
+	Title              string                    `json:"title,omitempty"`
+	Message            string                    `json:"message,omitempty"`
+	AcceptanceCriteria []string                  `json:"acceptance_criteria,omitempty"`
+	Source             *SessionID                `json:"source_session,omitempty"`
+	SourceTurn         *TurnID                   `json:"source_turn,omitempty"`
+	Session            *SessionID                `json:"session,omitempty"`
+	Turn               *TurnID                   `json:"turn,omitempty"`
+	State              ProjectTaskWorkState      `json:"state,omitempty"`
+	Detail             string                    `json:"detail,omitempty"`
+	Revision           uint64                    `json:"revision,omitempty"`
+	CreatedAt          int64                     `json:"created_at,omitempty"`
+	UpdatedAt          int64                     `json:"updated_at,omitempty"`
+}
+
+type ProjectTaskOwnerChoice struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Revision uint64 `json:"revision"`
+}
+
+type ProjectTaskBoardView struct {
+	Items      []ProjectTaskWork        `json:"items"`
+	Teams      []ProjectTaskOwnerChoice `json:"teams"`
+	Roles      []ProjectTaskOwnerChoice `json:"roles"`
+	NextBefore *string                  `json:"next_before,omitempty"`
+}
+
+type EventProjectTaskWorkChangedPayload struct {
+	Project ProjectID `json:"project"`
 }
 
 type ReadProjectTaskInput struct {

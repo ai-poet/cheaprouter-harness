@@ -76,6 +76,7 @@ func (command Command) Durable() bool {
 		"list_artifacts",
 		"list_artifact_revisions",
 		"read_project_catalog",
+		"list_project_task_work",
 		"read_resource_catalog",
 		"read_knowledge_candidates",
 		"read_activity_catalog",

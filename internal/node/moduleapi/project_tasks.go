@@ -59,8 +59,4 @@ type ProjectTaskBoardScope struct {
 	Roles      []ProjectTaskOwnerChoice
 }
 
-type ProjectTaskOwnerChoice struct {
-	ID       string `json:"id,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Revision uint64 `json:"revision,omitempty"`
-}
+type ProjectTaskOwnerChoice = protocol.ProjectTaskOwnerChoice
