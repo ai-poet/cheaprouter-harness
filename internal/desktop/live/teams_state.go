@@ -120,9 +120,19 @@ func roleFeatures(model *protocol.RoleModel) map[string]string {
 
 func teamView(team protocol.TeamProfile) viewmodel.Team {
 	model, effort := roleModelView(team.Model)
-	view := viewmodel.Team{ConfigurationReadOnly: team.Source != nil, ID: team.ID.String(), Revision: team.Revision, Name: team.Name, Description: team.Description, Lead: model, Effort: effort, Instructions: team.Instructions, Features: roleFeatures(team.Model), Avatar: teamAvatar(team.Appearance)}
+	view := viewmodel.Team{ConfigurationReadOnly: team.Source != nil, ID: team.ID.String(), Key: team.Key, Revision: team.Revision, Name: team.Name, Description: team.Description, Lead: model, Effort: effort, Instructions: team.Instructions, Features: roleFeatures(team.Model), Avatar: teamAvatar(team.Appearance)}
+	if team.Lead != nil {
+		view.LeadRole = team.Lead.String()
+	}
 	for _, member := range team.Members {
 		view.Members = append(view.Members, member.String())
+	}
+	if len(team.MemberModels) > 0 {
+		view.MemberModels = make(map[string]viewmodel.TeamMemberModel, len(team.MemberModels))
+		for id, model := range team.MemberModels {
+			selection, effort := roleModelView(&model)
+			view.MemberModels[id.String()] = viewmodel.TeamMemberModel{Model: selection, Effort: effort, Features: roleFeatures(&model)}
+		}
 	}
 	return view
 }

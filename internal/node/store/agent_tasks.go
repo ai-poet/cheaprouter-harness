@@ -11,32 +11,25 @@ import (
 
 func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, caller protocol.NodeID, request protocol.Request) (protocol.Output, []protocol.Event, error) {
 	draft := request.Command.Data.(*protocol.ConversationStart)
-	config := draft.Config
-	if config == nil {
-		defaults, err := ReadDefaults(ctx, db)
-		if err != nil {
-			return protocol.Output{}, nil, err
-		}
-		config = defaults.Config
-	}
-	if config == nil {
-		return protocol.Output{}, nil, protocol.NewConfigurationFault(protocol.ConfigurationDefaultsMissing, "Node model defaults are not configured")
+	effective, err := startSessionConfig(ctx, db, *draft)
+	if err != nil {
+		return protocol.Output{}, nil, err
 	}
 	if draft.Association != nil {
 		if err := validateSessionAssociation(*draft.Association); err != nil {
 			return protocol.Output{}, nil, err
 		}
 	}
-	roles, err := CaptureSessionRoles(ctx, db, node, draft.Execution, draft.Team, draft.Models)
+	var roles protocol.RoleSnapshot
+	if draft.Role != nil {
+		initial := protocol.DefaultRoleSnapshot()
+		initial.Models = draft.Models
+		roles, err = SelectSessionRoles(ctx, db, node, initial, []protocol.RoleReference{*draft.Role})
+	} else {
+		roles, err = CaptureSessionRoles(ctx, db, node, draft.Execution, draft.Team, draft.Models)
+	}
 	if err != nil {
 		return protocol.Output{}, nil, err
-	}
-	effective := *config
-	if draft.Execution == protocol.ConversationExecutionTeam {
-		effective, err = configureSessionTeam(ctx, db, effective, draft.Team)
-		if err != nil {
-			return protocol.Output{}, nil, err
-		}
 	}
 	output, _, err := createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: draft.Project, Worktree: draft.Worktree, Config: &effective}, roles)
 	if err != nil {

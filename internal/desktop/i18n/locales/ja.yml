@@ -725,7 +725,7 @@ reference_empty: マッチする参照はありません
 reference_host: ホスト
 reference_project: プロジェクト
 reference_worktree: ワークツリー
-reference_one_agent: メッセージごとにサブエージェントを一つだけ削除します。選択したサブエージェントを先に削除します
+reference_one_agent: 1 つのメッセージで指定できるのは 1 人のエージェントか 1 チームです。先に選択済みの宛先を削除してください。
 composer_commands: 指示
 composer_command_review: 変更を見直す
 composer_command_test: 実行テスト
@@ -1338,6 +1338,16 @@ team_duplicate: 複製
 team_copy_name: '%{name} のコピー'
 team_create: 作成
 team_saved: チームを保存しました
+team_from_template: テンプレートから作成
+team_lead_auto: 最初のメンバー
+team_member_model: '%{name} のモデル'
+team_member_model_inherit: Bot のモデルを使用
+team_template_research_squad: 調査グループ
+team_template_research_squad_description: コードベースを調べ、関連資料を確認します。
+team_template_delivery_squad: 開発グループ
+team_template_delivery_squad_description: 変更を実装してレビューし、結果をテストします。
+team_template_bugfix_squad: バグ修正グループ
+team_template_bugfix_squad_description: バグの原因を特定して修正し、結果を検証します。
 teams_role_edit: ロールを編集
 role_presets: プリセット
 role_id: 識別子

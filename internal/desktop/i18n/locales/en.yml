@@ -725,7 +725,7 @@ reference_empty: No matching references
 reference_host: Host
 reference_project: Project
 reference_worktree: Worktree
-reference_one_agent: Only one subagent per message; remove the selected subagent first
+reference_one_agent: Only one agent or team per message; remove the selected recipient first
 composer_commands: Instructions
 composer_command_review: Review changes
 composer_command_test: Run tests
@@ -1338,6 +1338,16 @@ team_duplicate: Duplicate
 team_copy_name: '%{name} copy'
 team_create: Create
 team_saved: Team saved
+team_from_template: From template
+team_lead_auto: First member
+team_member_model: Model for %{name}
+team_member_model_inherit: Follow Bot model
+team_template_research_squad: Research group
+team_template_research_squad_description: Explore a codebase and investigate supporting sources.
+team_template_delivery_squad: Delivery group
+team_template_delivery_squad_description: Implement a change, review it, and test the result.
+team_template_bugfix_squad: Bug fix group
+team_template_bugfix_squad_description: Find the cause of a bug, fix it, and prove the fix.
 teams_role_edit: Edit role
 role_presets: Presets
 role_id: Identifier

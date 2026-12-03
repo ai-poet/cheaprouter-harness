@@ -62,3 +62,13 @@ role_avatar: 頭像
 role_avatar_seed: 頭像 %{seed}
 role_avatar_shuffle: 換一批
 role_avatar_none: 預設頭像
+team_from_template: "從範本建立"
+team_lead_auto: "第一位成員"
+team_member_model: "%{name} 的模型"
+team_member_model_inherit: "沿用 Bot 模型"
+team_template_research_squad: "研究組"
+team_template_research_squad_description: "探索程式碼庫並查找相關資料。"
+team_template_delivery_squad: "交付組"
+team_template_delivery_squad_description: "實作變更、審查變更並驗證結果。"
+team_template_bugfix_squad: "錯誤修正組"
+team_template_bugfix_squad_description: "找出錯誤原因、修正並驗證結果。"

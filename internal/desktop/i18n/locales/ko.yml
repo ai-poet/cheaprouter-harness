@@ -725,7 +725,7 @@ reference_empty: 일치하는 참조가 없음
 reference_host: 호스트
 reference_project: 프로젝트
 reference_worktree: 작업 트리
-reference_one_agent: 메시지당 하나의 하위 에이전트만; 선택한 하위 에이전트를 먼저 제거
+reference_one_agent: 메시지마다 에이전트 또는 팀을 하나만 지정할 수 있습니다. 선택한 대상을 먼저 제거하세요.
 composer_commands: 지침
 composer_command_review: 변경 사항 검토
 composer_command_test: 테스트 실행
@@ -1338,6 +1338,16 @@ team_duplicate: 복제
 team_copy_name: '%{name} 사본'
 team_create: 만들기
 team_saved: 팀을 저장했습니다
+team_from_template: 템플릿으로 만들기
+team_lead_auto: 첫 번째 멤버
+team_member_model: '%{name}의 모델'
+team_member_model_inherit: 봇 모델 따르기
+team_template_research_squad: 조사 그룹
+team_template_research_squad_description: 코드베이스를 살펴보고 관련 자료를 조사합니다.
+team_template_delivery_squad: 개발 그룹
+team_template_delivery_squad_description: 변경 사항을 구현하고 검토한 뒤 결과를 테스트합니다.
+team_template_bugfix_squad: 버그 수정 그룹
+team_template_bugfix_squad_description: 버그의 원인을 찾아 수정하고 결과를 검증합니다.
 teams_role_edit: 역할 편집
 role_presets: 사전 설정
 role_id: 식별자

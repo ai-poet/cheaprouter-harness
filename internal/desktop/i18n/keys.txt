@@ -1350,6 +1350,16 @@ team_duplicate
 team_copy_name
 team_create
 team_saved
+team_from_template
+team_lead_auto
+team_member_model
+team_member_model_inherit
+team_template_research_squad
+team_template_research_squad_description
+team_template_delivery_squad
+team_template_delivery_squad_description
+team_template_bugfix_squad
+team_template_bugfix_squad_description
 teams_role_edit
 role_presets
 role_id

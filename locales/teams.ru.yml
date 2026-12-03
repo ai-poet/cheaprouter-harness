@@ -62,3 +62,13 @@ role_avatar: Аватар
 role_avatar_seed: Аватар %{seed}
 role_avatar_shuffle: Другие
 role_avatar_none: По умолчанию
+team_from_template: "Из шаблона"
+team_lead_auto: "Первый участник"
+team_member_model: "Модель для %{name}"
+team_member_model_inherit: "Использовать модель бота"
+team_template_research_squad: "Исследовательская группа"
+team_template_research_squad_description: "Изучает код и проверяет дополнительные источники."
+team_template_delivery_squad: "Группа разработки"
+team_template_delivery_squad_description: "Вносит изменение, проверяет код и тестирует результат."
+team_template_bugfix_squad: "Группа исправления ошибок"
+team_template_bugfix_squad_description: "Находит причину ошибки, исправляет её и проверяет результат."

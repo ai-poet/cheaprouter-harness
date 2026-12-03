@@ -3,31 +3,118 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
+	"strings"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
 func StartSessionProvider(ctx context.Context, db *sql.Conn, draft protocol.ConversationStart) (protocol.ProviderID, error) {
+	config, err := startSessionConfig(ctx, db, draft)
+	return config.Provider, err
+}
+
+// startSessionConfig is shared by login preflight and admission so both
+// resolve the same provider for an explicit model or a catalog selection.
+func startSessionConfig(ctx context.Context, db *sql.Conn, draft protocol.ConversationStart) (protocol.SessionConfig, error) {
+	var base protocol.SessionConfig
+	if draft.UseExplicitConfig && draft.Config == nil {
+		return base, invalid("the selected configuration is required")
+	}
+	if draft.Model != nil && draft.Execution != protocol.ConversationExecutionModel {
+		return base, invalid("a model selection requires model execution")
+	}
+	if draft.Execution == protocol.ConversationExecutionModel && (draft.Team != nil || len(draft.Models) != 0) {
+		return base, invalid("model execution cannot select a delegation roster")
+	}
+	if draft.Role != nil && (draft.Execution != protocol.ConversationExecutionTeam || draft.Team != nil) {
+		return base, invalid("role selection requires team execution without a selected team")
+	}
 	config := draft.Config
 	if config == nil {
 		defaults, err := ReadDefaults(ctx, db)
 		if err != nil {
-			return protocol.ProviderID{}, err
+			return base, err
 		}
 		config = defaults.Config
 	}
-	if config == nil {
-		return protocol.ProviderID{}, protocol.NewConfigurationFault(protocol.ConfigurationDefaultsMissing, "Node model defaults are not configured")
-	}
-	effective := *config
-	if draft.Execution == protocol.ConversationExecutionTeam {
-		var err error
-		effective, err = configureSessionTeam(ctx, db, effective, draft.Team)
+	model := draft.Model
+	switch {
+	case draft.Team != nil:
+		team, err := ReadSelectedTeam(ctx, db, *draft.Team)
 		if err != nil {
-			return protocol.ProviderID{}, err
+			return base, err
+		}
+		for id := range draft.Models {
+			if !slices.Contains(team.Members, id) {
+				return base, invalid("member model requires a role in the session roster")
+			}
+		}
+		if !draft.UseExplicitConfig {
+			model, err = teamStartModel(ctx, db, *team, draft.Models, config == nil)
+			if err != nil {
+				return base, err
+			}
+		}
+	case draft.Role != nil:
+		role, err := readSelectedRole(ctx, db, *draft.Role)
+		if err != nil {
+			return base, err
+		}
+		for id := range draft.Models {
+			if id != role.ID {
+				return base, invalid("member model requires a role in the session roster")
+			}
+		}
+		if !draft.UseExplicitConfig {
+			model = role.Model
+			if override, ok := draft.Models[role.ID]; ok {
+				model = &override
+			}
 		}
 	}
-	return effective.Provider, nil
+	if config != nil {
+		base = *config
+	} else if model != nil {
+		base = protocol.DefaultSessionConfig()
+		base.Mode, base.Permission = protocol.WorkModeCode, protocol.PermissionAsk
+	} else {
+		return base, protocol.NewConfigurationFault(protocol.ConfigurationDefaultsMissing, "Node model defaults are not configured")
+	}
+	if model != nil {
+		return applyStartModel(ctx, db, base, *model)
+	}
+	return base, nil
+}
+
+func teamStartModel(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, overrides map[protocol.RoleID]protocol.RoleModel, needFallback bool) (*protocol.RoleModel, error) {
+	models := teamMemberModels(team, overrides)
+	model, err := teamLeadModel(ctx, db, team, models)
+	if err != nil || model != nil || !needFallback {
+		return model, err
+	}
+	lead := team.EffectiveLead()
+	for _, id := range team.Members {
+		if lead != nil && id == *lead {
+			continue
+		}
+		model, err := teamMemberModel(ctx, db, id, models)
+		if err != nil || model != nil {
+			return model, err
+		}
+	}
+	return nil, nil
+}
+
+func applyStartModel(ctx context.Context, db *sql.Conn, base protocol.SessionConfig, selection protocol.RoleModel) (protocol.SessionConfig, error) {
+	if selection.Provider == (protocol.ProviderID{}) || strings.TrimSpace(selection.Model) == "" {
+		return base, invalid("model selection requires a provider and model")
+	}
+	provider, err := listedRoleProvider(ctx, db, selection.Provider)
+	if err != nil {
+		return base, err
+	}
+	return roleModelConfig(base, provider, selection)
 }
 
 func PluginTransactionProviders(ctx context.Context, db *sql.Conn, request protocol.Request) ([]protocol.ProviderID, error) {

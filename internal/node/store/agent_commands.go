@@ -111,6 +111,9 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 		return protocol.Output{Kind: "queued_turn", Data: turn}, []protocol.Event{{Kind: "turn_queued", Data: protocol.EventTurnQueuedPayload{Activity: &activity, Turn: turn}}}, err
 	case "guide_turn":
 		v := request.Command.Data.(*protocol.CommandGuideTurnPayload)
+		if err := rejectSquadGuidance(v.Message); err != nil {
+			return protocol.Output{}, nil, err
+		}
 		target, err := activeAgentRun(ctx, db, v.Recipient)
 		if err != nil {
 			return protocol.Output{}, nil, err
@@ -260,6 +263,15 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err = validateAgentReferences(ctx, db, owner, v.Message, queued.Plugins); err != nil {
 			return protocol.Output{}, nil, err
 		}
+		if queued.Roles.Team != nil || squadRecipient(v.Message) != nil {
+			before, err := queuedInvocationInput(ctx, db, v.Turn)
+			if err != nil {
+				return protocol.Output{}, nil, err
+			}
+			if !sameSquadRecipient(before.Message, v.Message) {
+				return protocol.Output{}, nil, invalid("a queued turn's team recipient cannot change; send a new turn")
+			}
+		}
 		if run.Notice || run.Kind != protocol.ConversationRunKindTask {
 			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "queued maintenance input is read-only")
 		}
@@ -333,6 +345,13 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 	case *protocol.CommandGuideQueuedTurnPayload:
 		run, err := checkQueueItem(ctx, db, v.Turn, v.ExpectedRevision)
 		if err != nil {
+			return protocol.Output{}, nil, err
+		}
+		queued, err := queuedInvocationInput(ctx, db, v.Turn)
+		if err != nil {
+			return protocol.Output{}, nil, err
+		}
+		if err = rejectSquadGuidance(queued.Message); err != nil {
 			return protocol.Output{}, nil, err
 		}
 		if err = tagGuidance(ctx, db, v.Turn, v.Recipient); err != nil {

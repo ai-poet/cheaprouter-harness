@@ -257,7 +257,7 @@ const (
 	Page          ReferenceKind = iota // opens its Children
 	File                               // a file of the worktree
 	Folder                             // a folder: a page whose first row selects it
-	Agent                              // a subagent: one per message
+	Agent                              // a subagent recipient
 	Session                            // another conversation
 	Location                           // the host, project or worktree
 	Database                           // a database or table
@@ -270,6 +270,7 @@ const (
 	Compact                            // /compact: compacts the conversation
 	AttachFiles                        // opens the window's file picker
 	Element                            // an element picked in the browser: its chip stands for its attachments
+	TeamRecipient                      // a team to dispatch in a separate turn
 )
 
 // Reference is a row of the @ and / pickers (live/references): a page of

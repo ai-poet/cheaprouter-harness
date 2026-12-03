@@ -896,7 +896,31 @@ func (r *Runtime) references(cv *viewmodel.Conversation, comp *composer.State) (
 		commands = append(commands, composer.Reference{ID: prompt, Kind: composer.Prompt, Label: "/" + prompt, Insert: "composer_prompt_" + prompt, Icon: icons.Writing, Group: "composer_group_prompts"})
 	}
 	refs = append(refs, r.teamReferences(cv, comp)...)
+	if session, ok := r.session(cv.ID); !ok || !delegated(session) && (session.Config.Resource == nil || session.Config.Assistant != nil) {
+		refs = append(refs, squadReferences(snapshot.Teams)...)
+	}
 	return refs, commands
+}
+
+func squadReferences(teams []protocol.TeamProfile) []composer.Reference {
+	var rows []composer.Reference
+	for _, team := range teams {
+		if len(team.Members) == 0 {
+			continue
+		}
+		ref := protocol.TeamReference{ID: team.ID, Revision: team.Revision}
+		raw, err := json.Marshal(ref)
+		if err != nil {
+			continue
+		}
+		rows = append(rows, composer.Reference{ID: ref.ID.String(), Kind: composer.TeamRecipient, Label: team.Name,
+			Description: team.Description, Alias: team.Key, Icon: icons.Users, Insert: string(raw)})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return []composer.Reference{{ID: "teams", Kind: composer.Page, Label: "settings_teams", Key: true,
+		Alias: "teams", Icon: icons.Users, Group: "reference_group_context", Children: rows}}
 }
 
 func conversationInput(m composer.Message) protocol.ConversationInput {
@@ -922,6 +946,11 @@ func conversationInput(m composer.Message) protocol.ConversationInput {
 			var role protocol.RoleReference
 			if json.Unmarshal([]byte(ref.Insert), &role) == nil && role.ID.String() == ref.ID {
 				target = protocol.ConversationReferenceTarget{Kind: "agent", Data: role}
+			}
+		case composer.TeamRecipient:
+			var team protocol.TeamReference
+			if json.Unmarshal([]byte(ref.Insert), &team) == nil && team.ID.String() == ref.ID {
+				target = protocol.ConversationReferenceTarget{Kind: "team", Data: team}
 			}
 		case composer.Skill:
 			if packageName, name, ok := strings.Cut(ref.ID, ":"); ok && packageName != "" && name != "" {
@@ -978,6 +1007,16 @@ func composerReference(ref protocol.ConversationReference) (composer.Reference, 
 			return value, false
 		}
 		value.ID, value.Kind, value.Icon, value.Insert = role.ID.String(), composer.Agent, icons.Bot, string(encoded)
+	case "team":
+		team, ok := detail[protocol.TeamReference](ref.Target.Data)
+		if !ok {
+			return value, false
+		}
+		encoded, err := json.Marshal(team)
+		if err != nil {
+			return value, false
+		}
+		value.ID, value.Kind, value.Icon, value.Insert = team.ID.String(), composer.TeamRecipient, icons.Users, string(encoded)
 	case "skill":
 		skill, ok := detail[protocol.ConversationReferenceTargetSkillPayload](ref.Target.Data)
 		if !ok {

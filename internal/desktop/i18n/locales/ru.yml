@@ -725,7 +725,7 @@ reference_empty: Нет соответствующих ссылок
 reference_host: Хост
 reference_project: Проект
 reference_worktree: Рабочее дерево
-reference_one_agent: Только один субагент на сообщение; сначала удалить выбранного субагента
+reference_one_agent: В сообщении можно указать только одного агента или одну команду. Сначала удалите выбранного получателя.
 composer_commands: Инструкции
 composer_command_review: Обзор изменений
 composer_command_test: Проведение тестов
@@ -1338,6 +1338,16 @@ team_duplicate: Дублировать
 team_copy_name: '%{name} (копия)'
 team_create: Создать
 team_saved: Команда сохранена
+team_from_template: Из шаблона
+team_lead_auto: Первый участник
+team_member_model: Модель для %{name}
+team_member_model_inherit: Использовать модель бота
+team_template_research_squad: Исследовательская группа
+team_template_research_squad_description: Изучает код и проверяет дополнительные источники.
+team_template_delivery_squad: Группа разработки
+team_template_delivery_squad_description: Вносит изменение, проверяет код и тестирует результат.
+team_template_bugfix_squad: Группа исправления ошибок
+team_template_bugfix_squad_description: Находит причину ошибки, исправляет её и проверяет результат.
 teams_role_edit: Изменить роль
 role_presets: Предустановки
 role_id: Идентификатор

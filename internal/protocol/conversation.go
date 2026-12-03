@@ -82,7 +82,12 @@ type ConversationStart struct {
 	Execution   ConversationExecution    `json:"execution"`
 	Association *ConversationAssociation `json:"association,omitempty"`
 	Team        *TeamSelection           `json:"team,omitempty"`
+	Role        *RoleReference           `json:"role,omitempty"`
 	Models      map[RoleID]RoleModel     `json:"models,omitempty"`
+	// Model selects a provider and model for model execution.
+	Model *RoleModel `json:"model,omitempty"`
+	// UseExplicitConfig keeps Config instead of applying the team or role model.
+	UseExplicitConfig bool `json:"use_explicit_config,omitempty"`
 }
 
 func DefaultConversationStart() ConversationStart {

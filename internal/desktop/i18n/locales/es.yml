@@ -725,7 +725,7 @@ reference_empty: No hay referencias coincidentes
 reference_host: Host
 reference_project: Proyecto
 reference_worktree: Árbol de trabajo
-reference_one_agent: Solo un subagent por mensaje; eliminar primero el subagent seleccionado
+reference_one_agent: Solo un agente o equipo por mensaje. Quita primero el destinatario seleccionado.
 composer_commands: Instrucciones
 composer_command_review: Revisar los cambios
 composer_command_test: Ejecutar pruebas
@@ -1338,6 +1338,16 @@ team_duplicate: Duplicar
 team_copy_name: '%{name} (copia)'
 team_create: Crear
 team_saved: Equipo guardado
+team_from_template: Desde plantilla
+team_lead_auto: Primer miembro
+team_member_model: Modelo para %{name}
+team_member_model_inherit: Usar el modelo del bot
+team_template_research_squad: Grupo de investigación
+team_template_research_squad_description: Explora el código y consulta fuentes de apoyo.
+team_template_delivery_squad: Grupo de entrega
+team_template_delivery_squad_description: Implementa un cambio, revísalo y prueba el resultado.
+team_template_bugfix_squad: Grupo de corrección
+team_template_bugfix_squad_description: Identifica la causa de un error, corrígelo y verifica la solución.
 teams_role_edit: Editar rol
 role_presets: Preajustes
 role_id: Identificador

@@ -25,7 +25,7 @@ func (r *Runtime) delegationTools(x *execution) []Tool {
 	if !delegationAvailable(x) {
 		return nil
 	}
-	deferred := x.inv.Turn.Config.Mode != protocol.WorkModeFlagship && selectedRole(x.inv.Message) == nil
+	deferred := x.inv.Turn.Config.Mode != protocol.WorkModeFlagship && selectedRole(x.inv.Message) == nil && !selectedSquad(x.inv.Message)
 	var values []Tool
 	for _, name := range []string{"spawn_agent", "guide_agent", "wait_agent"} {
 		schema := spawnSchema
@@ -99,13 +99,18 @@ func selectedRole(input protocol.ConversationInput) *protocol.RoleReference {
 	return nil
 }
 
+func selectedSquad(input protocol.ConversationInput) bool {
+	return slices.ContainsFunc(input.References, func(ref protocol.ConversationReference) bool { return ref.Target.Kind == "team" })
+}
+
 func (r *Runtime) selectedAgent(x *execution, state store.AgentState) (bool, error) {
 	selected := selectedRole(x.inv.Message)
-	if selected == nil {
+	squad := selectedSquad(x.inv.Message)
+	if selected == nil && !squad {
 		return false, nil
 	}
 	if !delegationAvailable(x) {
-		return false, &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "selected agent is unavailable in this turn"}
+		return false, &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "selected recipient is unavailable in this turn"}
 	}
 	id := "sailry-selected-" + x.inv.Run.Turn.String()
 	for _, record := range state.Records {
@@ -120,24 +125,42 @@ func (r *Runtime) selectedAgent(x *execution, state store.AgentState) (bool, err
 			}
 		}
 	}
-	role := slices.IndexFunc(x.inv.Turn.Roles.Profiles, func(role protocol.RoleProfile) bool {
-		return role.ID == selected.ID && role.Revision == selected.Revision
-	})
-	if role < 0 {
-		return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected role is absent from the frozen roster"}
-	}
-	if err := store.CapturedRoleAvailability(x.inv.Turn.Roles, x.inv.Turn.Roles.Profiles[role]); err != nil {
-		return false, err
-	}
-	if reason := r.missingRoleRequirements(x, x.inv.Turn.Roles.Profiles[role]).reason(); reason != "" {
-		return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected role unavailable: " + reason}
+	roles := x.inv.Turn.Roles.Profiles
+	if squad {
+		if x.inv.Turn.Roles.Team == nil || len(roles) == 0 {
+			return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected team is absent from the frozen roster"}
+		}
+	} else {
+		at := slices.IndexFunc(roles, func(role protocol.RoleProfile) bool {
+			return role.ID == selected.ID && role.Revision == selected.Revision
+		})
+		if at < 0 {
+			return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected role is absent from the frozen roster"}
+		}
+		roles = roles[at : at+1]
 	}
 	task := x.inv.Message.Text
 	if strings.TrimSpace(task) == "" {
 		task = "Complete the request using the selected context"
 	}
-	arguments, _ := json.Marshal(map[string]any{"role": x.inv.Turn.Roles.Profiles[role].Key, "task": task})
-	record := canonical.NewRecord(x.inv.Run.Turn, "message", canonical.NewMessage(canonical.Assistant, canonical.Block{Index: 0, Kind: "tool_request", Data: &canonical.ToolRequest{ID: id, Name: "spawn_agent", Arguments: arguments}}), r.clock.Now())
+	blocks := make([]canonical.Block, 0, len(roles))
+	for i, role := range roles {
+		if err := store.CapturedRoleAvailability(x.inv.Turn.Roles, role); err != nil {
+			return false, err
+		}
+		if reason := r.missingRoleRequirements(x, role).reason(); reason != "" {
+			return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: fmt.Sprintf("selected role %q unavailable: %s", role.Key, reason)}
+		}
+		callID := id
+		if i > 0 {
+			callID = fmt.Sprintf("%s-%d", id, i)
+		}
+		arguments, _ := json.Marshal(map[string]any{"role": role.Key, "task": task})
+		blocks = append(blocks, canonical.Block{Index: uint64(i), Kind: "tool_request", Data: &canonical.ToolRequest{ID: callID, Name: "spawn_agent", Arguments: arguments}})
+	}
+	// Record the whole wave before admitting children. Existing tool receipts,
+	// foreground collection and the M7 child budget own its execution.
+	record := canonical.NewRecord(x.inv.Run.Turn, "message", canonical.NewMessage(canonical.Assistant, blocks...), r.clock.Now())
 	record.Provenance.Author = "assistant"
 	return true, r.save(x.ctx, x.inv.Session.ID, record)
 }
@@ -227,9 +250,12 @@ func (r *Runtime) spawnChild(x *execution, call canonical.ToolRequest, arguments
 		}
 	}
 	var selected *protocol.ConversationInput
-	if call.ID == "sailry-selected-"+x.inv.Run.Turn.String() {
+	id := "sailry-selected-" + x.inv.Run.Turn.String()
+	if call.ID == id || selectedSquad(x.inv.Message) && strings.HasPrefix(call.ID, id+"-") {
 		copy := x.inv.Message
-		copy.References = slices.DeleteFunc(slices.Clone(copy.References), func(ref protocol.ConversationReference) bool { return ref.Target.Kind == "agent" })
+		copy.References = slices.DeleteFunc(slices.Clone(copy.References), func(ref protocol.ConversationReference) bool {
+			return ref.Target.Kind == "agent" || ref.Target.Kind == "team"
+		})
 		if strings.TrimSpace(copy.Text) == "" && len(copy.References) == 0 && len(copy.Attachments) == 0 {
 			copy.Text = "Complete the request using the selected context"
 		}

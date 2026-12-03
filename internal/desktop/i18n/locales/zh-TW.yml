@@ -725,7 +725,7 @@ reference_empty: 沒有匹配的引用
 reference_host: 主機
 reference_project: 專案
 reference_worktree: 工作樹
-reference_one_agent: 一條訊息只能引用一個子代理，請先移除已選子代理
+reference_one_agent: 每則訊息只能選取一個代理或團隊，請先移除已選接收方
 composer_commands: 指令
 composer_command_review: 審查變更
 composer_command_test: 執行測試
@@ -1338,6 +1338,16 @@ team_duplicate: 複製為新團隊
 team_copy_name: '%{name} 副本'
 team_create: 建立
 team_saved: 已儲存團隊
+team_from_template: 從範本建立
+team_lead_auto: 第一位成員
+team_member_model: '%{name} 的模型'
+team_member_model_inherit: 沿用 Bot 模型
+team_template_research_squad: 研究組
+team_template_research_squad_description: 探索程式碼庫並查找相關資料。
+team_template_delivery_squad: 交付組
+team_template_delivery_squad_description: 實作變更、審查變更並驗證結果。
+team_template_bugfix_squad: 錯誤修正組
+team_template_bugfix_squad_description: 找出錯誤原因、修正並驗證結果。
 teams_role_edit: 編輯角色
 role_presets: 預設
 role_id: 標識

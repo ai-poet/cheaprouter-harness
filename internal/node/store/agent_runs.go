@@ -141,6 +141,18 @@ func admitAgentTurn(ctx context.Context, db *sql.Conn, node, caller protocol.Nod
 	if err != nil {
 		return settings.turn, err
 	}
+	if kind == protocol.ConversationRunKindTask {
+		input, err := agentInput(request.Command)
+		if err != nil {
+			return settings.turn, err
+		}
+		if target := squadRecipient(input); target != nil {
+			settings.turn.Roles, err = captureSquadRecipient(ctx, db, node, session, request, *target)
+			if err != nil {
+				return settings.turn, err
+			}
+		}
+	}
 	return insertAgentTurn(ctx, db, caller, request, session, settings, ready)
 }
 

@@ -6,14 +6,18 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// MemberModel keeps a member's controls separate from the lead model.
-type MemberModel struct {
+// MemberModelDraft keeps a member's controls separate from the lead model.
+// Composer uses a slider position while settings retains the catalog effort
+// name, including when that catalog model is no longer offered.
+type MemberModelDraft[Effort ~float64 | ~string] struct {
 	Overridden      bool
 	Model           string
-	Effort          float64
+	Effort          Effort
 	Features        map[string]string
 	InheritFeatures bool
 }
+
+type MemberModel = MemberModelDraft[float64]
 
 func (s *State) memberSelection() *MemberModel {
 	if s.member == "" || s.Team == "" {

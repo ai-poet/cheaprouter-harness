@@ -102,6 +102,19 @@ type TeamProfile struct {
 	Members      []RoleID             `json:"members"`
 }
 
+// EffectiveLead returns the saved lead or the first member of a legacy team.
+func (value TeamProfile) EffectiveLead() *RoleID {
+	if value.Lead != nil {
+		id := *value.Lead
+		return &id
+	}
+	if len(value.Members) > 0 {
+		id := value.Members[0]
+		return &id
+	}
+	return nil
+}
+
 func DefaultTeamProfile() TeamProfile {
 	return TeamProfile{
 		ID:           TeamID{},

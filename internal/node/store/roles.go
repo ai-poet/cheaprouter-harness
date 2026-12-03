@@ -215,11 +215,14 @@ func ValidateTeam(team protocol.TeamProfile) error {
 			return err
 		}
 	}
-	if team.Model != nil && strings.TrimSpace(team.Model.Model) == "" {
-		return invalid("team model identifier is invalid")
+	if team.Model != nil && (team.Model.Provider == (protocol.ProviderID{}) || strings.TrimSpace(team.Model.Model) == "") {
+		return invalid("team model selection is invalid")
 	}
 	seen := map[protocol.RoleID]bool{}
 	for _, id := range team.Members {
+		if id == (protocol.RoleID{}) {
+			return invalid("team member identity is invalid")
+		}
 		if seen[id] {
 			return invalid("team members must be distinct")
 		}
@@ -229,8 +232,11 @@ func ValidateTeam(team protocol.TeamProfile) error {
 		return invalid("team lead must be a member")
 	}
 	for id, selection := range team.MemberModels {
-		if !seen[id] || strings.TrimSpace(selection.Model) == "" {
-			return invalid("team model overrides must select a member and model")
+		if !seen[id] {
+			return invalid("team model override must select a member")
+		}
+		if selection.Provider == (protocol.ProviderID{}) || strings.TrimSpace(selection.Model) == "" {
+			return invalid("team member model selection is invalid")
 		}
 	}
 	return nil
@@ -271,6 +277,15 @@ func putTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expec
 		}
 		if role == nil {
 			return team, fault(protocol.ErrorCodeNotFound, "team role does not exist")
+		}
+		if selection, ok := team.MemberModels[id]; ok {
+			provider, err := listedRoleProvider(ctx, db, selection.Provider)
+			if err != nil {
+				return team, err
+			}
+			if err := validateRoleModel(provider, selection); err != nil {
+				return team, err
+			}
 		}
 	}
 	if team.Model != nil {

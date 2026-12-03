@@ -231,19 +231,29 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 	if state.members == nil {
 		state.members = map[string]*composer.MemberModel{}
 	}
+	profiles := snapshot.Roles
+	roles := protocol.DefaultRoleSnapshot()
+	var defaults map[protocol.RoleID]protocol.RoleModel
+	if exists && !state.selecting && selectedTeam(session.Roles) == comp.Team {
+		profiles, roles = session.Roles.Profiles, session.Roles
+	} else if i := slices.IndexFunc(snapshot.Teams, func(team protocol.TeamProfile) bool {
+		return team.ID.String() == comp.Team
+	}); i >= 0 {
+		defaults = snapshot.Teams[i].MemberModels
+	}
 	members := map[string]bool{}
 	for _, team := range ctx.Teams {
 		if team.ID == comp.Team {
 			for _, member := range team.Members {
 				members[member.ID] = true
-				profiles := snapshot.Roles
-				roles := protocol.DefaultRoleSnapshot()
-				if exists && !state.selecting && selectedTeam(session.Roles) == comp.Team {
-					profiles, roles = session.Roles.Profiles, session.Roles
-				}
 				for _, role := range profiles {
 					if role.ID.String() != member.ID {
 						continue
+					}
+					if model, ok := defaults[role.ID]; ok {
+						// The Node applies this catalog default when it captures
+						// the team, so it is not a per-session override to send.
+						role.Model = &model
 					}
 					base := memberChoice(comp, role, roles, ctx.Models)
 					choice := comp.MemberModels[member.ID]

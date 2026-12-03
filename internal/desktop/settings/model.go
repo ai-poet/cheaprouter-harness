@@ -221,15 +221,16 @@ type Model struct {
 
 	// Teams: the teams, the roles, the child concurrency and the tab (0 teams, 1
 	// roles).
-	Teams        []preview.Team
-	Roles        []preview.Role
-	Concurrency  Stored[float64]
-	TeamTab      int
-	teamEdit     teamEditor
-	roleEdit     roleEditor
-	teamRemoving string
-	roleRemoving string
-	botTemplates botTemplateDialog
+	Teams         []preview.Team
+	Roles         []preview.Role
+	Concurrency   Stored[float64]
+	TeamTab       int
+	teamEdit      teamEditor
+	teamTemplates teamTemplateDialog
+	roleEdit      roleEditor
+	teamRemoving  string
+	roleRemoving  string
+	botTemplates  botTemplateDialog
 
 	// Plugins, Skills and Market (plugins*, skills,
 	// market*): the installed packages, the market's

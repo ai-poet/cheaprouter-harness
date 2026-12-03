@@ -11,6 +11,7 @@ type TeamActions struct {
 	SaveTeam        func(viewmodel.Team, func(kit.Outcome))
 	SaveRole        func(viewmodel.Role, func(kit.Outcome))
 	InstallBot      func(string, func(kit.Outcome))
+	InstallTeam     func(string, func(kit.Outcome))
 	RemoveTeam      func(viewmodel.Team, func(kit.Outcome))
 	RemoveRole      func(viewmodel.Role, func(kit.Outcome))
 }

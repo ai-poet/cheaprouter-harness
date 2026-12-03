@@ -173,10 +173,20 @@ func (s *State) rows(c *ui.Context, ctx *Context) []Reference {
 		return list
 	}
 	var out []Reference
+	matches := func(r Reference) bool {
+		return strings.Contains(strings.ToLower(label(c, r)), q) || strings.Contains(strings.ToLower(description(c, r)), q) ||
+			(r.Alias != "" && strings.Contains(r.Alias, q))
+	}
 	for _, r := range list {
-		if strings.Contains(strings.ToLower(label(c, r)), q) || strings.Contains(strings.ToLower(description(c, r)), q) ||
-			(r.Alias != "" && strings.Contains(r.Alias, q)) {
+		if matches(r) {
 			out = append(out, r)
+		}
+		if st.at.marker == '@' && len(st.path) == 0 {
+			for _, child := range r.Children {
+				if child.Kind == TeamRecipient && matches(child) {
+					out = append(out, child)
+				}
+			}
 		}
 	}
 	return out
@@ -330,11 +340,11 @@ func (s *State) compact(ctx *Context, actions Actions, focus string) {
 	actions.Compact()
 }
 
-// chip puts a reference in the draft as "@label ", one subagent a message.
+// chip puts a reference in the draft as "@label ", with at most one recipient.
 func (s *State) chip(c *ui.Context, r Reference) {
-	if r.Kind == Agent {
+	if r.Kind == Agent || r.Kind == TeamRecipient {
 		for _, x := range s.active() {
-			if x.Kind == Agent && x.ID != r.ID {
+			if (x.Kind == Agent || x.Kind == TeamRecipient) && refKey(x) != refKey(r) {
 				s.inFrame(c, func(c *ui.Context) { kit.Toast(c, kit.Failed, i18n.T(c, "reference_one_agent")) })
 				return
 			}
@@ -342,7 +352,7 @@ func (s *State) chip(c *ui.Context, r Reference) {
 	}
 	r.Label, r.Description, r.Key, r.Children = label(c, r), description(c, r), false, nil
 	s.replace(token(r) + " ")
-	if !slices.ContainsFunc(s.References, func(x Reference) bool { return x.ID == r.ID }) {
+	if !slices.ContainsFunc(s.References, func(x Reference) bool { return refKey(x) == refKey(r) }) {
 		s.References = append(s.References, r)
 	}
 }

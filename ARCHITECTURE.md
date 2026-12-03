@@ -233,6 +233,14 @@ controller's source. Composite exports, including package settings references,
 retain their own monotonic export revision rather than reusing a connection's
 business revision for changing content. This leaves connection edit CAS intact.
 
+Teams store an ordered Bot roster, an optional Lead, and provider-qualified
+member model overrides in the existing configuration catalog. A team addressed
+in a parent turn contributes a frozen roster to that turn only; it does not
+change the session's selection or the parent's model. The runtime records one
+foreground delegation call per member and uses the existing child scheduler,
+permission boundaries, step limits, and result collection. Team dispatch does
+not start a group conversation or install a coordination workflow.
+
 Remote session creation forwards frozen provider and role metadata under the
 original request identity. The executor resolves their controller cache and
 runtime credentials without remapping IDs or importing account grants. Missing
@@ -474,8 +482,9 @@ consumes the previous text and advances the revision without deleting the row.
 Save bodies are digested in the request ledger. Mutation receipts and canonical
 tool history contain metadata, not notebook text; tool reads materialize the
 text only in the live turn's model input, not on resident agent transports.
-Skill and Team template commands
-are declared on the wire but do not have Node handlers yet.
+Team templates install an ordered roster and reuse existing Bots by key in
+the current user's catalog. Skill commands are declared on the wire but do not
+have Node handlers yet.
 
 The personal Bot roster projects saved roles without changing how delegation
 selects them. The untouched legacy delegation presets remain on the Roles tab.

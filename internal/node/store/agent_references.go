@@ -186,7 +186,7 @@ func referenceCursorSession(ctx context.Context, db *sql.Conn, before uint64, pr
 // packages.
 func validateAgentReferences(ctx context.Context, db *sql.Conn, session protocol.Session, message protocol.ConversationInput, captured []protocol.PluginReference) error {
 	var targets []string
-	role := false
+	recipient := false
 	for _, reference := range message.References {
 		target, err := encode(reference.Target)
 		if err != nil {
@@ -222,13 +222,21 @@ func validateAgentReferences(ctx context.Context, db *sql.Conn, session protocol
 			index := slices.IndexFunc(session.Roles.Profiles, func(profile protocol.RoleProfile) bool {
 				return profile.ID == selected.ID && profile.Revision == selected.Revision
 			})
-			if role || index < 0 {
+			if recipient || index < 0 {
 				return invalid("select one role from the frozen session roster")
 			}
 			if err := CapturedRoleAvailability(session.Roles, session.Roles.Profiles[index]); err != nil {
 				return err
 			}
-			role = true
+			recipient = true
+		case "team":
+			if recipient {
+				return invalid("select at most one agent or team recipient")
+			}
+			if err := validateSquadRecipient(session, reference.Target); err != nil {
+				return err
+			}
+			recipient = true
 		case "session":
 			id, _ := dispatchValue[protocol.SessionID](reference.Target.Data)
 			target, err := ReadSession(ctx, db, id)
