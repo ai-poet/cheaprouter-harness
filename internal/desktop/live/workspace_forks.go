@@ -1,7 +1,6 @@
 package live
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -9,6 +8,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (r *Runtime) forkWorkspaceTurn(x *conversationActions, turn string) {
@@ -64,7 +64,9 @@ func (r *Runtime) forkWorkspaceConversation(cv *viewmodel.Conversation) {
 	})
 }
 func (r *Runtime) openManagedConversation(cv *viewmodel.Conversation, session *protocol.Session, fork bool, selected func(protocol.Worktree)) {
-	r.App.Sidebar.Selected = cv.ID
+	if !r.App.OpenConversationOn(cv.Node, cv.ID) {
+		return
+	}
 	r.workspaceFrame(nil)
 	p := r.workspace.projects[r.workspace.selected]
 	if p == nil || p.owner.Project == nil {
@@ -123,7 +125,7 @@ func (p *workspaceProject) managedWorktree(status protocol.GitStatus, session *p
 				selected(*target)
 			}
 			p.runtime.project()
-			p.runtime.OpenSession(value.ID.String())
+			p.runtime.OpenSessionOn(p.runtime.controller.Target().String(), value.ID.String())
 			p.pendingFiles, p.pendingGit = true, true
 			done(true)
 			kit.Toast(c, kit.Done, i18n.T(c, "workspace_completed"))
@@ -206,7 +208,7 @@ func (r *Runtime) selectConversationWorktree(id string, comp *composer.State, re
 			if _, ok := detail[protocol.Session](out.Data); ok {
 				comp.References = nil
 				r.project()
-				r.OpenSession(id)
+				r.App.OpenConversationOn(r.controller.Target().String(), id)
 				kit.Toast(c, kit.Done, i18n.T(c, "workspace_completed"))
 			}
 		})

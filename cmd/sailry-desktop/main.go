@@ -185,8 +185,8 @@ func run() error {
 		}
 		refreshCommands()
 	}
-	var openWindow func(string) error
-	openWindow = func(sessionID string) error {
+	var openWindow func(node, sessionID string) error
+	openWindow = func(node, sessionID string) error {
 		entry := &desktopWindow{}
 		if options.Preview {
 			entry.app = shell.New(preview.Load())
@@ -246,8 +246,8 @@ func run() error {
 					runtime.Report(err)
 				}
 			})
-			runtime.SetOpenWindow(func(id string) {
-				if err := openWindow(id); err != nil {
+			runtime.SetOpenWindow(func(node, id string) {
+				if err := openWindow(node, id); err != nil {
 					log.Printf("session window: %v", err)
 					runtime.ReportWindowFailure()
 				}
@@ -283,8 +283,8 @@ func run() error {
 				}
 			})
 
-			if sessionID != "" {
-				runtime.OpenSession(sessionID)
+			if node != "" || sessionID != "" {
+				runtime.OpenSessionOn(node, sessionID)
 			}
 		}
 		if notifier != nil && notificationWindow == nil {
@@ -359,7 +359,7 @@ func run() error {
 		if backend.Preferences != nil {
 			mygo.App.SetLocale(preferenceLocale(backend.Preferences.Data.Language))
 		}
-		if err := openWindow(""); err != nil {
+		if err := openWindow("", ""); err != nil {
 			// Without its first window nothing could quit the application.
 			composition = fmt.Errorf("desktop composition: %w", err)
 			mygo.App.Quit()
@@ -375,7 +375,7 @@ func run() error {
 				return
 			}
 			if active == nil && !options.Preview {
-				if err := openWindow(""); err != nil {
+				if err := openWindow("", ""); err != nil {
 					log.Printf("desktop composition: %v", err)
 				}
 			}
@@ -385,7 +385,7 @@ func run() error {
 		})
 		mygo.App.OnNotificationClick(func(id string) {
 			if active == nil && !options.Preview {
-				if err := openWindow(""); err != nil {
+				if err := openWindow("", ""); err != nil {
 					log.Printf("desktop composition: %v", err)
 				}
 			}

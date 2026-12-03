@@ -53,6 +53,8 @@ explicitly replayable forward can repeat the create with the same request ID.
 An ordinary draft keeps its creation receipt when a host binding is replaced.
 Recovery through the replacement can open the session but leaves the turn
 unsent in the composer.
+When explicit navigation cannot find a session on the requested Node, Desktop
+opens an editable draft on that Node and preserves any existing draft input.
 Link authenticates peers and transports requests and observations. Client reduces
 those observations into ordered controller state. MyGo and Flutter own view state.
 The initiating controller's Node is the resource entry. Its directory combines

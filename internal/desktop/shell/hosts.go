@@ -1,12 +1,12 @@
 package shell
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/host"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
+	"github.com/egoist/mygo/ui"
 )
 
 // hostPage is the chosen host's page data and UI state, made from the
@@ -107,16 +107,19 @@ func (a *App) hostActions() host.Actions {
 		actions = a.Hooks.HostActions(a.Host)
 	}
 	if actions.OpenSession == nil {
-		actions.OpenSession = a.selectConversation
+		node := a.Host
+		if a.sampled() {
+			node = "" // Sample sessions have no execution Node.
+		}
+		actions.OpenSession = func(id string) { a.selectConversation(node, id) }
 	}
 	return actions
 }
 
 // selectConversation shows a conversation, revealing it in the sidebar.
-func (a *App) selectConversation(id string) {
-	a.Page = ConversationPage
-	a.Sidebar.Selected = id
-	if pr := a.Data.ProjectOf(id); pr != nil {
+func (a *App) selectConversation(node, id string) {
+	a.OpenConversationOn(node, id)
+	if pr := a.Data.ProjectOf(a.Sidebar.Selected); pr != nil {
 		a.Sidebar.Reveal(pr.ID)
 	}
 }

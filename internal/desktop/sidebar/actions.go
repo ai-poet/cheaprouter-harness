@@ -29,7 +29,7 @@ type Actions struct {
 	Files         func(host string) (picker.Source, bool)
 	Worktrees     func(*viewmodel.Project, string, string)
 	ForkWorktree  func(*viewmodel.Conversation)
-	OpenWindow    func(session string)
+	OpenWindow    func(node, session string)
 	ForkHere      func(*viewmodel.Conversation)
 	Export        func(*viewmodel.Conversation, conversation.ExportFormat)
 	OpenWorkspace func(*viewmodel.Project, *viewmodel.Conversation)

@@ -19,9 +19,12 @@ import (
 // still shows, without navigation.
 func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 	root := r.localRuntime()
-	if session, err := protocol.ParseSessionID(notice.Session); err == nil && root.seenConversation(session) {
-		// conversationSeen holds the conversations the last frame built.
-		return
+	if session, err := protocol.ParseSessionID(notice.Session); err == nil {
+		owner := root.runtimeFor(notice.Node)
+		if owner != nil && owner.conversationSeen[session] {
+			// conversationSeen holds the conversations the last frame built.
+			return
+		}
 	}
 	root.enqueue(func(c *ui.Context) {
 		title, body := noticeText(notice, i18n.Match(c.Locale()))
@@ -50,7 +53,8 @@ func (r *Runtime) PresentNotice(notice *viewmodel.Notice) {
 					return
 				}
 				if notice.Session != "" {
-					root.OpenNotice(notice.ID)
+					root.markNotice(notice.ID)
+					root.App.OpenConversationOn(notice.Node, notice.Session)
 				} else {
 					root.App.Navigate(shell.NotificationsPage)
 				}

@@ -75,7 +75,8 @@ type Runtime struct {
 	permissions              permissionState
 	knowledgeWanted          string // the citation the knowledge viewer was last asked for
 	pendingSession           string
-	pendingSelected          string // the selection pendingSession waits behind
+	pendingNode              string
+	pendingSelected          string // the draft pendingSession waits behind
 	transferDialogOwner      *Runtime
 	admittedSessions         map[string]protocol.Session
 
@@ -114,7 +115,7 @@ type Runtime struct {
 	update                    func(func())
 	workers                   sync.WaitGroup
 	observers                 sync.WaitGroup
-	openWindow                func(string)
+	openWindow                func(node, session string)
 	pickDirectory             func(func(string))
 	savedProject              string // the project the editor saved, opened once projected
 	preferencesChanged        func()
@@ -284,9 +285,9 @@ func NewWithPreferences(ctx context.Context, controller *client.Client, prefs *p
 	r.App.Messages.OpenLink = r.openChatLink
 	r.App.Messages.SessionLink = func(link string) bool { return client.SessionLink(normalizeLink(link)) != nil }
 	r.App.Sidebar.Actions = &sidebar.Actions{Rename: r.rename, Archive: r.archive, Unarchive: r.unarchive, Read: r.read, Delete: r.removeSession,
-		Pin: r.pin, MovePin: r.movePin, MoveSession: r.moveSession, NewDraft: r.newDraft, RemoveProject: r.removeProject, Worktrees: r.sidebarWorkspaceAction, SaveProject: r.saveProject, Files: r.files, ForkHere: r.forkHere, ForkWorktree: r.forkWorkspaceConversation, Export: r.exportSession, OpenHost: r.App.OpenHost, OpenWindow: func(id string) {
+		Pin: r.pin, MovePin: r.movePin, MoveSession: r.moveSession, NewDraft: r.newDraft, RemoveProject: r.removeProject, Worktrees: r.sidebarWorkspaceAction, SaveProject: r.saveProject, Files: r.files, ForkHere: r.forkHere, ForkWorktree: r.forkWorkspaceConversation, Export: r.exportSession, OpenHost: r.App.OpenHost, OpenWindow: func(node, id string) {
 			if r.openWindow != nil {
-				r.openWindow(id)
+				r.openWindow(node, id)
 			}
 		}}
 	r.bindPicker()
@@ -300,6 +301,7 @@ func NewWithPreferences(ctx context.Context, controller *client.Client, prefs *p
 	r.App.Settings.SaveTelemetry = r.saveTelemetry
 	r.App.Settings.ResetTelemetry = r.resetTelemetry
 	r.App.Settings.SendDiagnostics = r.sendDiagnostics
+	r.App.Hooks.OpenDraftOn = r.openDraftOn
 	r.App.Hooks.Conversation = r.conversation
 	r.App.Hooks.DemoConversation = r.demoConversation
 	r.App.Hooks.RenderChild = r.renderLiveChild
@@ -352,7 +354,7 @@ func (r *Runtime) SetInvalidate(f func())         { r.mu.Lock(); r.invalidate = 
 func (r *Runtime) SetUpdate(f func(func()))       { r.mu.Lock(); r.update = f; r.mu.Unlock(); r.wake() }
 func (r *Runtime) SetPreferencesChanged(f func()) { r.preferencesChanged = f }
 
-func (r *Runtime) SetOpenWindow(f func(string)) {
+func (r *Runtime) SetOpenWindow(f func(node, session string)) {
 	r.openWindow = f
 	for _, bound := range r.bindings {
 		bound.SetOpenWindow(f)
@@ -1241,34 +1243,39 @@ func (r *Runtime) movePin(source, target string, after bool) {
 // OpenSession and OpenNotice are called by window and notification callbacks on
 // the UI thread; asynchronous work still returns through the same queue.
 func (r *Runtime) OpenSession(id string) {
-	// The window's root projects the shared data, so it resolves the request.
-	r = r.localRuntime()
-	r.pendingSession, r.pendingSelected = id, r.App.Sidebar.Selected
-	r.selectPendingSession()
+	r.OpenSessionOn("", id)
 }
 
-// A session opened before it is projected is selected when it appears, unless
-// a later navigation replaced the selection the request was made from.
-func (r *Runtime) selectPendingSession() {
-	if r.pendingSession != "" && r.App.Sidebar.Selected != r.pendingSelected {
-		r.pendingSession = ""
+// OpenSessionOn is for openings that may precede projection, such as a new
+// window or the acknowledgement of a repository action. Links to existing
+// sessions use the shell directly and do not wait for a missing session.
+func (r *Runtime) OpenSessionOn(node, id string) {
+	r = r.localRuntime()
+	r.pendingSession = ""
+	listed := r.App.Data.Find(id)
+	r.App.OpenConversationOn(node, id)
+	if _, err := protocol.ParseSessionID(id); err == nil && listed == nil {
+		r.pendingSession, r.pendingNode, r.pendingSelected = id, node, r.App.Sidebar.Selected
 	}
-	if r.pendingSession == "" || r.App.Data.Find(r.pendingSession) == nil {
+}
+
+func (r *Runtime) selectPendingSession() {
+	if r.pendingSession == "" {
 		return
 	}
-	r.App.Page = shell.ConversationPage
-	r.App.Sidebar.Selected = r.pendingSession
+	// A delayed projection must not interrupt work in the fallback composer.
+	if r.App.FocusedConversation() != r.pendingSelected || draftHasInput(r.App.Composer(r.pendingSelected)) {
+		r.pendingSession = ""
+		return
+	}
+	cv := r.App.Data.Find(r.pendingSession)
+	if cv == nil || r.pendingNode != "" && cv.Node != r.pendingNode {
+		return
+	}
+	r.App.OpenConversationOn(cv.Node, cv.ID)
 	r.pendingSession = ""
 }
 
-// fallBackSelection keeps a pending OpenSession across a selection the runtime
-// chose because the previous one was unavailable; it is not a navigation.
-func (r *Runtime) fallBackSelection(before string) {
-	r = r.localRuntime()
-	if r.pendingSession != "" && r.pendingSelected == before {
-		r.pendingSelected = r.App.Sidebar.Selected
-	}
-}
 func (r *Runtime) markNotice(id string) {
 	if r.parent == nil {
 		for _, bound := range r.bindings {
@@ -1291,7 +1298,7 @@ func (r *Runtime) OpenNotice(id string) {
 	r.markNotice(id)
 	for _, n := range r.App.Data.Notices {
 		if n.ID == id && n.Session != "" {
-			r.OpenSession(n.Session)
+			r.App.OpenConversationOn(n.Node, n.Session)
 			return
 		}
 	}

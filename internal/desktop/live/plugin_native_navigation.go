@@ -8,12 +8,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type pluginNativeToast struct {
@@ -205,22 +205,13 @@ func (state *pluginNativeState) openSession(id protocol.SessionID, node ...*prot
 	if _, available := state.packageInfo(); !available {
 		return
 	}
-	owner := state.runtime
-	if len(node) != 0 && node[0] != nil {
-		owner = state.runtime.runtimeFor(node[0].String())
-		if owner == nil {
-			return
-		}
+	target := state.runtime.controller.Target()
+	if len(node) != 0 && node[0] != nil && *node[0] != (protocol.NodeID{}) {
+		target = *node[0]
 	}
-	if _, exists := owner.session(id.String()); !exists {
-		return
-	}
-	owner.project()
-	root := owner.localRuntime()
-	conversation := root.App.Data.Find(id.String())
-	if conversation != nil && conversation.Node == owner.controller.Target().String() {
-		root.OpenSession(id.String())
-	}
+	root := state.runtime.localRuntime()
+	root.project()
+	root.App.OpenConversationOn(target.String(), id.String())
 }
 
 func (state *pluginNativeState) showToast(_ context.Context, arguments []json.RawMessage) (json.RawMessage, error) {

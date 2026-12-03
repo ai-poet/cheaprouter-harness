@@ -1,12 +1,12 @@
 package live
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (r *Runtime) exportSession(cv *viewmodel.Conversation, format conversation.ExportFormat) {
@@ -43,7 +43,7 @@ func (r *Runtime) forkHere(cv *viewmodel.Conversation) {
 		if fork, yes := detail[protocol.Session](output.Data); yes {
 			r.admittedSessions[fork.ID.String()] = fork
 			r.project()
-			r.OpenSession(fork.ID.String())
+			r.App.OpenConversationOn(r.controller.Target().String(), fork.ID.String())
 		}
 	})
 }
