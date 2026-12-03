@@ -13,16 +13,6 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
-func (x *execution) botModelContext(ctx context.Context) context.Context {
-	// The child role is resolved from its frozen delegation, not a roster
-	// candidate or the target named by a conversation association.
-	var role protocol.RoleID
-	if x.childRole != nil {
-		role = x.childRole.ID
-	}
-	return store.WithExecutingBot(ctx, role)
-}
-
 func (r *Runtime) captureResources(x *execution) error {
 	var err error
 	x.resources, err = operations.CaptureResources(x.ctx, r.profile, x.inv.Turn.Plugins)
@@ -45,6 +35,15 @@ func (r *Runtime) captureResources(x *execution) error {
 		x.childRole, err = store.ReadChildRole(x.ctx, db, x.inv.Run.Turn)
 		if err != nil {
 			return err
+		}
+		if x.childRole != nil {
+			x.botMemoryScoped = x.inv.Turn.Config.Assistant != nil
+			if !x.botMemoryScoped {
+				x.botMemoryScoped, err = store.BotMemoryTurnScoped(x.ctx, db, x.inv.Run.Turn)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		settings, err := store.ReadTeamSettings(x.ctx, db)
 		x.childBudget = settings.ChildConcurrency
@@ -171,7 +170,8 @@ func roleAllowsTool(role *protocol.RoleProfile, tool Tool) bool {
 		return slices.ContainsFunc(*role.Tools, func(selection protocol.PluginConversationTool) bool { return roleToolMatches(selection, tool) })
 	}
 	if tool.Binding == nil {
-		return slices.Contains([]string{"list_sessions", "read_session", "search_session", "load_skill", "read_skill_resource"}, tool.Definition.Name)
+		return isBotMemoryTool(tool.Definition.Name) ||
+			slices.Contains([]string{"list_sessions", "read_session", "search_session", "load_skill", "read_skill_resource"}, tool.Definition.Name)
 	}
 	declared := declaredOperations(tool)
 	if tool.Definition.Name == operations.Alias("progress", "update_plan") || slices.Contains(declared, protocol.ToolOperationProgress) {

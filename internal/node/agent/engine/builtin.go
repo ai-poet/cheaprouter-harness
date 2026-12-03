@@ -100,6 +100,7 @@ func (r *Runtime) builtins(x *execution) []Tool {
 	}))
 	values = append(values, r.delegationTools(x)...)
 	values = append(values, r.skillTools(x)...)
+	values = append(values, r.botMemoryTools(x)...)
 	return values
 }
 

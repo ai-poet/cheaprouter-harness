@@ -1364,6 +1364,23 @@ bot_template_explore_description: Examina o código e relata descobertas com cam
 bot_template_research: Pesquisa
 bot_template_research_description: Consulta fontes públicas e cita as evidências
 bot_avatar_more: Mais retratos
+bot_memory: Memory
+bot_notebook: Notebook
+bot_note_revision: 'Saved revision: %{revision}'
+bot_note_empty: No saved text.
+bot_note_refresh: Refresh
+bot_note_refresh_needed: Refresh before saving or restoring.
+bot_note_restore: Restore previous version
+bot_note_restore_prompt: Restore the previous notebook version for “%{name}”? This replaces the saved text.
+bot_note_saved_text: Current saved text
+bot_note_keep_draft: Keep draft on revision %{revision}
+bot_note_check: Check original request
+bot_note_read_failed: Could not read the notebook.
+bot_note_write_failed: Could not update the notebook.
+bot_note_conflict: The notebook changed. Refresh to review the saved version.
+bot_note_unknown: Could not confirm the notebook update.
+bot_note_saved: Notebook saved.
+bot_note_restored: Previous notebook version restored.
 market_plugin_details: Detalhes do plugin
 market_skill_details: Detalhes do skill
 market_theme_details: Detalhes do tema

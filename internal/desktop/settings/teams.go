@@ -47,6 +47,7 @@ type roleEditor struct {
 	open            bool
 	bot             bool
 	role            preview.Role
+	memory          *botNotebook
 	pending, locked bool
 	request         *bool
 }
@@ -540,6 +541,7 @@ func (m *Model) saveRole(r preview.Role) string {
 func roleDialog(c *ui.Context, m *Model) {
 	e := &m.roleEdit
 	if !e.open {
+		e.memory = nil
 		return
 	}
 	t := func(k string, a ...any) string { return i18n.T(c, k, a...) }
@@ -554,8 +556,20 @@ func roleDialog(c *ui.Context, m *Model) {
 		}
 	}
 	locked := e.pending || e.locked
+	memory := e.memory
+	memoryLocked := memory != nil && memory.locked()
 	kit.Dialog(c.Key("role-editor"), &e.open, func() {
 		ui.Text(c, title).FontSize(16).FontWeight(600)
+		if memory != nil && !locked {
+			kit.Segmented(c, "bot-detail", &memory.tab, []string{t("details"), t("bot_memory"), t("bot_notebook")}, kit.SegmentedProps{Disabled: memoryLocked}).Label(title)
+			if memory.tab != botDetailsTab {
+				ui.Scroll(c.Key(memory.tab)).Grow(1).Shrink(1).Gap(16).Children(func() { botMemory(c, m, memory) })
+				ui.Row(c.Key("footer")).Justify(ui.End).Children(func() {
+					kit.Secondary(c.Key("close"), t("close")).Disabled(memoryLocked).OnClick(func() { e.open = false })
+				})
+				return
+			}
+		}
 		ui.Scroll(c.Key("body")).Grow(1).Shrink(1).Gap(16).Children(func() {
 			if e.role.ID == "" && !e.bot {
 				kit.Field(c, "presets", t("role_presets"), "", func() {
@@ -630,7 +644,7 @@ func roleDialog(c *ui.Context, m *Model) {
 			e.open = false
 		})
 	}).Width(min(600, width(c)-48)).Label(title)
-	if !e.open && (e.pending || e.locked) {
+	if !e.open && (e.pending || e.locked || memory != nil && memory.locked()) {
 		e.open = true
 	}
 }

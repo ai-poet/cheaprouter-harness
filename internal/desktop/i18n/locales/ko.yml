@@ -1364,6 +1364,23 @@ bot_template_explore_description: 코드베이스를 살펴보고 정확한 경�
 bot_template_research: 조사
 bot_template_research_description: 공개 자료를 조사하고 근거 인용
 bot_avatar_more: 아바타 더 보기
+bot_memory: Memory
+bot_notebook: Notebook
+bot_note_revision: 'Saved revision: %{revision}'
+bot_note_empty: No saved text.
+bot_note_refresh: Refresh
+bot_note_refresh_needed: Refresh before saving or restoring.
+bot_note_restore: Restore previous version
+bot_note_restore_prompt: Restore the previous notebook version for “%{name}”? This replaces the saved text.
+bot_note_saved_text: Current saved text
+bot_note_keep_draft: Keep draft on revision %{revision}
+bot_note_check: Check original request
+bot_note_read_failed: Could not read the notebook.
+bot_note_write_failed: Could not update the notebook.
+bot_note_conflict: The notebook changed. Refresh to review the saved version.
+bot_note_unknown: Could not confirm the notebook update.
+bot_note_saved: Notebook saved.
+bot_note_restored: Previous notebook version restored.
 market_plugin_details: 플러그인 세부 정보
 market_skill_details: 스킬 세부 정보
 market_theme_details: 테마 세부 정보

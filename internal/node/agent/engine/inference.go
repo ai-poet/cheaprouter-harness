@@ -126,6 +126,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	if finalHandoff {
 		request.Tools, request.ToolSchemas = nil, nil
 	}
+	request.Records = x.projectBotMemoryReads(request.Records)
 	call, err := model.BuildProjectedCall(binding, request)
 	if err != nil {
 		return err
@@ -230,6 +231,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		x.names.restore(out.blocks)
 		if err == nil {
 			out.separateRepeatedCalls(state.Records)
+			x.redactBotMemoryCalls(out.blocks)
 		}
 		empty := out.empty()
 		var billing []canonical.Record

@@ -22,6 +22,9 @@ type botTemplateDialog struct {
 func (m *Model) EditBot(id string) {
 	if r := m.role(id); r != nil && !r.DelegationPreset && !r.ConfigurationReadOnly && !m.roleEdit.open {
 		m.roleEdit = roleEditor{open: true, bot: true, role: *r}
+		if actions := m.BotMemoryActions; actions != nil && actions.Read != nil {
+			m.roleEdit.memory = &botNotebook{role: id, actions: actions}
+		}
 	}
 }
 

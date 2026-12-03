@@ -118,6 +118,9 @@ type execution struct {
 	modeContext       string
 	assistantContext  string
 	childRole         *protocol.RoleProfile
+	botMemoryScoped   bool
+	botMemorySaves    map[string]string
+	botMemoryReads    map[string]protocol.BotMemory
 	rolePolicy        string
 	foreground        []*delegatedChild
 	foregroundSteered bool

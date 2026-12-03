@@ -467,7 +467,14 @@ Bot notes and private skills in Node storage belong to the owner of the
 canonical role, not to its conversation or team. A directory hint on a wire
 request is not a Node-verified directory binding. The model invocation's
 executing Bot context comes from the frozen role of a named delegation, not
-from a roster or association. Bot memory, skill and Team template commands
+from a roster or association. Only that Bot's active, non-plugin turn can use
+its private memory tools. The authenticated owner can edit the same notebook
+from Bot settings. Saves and restores compare the notebook revision; restore
+consumes the previous text and advances the revision without deleting the row.
+Save bodies are digested in the request ledger. Mutation receipts and canonical
+tool history contain metadata, not notebook text; tool reads materialize the
+text only in the live turn's model input, not on resident agent transports.
+Skill and Team template commands
 are declared on the wire but do not have Node handlers yet.
 
 The personal Bot roster projects saved roles without changing how delegation

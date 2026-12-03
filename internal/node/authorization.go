@@ -119,6 +119,12 @@ func (node *Node) authorizeCommand(ctx context.Context, caller protocol.NodeID, 
 }
 
 func (node *Node) authorizeCommandDB(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request protocol.Request) error {
+	if captured, _ := ctx.Value(capturedDispatchKey{}).(bool); captured {
+		switch request.Command.Kind {
+		case "read_bot_memory", "save_bot_memory", "undo_bot_memory":
+			return permissionDenied()
+		}
+	}
 	if request.Plugin != nil {
 		switch request.Command.Kind {
 		case "export_trace", "read_trace", "clear_trace", "clear_all_traces", "read_trace_settings", "save_trace_settings", "read_usage_v2":

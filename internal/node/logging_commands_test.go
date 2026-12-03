@@ -101,9 +101,9 @@ func TestCommandLogClassification(t *testing.T) {
 			}
 		}
 	}
-	// Its server definitions hold a free-form environment and headers rather
-	// than a typed secret; it is digested as in the Rust engine.
-	if want := []string{"save_plugin_mcp"}; !slices.Equal(free, want) {
+	// Notes and server definitions can hold private free-form content rather
+	// than typed secrets.
+	if want := []string{"save_plugin_mcp", "save_bot_memory"}; !slices.Equal(free, want) {
 		t.Errorf("digested without a secret-typed field: %v, want %v", free, want)
 	}
 	for kind := range typed {

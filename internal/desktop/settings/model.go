@@ -139,6 +139,7 @@ type Model struct {
 	HooksSandboxed      func() bool
 	ConcurrencyReadOnly bool
 	TeamActions         *TeamActions
+	BotMemoryActions    *BotMemoryActions
 	SaveTelemetry       func()
 	ResetTelemetry      func()
 	Trace               Stored[TraceOptions]

@@ -746,6 +746,8 @@ func supportedCommand(kind string) bool {
 		return true
 	case "deliver_background", "continue_turn":
 		return true
+	case "read_bot_memory", "save_bot_memory", "undo_bot_memory":
+		return true
 	case "create_project", "update_project", "remove_project", "register_worktree", "create_session", "import_session", "rename_session", "set_session_archived", "set_session_read", "archive_sessions", "remove_session", "remove_sessions", "set_session_order", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "publish_notification", "save_power_settings", "reset_telemetry_identity", "save_telemetry_settings":
 		return true
 	default:
@@ -860,6 +862,10 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 		case "read_plugin_version":
 			value, err := store.ReadPluginVersion(ctx, db, request.Command.Data.(*protocol.CommandReadPluginVersionPayload).Package)
 			output = protocol.Output{Kind: "plugin", Data: value}
+			return err
+		case "read_bot_memory":
+			value, err := store.ReadBotMemory(ctx, db, request.Command.Data.(*protocol.ReadBotMemory).Role)
+			output = protocol.Output{Kind: "bot_memory", Data: value}
 			return err
 
 		case "read_activity_catalog":
@@ -1014,6 +1020,8 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 				if operationErr == nil {
 					output, changes, operationErr = ExecuteConfigurationFollow(ctx, db, node.ID(), job.caller, job.request.Command)
 				}
+			case job.request.Command.Kind == "save_bot_memory" || job.request.Command.Kind == "undo_bot_memory":
+				output, operationErr = botMemoryMutation(ctx, db, job.request.Command)
 			case store.SupportsTeamCommand(job.request.Command.Kind):
 				output, changes, operationErr = store.ExecuteTeamCommand(ctx, db, job.request.Command)
 			case job.request.Command.Kind == "deliver_background" || job.request.Command.Kind == "continue_turn":

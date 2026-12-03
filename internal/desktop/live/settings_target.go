@@ -49,6 +49,7 @@ func (r *Runtime) initNodeSettings() {
 		return true
 	}
 	m := r.App.Settings
+	m.BotMemoryActions = r.botMemoryActions()
 	m.SavePower = func() { on(func(owner *Runtime) { owner.savePower() }) }
 	m.SaveTrace = func() { on(func(owner *Runtime) { owner.saveTraceSettings() }) }
 	m.ClearAllTraces = func() { on(func(owner *Runtime) { owner.clearAllTraces() }) }

@@ -36,6 +36,10 @@ type BotMemoryRevision struct {
 	CanUndo  bool   `json:"can_undo,omitempty"`
 }
 
+func (note BotMemory) Receipt() BotMemoryRevision {
+	return BotMemoryRevision{Role: note.Role, Revision: note.Revision, CanUndo: note.CanUndo}
+}
+
 type ReadBotMemory struct {
 	Role RoleID `json:"role,omitempty,omitzero"`
 }

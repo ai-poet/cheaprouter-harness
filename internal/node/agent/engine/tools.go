@@ -217,6 +217,11 @@ func (r *Runtime) captureTools(x *execution) error {
 				return err
 			}
 			x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool {
+				// Private Bot tools are captured from this child's own role,
+				// never from the parent that requested its retry.
+				if tool.Binding == nil && isBotMemoryTool(tool.Definition.Name) {
+					return false
+				}
 				want, ok := allowed[tool.Definition.Name]
 				got, err := delegatedToolDigest(tool)
 				return !ok || err != nil || got != want
@@ -453,6 +458,10 @@ func (r *Runtime) runTools(x *execution, state store.AgentState, calls []canonic
 		// A captured deferred tool called by name runs under its own approval:
 		// the saved request already loaded it, as in the Rust catalog.
 		if tool == nil {
+			if isBotMemoryTool(call.Name) {
+				results[i] = toolFault(&protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "Bot memory is private to the executing Bot"})
+				continue
+			}
 			results[i] = ToolResult{Error: true, Value: map[string]any{"content": []any{map[string]any{"type": "text", "text": "This tool call was not handled."}}, "isError": true}}
 			continue
 		}
