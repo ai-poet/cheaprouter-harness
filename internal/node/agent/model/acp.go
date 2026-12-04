@@ -150,6 +150,9 @@ type acpAgent struct {
 	sinks map[string]func(reasoning bool, text string)
 	// commands are the commands each agent session advertised.
 	commands map[string]map[string]bool
+	// stale tracks discarded sessions this process may still hold in memory.
+	// Resuming one here could return an outdated copy of the recorded session.
+	stale map[string]bool
 }
 
 // acpSlotCapacity bounds the agent sessions one program keeps; the least
@@ -220,12 +223,47 @@ func (agent *acpAgent) give(slot *acpSlot) {
 	agent.mu.Unlock()
 }
 
-// holds reports whether the program keeps a free slot for owner.
-func (agent *acpAgent) holds(owner protocol.SessionID) bool {
+func (agent *acpAgent) markStale(session string) {
+	if session == "" {
+		return
+	}
 	agent.mu.Lock()
 	defer agent.mu.Unlock()
+	if agent.stale == nil {
+		agent.stale = map[string]bool{}
+	}
+	agent.stale[session] = true
+}
+
+func (agent *acpAgent) isStale(session string) bool {
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	return agent.stale[session]
+}
+
+// holdsStatus reports whether the program has a current idle slot for owner,
+// or whether it may hold an outdated copy of the kept session that it cannot
+// safely resume. An outdated slot that can be closed is neither.
+func (agent *acpAgent) holdsStatus(owner protocol.SessionID, kept *acpKeptSession) (fresh, poisoned bool) {
+	agent.mu.Lock()
+	defer agent.mu.Unlock()
+	if kept != nil && agent.stale[kept.Session] {
+		return false, true
+	}
 	slot := agent.slots[owner]
-	return slot != nil && !slot.busy
+	if slot == nil || slot.busy || slot.session == "" {
+		return false, false
+	}
+	if kept == nil {
+		return true, false
+	}
+	if slot.session != kept.Session {
+		return false, false
+	}
+	if slices.Equal(slot.seen, kept.Seen) {
+		return true, false
+	}
+	return false, !agent.close
 }
 
 type acpInitialized struct {
@@ -650,18 +688,29 @@ func (model *acpModel) launch(discovery bool) (program.Spec, string) {
 	return spec, model.identity(spec, argument)
 }
 
-// lease takes a compatible program that keeps a free slot for the session,
-// else a compatible one with room for another request, else a new one.
+// lease prefers a compatible program that keeps the current session, then
+// another compatible program that can safely serve it, then a new program.
 func (model *acpModel) lease(ctx context.Context, discovery bool) (*program.Entry, *acpAgent, error) {
 	spec, identity := model.launch(discovery)
 	session := model.binding.Session
+	sessionBound := !discovery && session != (protocol.SessionID{})
+	var kept *acpKeptSession
+	if sessionBound {
+		kept = model.recall(identity, session)
+	}
 	rank := func(entry *program.Entry) int {
 		agent, ok := entry.Value.(*acpAgent)
-		switch {
-		case !ok || agent.identity != identity:
+		if !ok || agent.identity != identity {
 			return 0
-		case !discovery && session != (protocol.SessionID{}) && agent.holds(session):
-			return 2
+		}
+		if sessionBound {
+			fresh, poisoned := agent.holdsStatus(session, kept)
+			if poisoned {
+				return 0
+			}
+			if fresh {
+				return 2
+			}
 		}
 		return 1
 	}
@@ -688,9 +737,8 @@ func (model *acpModel) reserve(ctx context.Context, agent *acpAgent) *acpSlot {
 	}
 	// A request that found this slot busy may have continued its session in
 	// another program, whose record then shows what this program's copy has
-	// not seen. This program closes its outdated copy, so the request resumes
-	// the session as recorded: an agent asked to resume a session it still
-	// holds could answer with the copy in its memory.
+	// not seen. Recheck after leasing: this program discards its outdated
+	// copy, and the request can resume it here only if the close succeeded.
 	if slot.owner != (protocol.SessionID{}) && slot.session != "" {
 		if kept := model.recall(agent.identity, slot.owner); kept != nil && kept.Session == slot.session && !slices.Equal(kept.Seen, slot.seen) {
 			model.discard(ctx, agent, slot.session, true)
@@ -710,7 +758,11 @@ func (model *acpModel) discard(ctx context.Context, agent *acpAgent, session str
 	// The agent answers the close after the commands it advertised before, so
 	// none is recorded again once the session is forgotten.
 	if live && agent.close {
-		_, _ = acpCall[json.RawMessage](context.WithoutCancel(ctx), agent, acp.AgentMethodSessionClose, map[string]any{"sessionId": session})
+		if _, err := acpCall[json.RawMessage](context.WithoutCancel(ctx), agent, acp.AgentMethodSessionClose, map[string]any{"sessionId": session}); err != nil {
+			agent.markStale(session)
+		}
+	} else {
+		agent.markStale(session)
 	}
 	agent.mu.Lock()
 	delete(agent.commands, session)

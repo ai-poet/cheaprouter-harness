@@ -120,11 +120,13 @@ func (model *acpModel) prune() {
 // resume reopens, in a program that does not hold it, the agent session that
 // holds a prefix of this history: by `session/resume` where the agent offers
 // it, else, or when that fails, by `session/load`. The agent's replay of a
-// loaded session is not forwarded, because no prompt is in flight. It reports
-// false when neither succeeded; the caller then replays into a new session.
+// loaded session is not forwarded, because no prompt is in flight. A stale
+// copy rules out both methods in this program. On false, the caller replays
+// into a new session.
 func (model *acpModel) resume(ctx context.Context, agent *acpAgent, slot *acpSlot, system string, digests []string, messages []protocol.PluginModelAdapterWireMessage) bool {
 	kept := model.recall(agent.identity, slot.owner)
-	if kept == nil || kept.Session == slot.session || kept.System != acpDigest(system) || !acpExtends(kept.Seen, digests, messages) {
+	if kept == nil || kept.Session == slot.session || agent.isStale(kept.Session) ||
+		kept.System != acpDigest(system) || !acpExtends(kept.Seen, digests, messages) {
 		return false
 	}
 	params := map[string]any{"sessionId": kept.Session, "cwd": model.capture.Dir, "mcpServers": []any{}}
