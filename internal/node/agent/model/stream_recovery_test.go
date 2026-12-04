@@ -114,7 +114,7 @@ func TestStreamingRetryPreservesTerminalOutputAndCancellation(t *testing.T) {
 	})
 }
 
-func TestTruncatedResponseIsDistinctFromMalformedOrRejectedResponse(t *testing.T) {
+func TestRetryDistinguishesTruncatedMalformedOrRejectedResponse(t *testing.T) {
 	var object any
 	syntax := json.Unmarshal([]byte(`{broken`), &object)
 	for _, cause := range []error{
@@ -131,7 +131,10 @@ func TestTruncatedResponseIsDistinctFromMalformedOrRejectedResponse(t *testing.T
 			fake := &policyModel{responses: [][]fantasy.StreamPart{parts, parts}}
 			resets := 0
 			err := Run(t.Context(), fake, fantasy.Call{}, Main, &policyClock{}, nil, func(fantasy.StreamPart) bool { return true }, func() { resets++ })
-			want := len(fake.responses)
+			want := 1
+			if Classify(cause).status != nil {
+				want = 2
+			}
 			if failure := Classify(err); failure == nil || failure.Kind != Classify(cause).Kind || failure.Exhausted || fake.calls != want || resets != want-1 {
 				t.Fatalf("malformed or rejected response: calls=%d want=%d resets=%d error=%v", fake.calls, want, resets, err)
 			}

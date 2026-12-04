@@ -10939,6 +10939,7 @@ var updateVariants = variantFactories{"installations": func() any { return new(U
 	"files_changed":         func() any { return new(UpdateFilesChangedPayload) },
 	"snapshot":              func() any { return new(Snapshot) },
 	"event":                 func() any { return new(EventEnvelope) },
+	"events":                func() any { return new(UpdateEventsPayload) },
 	"reset_required":        nil}
 
 func (value Update) MarshalJSON() ([]byte, error) {
@@ -10970,6 +10971,7 @@ var topicVariants = variantFactories{"installations": nil,
 	"conversation":         func() any { return new(SessionID) },
 	"terminal":             func() any { return new(TerminalID) },
 	"node":                 nil,
+	"node_resume":          func() any { return new(NodeResumeTopic) },
 	"files":                func() any { return new(WorktreeID) },
 	"repository":           func() any { return new(WorktreeID) }}
 

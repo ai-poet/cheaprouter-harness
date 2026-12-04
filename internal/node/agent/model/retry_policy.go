@@ -24,33 +24,10 @@ type retryPolicy struct {
 	waited         time.Duration
 	dialTimeouts   uint64
 	httpRetried    bool
-	responseRetry  *ResponseRetry
 	originDeadline time.Time
 	retryAt        time.Time
 	watchReplay    bool
 	nativeResends  uint64
-}
-
-type responseRetryKey struct{}
-
-// ResponseRetry coordinates malformed and empty response recovery for one
-// model step. Once one path retries, the other cannot add another retry.
-type ResponseRetry struct {
-	resentMalformed bool
-	retriedEmpty    bool
-}
-
-func WithResponseRetry(ctx context.Context, retry *ResponseRetry) context.Context {
-	return context.WithValue(ctx, responseRetryKey{}, retry)
-}
-
-// TakeEmptyRetry lets the caller retry a completed but empty response.
-func (retry *ResponseRetry) TakeEmptyRetry() bool {
-	if retry.resentMalformed {
-		return false
-	}
-	retry.retriedEmpty = true
-	return true
 }
 
 func newRetryPolicy() retryPolicy {
@@ -64,22 +41,12 @@ func newRetryPolicy() retryPolicy {
 	return policy
 }
 
-// An HTTP rejection or malformed response gets one resend even when its
+// An HTTP rejection gets one resend even when its
 // diagnosis is not transient. It shares the budgets, not the backoff schedule.
 func (policy *retryPolicy) takeHTTPRetry(attempt Attempt) bool {
-	if policy.httpRetried || attempt.Index >= MainRetries || attempt.Failure.Kind == Cancelled {
+	if policy.httpRetried || attempt.Index >= MainRetries || attempt.Failure.Kind == Cancelled ||
+		attempt.Status == nil || *attempt.Status < 400 || *attempt.Status >= 600 {
 		return false
-	}
-	if attempt.Status == nil || *attempt.Status < 400 || *attempt.Status >= 600 {
-		if attempt.Failure.Kind != InvalidResponse {
-			return false
-		}
-		if retry := policy.responseRetry; retry != nil {
-			if retry.retriedEmpty {
-				return false
-			}
-			retry.resentMalformed = true
-		}
 	}
 	policy.httpRetried = true
 	policy.dialTimeouts = 0

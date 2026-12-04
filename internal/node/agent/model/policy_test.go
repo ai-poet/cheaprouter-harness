@@ -438,7 +438,7 @@ func TestForbiddenAndBalanceRetries(t *testing.T) {
 	}
 }
 
-func TestHTTPResponseRetryRequiresReceivedRejectionOrInvalidResponse(t *testing.T) {
+func TestHTTPResponseRetryRequiresReceivedRejection(t *testing.T) {
 	t.Parallel()
 	invalidKey := []byte(`{"error":{"code":"invalid_api_key","status":401,"message":"Incorrect API key (HTTP 401)"}}`)
 	hints := http.Header{"Retry-After": {"4", "7"}}
@@ -454,8 +454,9 @@ func TestHTTPResponseRetryRequiresReceivedRejectionOrInvalidResponse(t *testing.
 		{"error envelope without HTTP", &fantasy.ProviderError{ResponseBody: invalidKey}, 0, 0},
 		{"status in local error text", errors.New("model preparation failed (HTTP 401)"), 0, 0},
 		{"cancelled after headers", withResponseHints(context.Canceled, 403, hints), 403, 0},
-		{"malformed without status", &Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 0, 300 * time.Millisecond},
-		{"malformed HTTP 200", withResponseHints(&Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 200, nil), 200, 300 * time.Millisecond},
+		{"malformed without status", &Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 0, 0},
+		{"malformed HTTP 200", withResponseHints(&Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 200, nil), 200, 0},
+		{"malformed HTTP 600", withResponseHints(&Failure{Kind: InvalidResponse, Message: "Cannot decode the response"}, 600, nil), 600, 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			part := fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: row.err}

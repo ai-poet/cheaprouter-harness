@@ -190,7 +190,9 @@ Node authenticates callers before every command family, direct subscription and
 byte stream; typed resource identifiers are checked centrally and unknown commands
 fail closed. Snapshots, catalogs and batch events contain only accessible
 resources. Node event streams retain a cursor watermark, not prefiltered pages.
-Each delivery reads its row and current audience in the same snapshot. Historical
+An explicit resume reads the complete bounded range through the current head
+in one delivery snapshot; an unusable range falls back to a fresh projection.
+Live delivery reads one row and its current audience in the same snapshot. Historical
 audiences retain deletion scope; hidden rows advance the cursor without payload,
 and visibility changes invalidate projections. Open streams recheck current access.
 
@@ -895,17 +897,16 @@ Interrupted main requests clear the failed attempt's provisional draft before re
 model step; tool calls execute only after that step completes. Consumers without
 a draft-reset boundary stop automatic retry after emitting content. Summary
 requests buffer their output. Cancellation interrupts waits. Actual HTTP 4xx or
-5xx responses not covered by transient recovery and invalid responses (even
-with HTTP 200 or no status) get one resend within the same budgets, respecting
+5xx responses not covered by transient recovery get one resend within the same budgets, respecting
 Retry-After. A repeated rejection retains its diagnosis, including unauthorized
 and context overflow. Explicit SSE errors can diagnose a provider refusal
 independently of the wire status. A 403-like stream refusal uses the same
 bounded retry as HTTP 403 so a gateway can rotate accounts; invalid credentials
 and exhausted quota do not use that retry. The trace keeps the original HTTP
 status and stream ending, while its verdict points to the channel and upstream
-account. Recovery of a malformed response does not stack with
-recovery of a completed but empty response in the same model step. Completed
-tools are not replayed.
+account. A malformed response with HTTP 200 or no status does not qualify for
+the HTTP resend. Independently, the engine can retry a completed but empty
+response. Completed tools are not replayed.
 The Node shares throttle windows across model calls using the same upstream
 origin and credential. Replacing an API key starts a separate window; rotating
 an OAuth token on the same account does not. A throttled attempt publishes

@@ -150,10 +150,8 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		call.ProviderOptions = fantasy.ProviderOptions{}
 	}
 	call.ProviderOptions[observation.ProviderKey] = inventory
-	// Empty and malformed responses must not stack retries for this step.
 	// Every retry reuses this exact request without prompt rewriting.
-	var responseRetry model.ResponseRetry
-	stepCtx := model.WithResponseRetry(x.botModelContext(x.ctx), &responseRetry)
+	stepCtx := x.botModelContext(x.ctx)
 	purpose := canonical.PurposeMain
 	recording := r.scopeTrace(&call, languageModel, x, binding, purpose)
 	newOutput := func() streamOutput {
@@ -248,7 +246,7 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		if emptyResponse {
 			diagnostic = model.RequestObservation{Failure: model.InvalidResponse}
 		}
-		if x.ctx.Err() != nil || !emptyResponse || emptyAttempt == 3 || !responseRetry.TakeEmptyRetry() {
+		if x.ctx.Err() != nil || !emptyResponse || emptyAttempt == 3 {
 			if observeRequest != nil && diagnostic.Failure != "" && x.ctx.Err() == nil && (err == nil || model.Classify(err).RequestObserved()) {
 				diagnostic.Attempts = requestAttempts
 				diagnostic.Outcome = model.RequestRecovered

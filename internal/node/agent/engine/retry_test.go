@@ -85,7 +85,7 @@ func TestHTTPRejectionRetriesCurrentStepWithoutReplayingTool(t *testing.T) {
 	}
 }
 
-func TestMalformedAndEmptyResponseRetriesDoNotStack(t *testing.T) {
+func TestMalformedResponseDoesNotUseEmptyResponseRetry(t *testing.T) {
 	bad := response(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "Malformed gateway response"}})
 	empty := response(finish())
 	answer := response(text("Recovered"), finish())
@@ -93,33 +93,21 @@ func TestMalformedAndEmptyResponseRetriesDoNotStack(t *testing.T) {
 		name   string
 		first  script
 		second script
-		wait   bool
+		calls  int
 		status protocol.ConversationStatus
 	}{
-		{"malformed then valid", bad, answer, true, protocol.ConversationStatusCompleted},
-		{"malformed twice", bad, bad, true, protocol.ConversationStatusFailed},
-		{"malformed then empty", bad, empty, true, protocol.ConversationStatusCompleted},
-		{"empty then malformed", empty, bad, false, protocol.ConversationStatusFailed},
+		{"malformed then valid", bad, answer, 1, protocol.ConversationStatusFailed},
+		{"empty then malformed", empty, bad, 2, protocol.ConversationStatusFailed},
+		{"empty then valid", empty, answer, 2, protocol.ConversationStatusCompleted},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			m := &scriptedModel{scripts: []script{row.first, row.second, answer}}
 			f := newFixture(t, m)
 			f.start()
 			turn := f.submit("Task")
-			if row.wait {
-				select {
-				case wait := <-f.r.clock.(*manualClock).waits:
-					if wait.duration != 300*time.Millisecond {
-						t.Fatalf("malformed response resend waited %s", wait.duration)
-					}
-					close(wait.advance)
-				case <-f.ctx.Done():
-					t.Fatal("malformed response did not reach a retry wait")
-				}
-			}
 			run := f.waitRun(turn, row.status)
-			if m.count() != 2 {
-				t.Fatalf("model called %d times, want 2", m.count())
+			if m.count() != row.calls {
+				t.Fatalf("model called %d times, want %d", m.count(), row.calls)
 			}
 			if row.status == protocol.ConversationStatusFailed && (run.Error == nil || run.Error.Message != "Malformed gateway response") {
 				t.Fatalf("lost malformed response diagnosis: %+v", run.Error)
