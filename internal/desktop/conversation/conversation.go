@@ -97,8 +97,18 @@ func External(c *ui.Context) bool { return c.Modifiers()&ui.Cmd != 0 }
 // follow opens a link or a file path of session's content, and reports
 // whether the application took it (OpenLink).
 func (s *State) follow(c *ui.Context, session, link string) bool {
+	var scoped interface {
+		OpenLink(*ui.Context, string) bool
+	}
+	if l := s.lists[session]; l != nil {
+		scoped, _ = l.frame.actions.(interface {
+			OpenLink(*ui.Context, string) bool
+		})
+	}
 	switch {
-	case s.OpenLink != nil && s.OpenLink(c, session, link):
+	case scoped != nil && scoped.OpenLink(c, link):
+		return true
+	case scoped == nil && s.OpenLink != nil && s.OpenLink(c, session, link):
 		return true
 	case strings.HasPrefix(link, "#"):
 		// OnLink takes every link, so a heading link scrolls here.

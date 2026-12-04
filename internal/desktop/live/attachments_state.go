@@ -15,14 +15,15 @@ import (
 )
 
 type NativeFileActions struct {
-	LocalNode      protocol.NodeID
-	PickFiles      func(func([]string))
-	SaveFile       func(string, func(string))
-	OpenLocal      func(string)
-	CopyImage      func([]byte, string)
-	RevealLocal    func(string)
-	RenderDocument func(context.Context, protocol.ArtifactSummary, string, func([]byte, error))
-	DocumentView   func(*ui.Context, protocol.ArtifactSummary, string) bool
+	LocalNode       protocol.NodeID
+	PickFiles       func(func([]string))
+	SaveFile        func(string, func(string))
+	OpenLocal       func(string)
+	CopyImage       func([]byte, string)
+	RevealLocal     func(string)
+	RenderDocument  func(context.Context, protocol.ArtifactSummary, string, func([]byte, error))
+	DocumentView    func(*ui.Context, protocol.ArtifactSummary, string) bool
+	documentPreview func(*ui.Context, string, string, func() bool) bool
 }
 type attachmentRecord struct {
 	cancel            context.CancelFunc

@@ -421,6 +421,10 @@ func (r *Runtime) session(id string) (protocol.Session, bool) {
 }
 
 func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *composer.State) (*composer.Context, shell.ConversationActions) {
+	return r.conversationWithResources(c, cv, comp, nil)
+}
+
+func (r *Runtime) conversationWithResources(c *ui.Context, cv *viewmodel.Conversation, comp *composer.State, visible func() bool) (*composer.Context, shell.ConversationActions) {
 	if root := r.localRuntime(); unsentDraft(cv) && root.draftsShown != nil {
 		root.draftsShown[cv.ID] = true
 	}
@@ -432,7 +436,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		return &composer.Context{Readonly: !unsentDraft(cv), SendBlocked: true, LocationLocked: cv.Directory != nil || r.draftSubmitted(cv), Interactions: cv.Waiting, Queue: cv.Queue, Projects: r.composerProjects(), Hosts: r.composerHosts(c)},
 			&conversationActions{r: r, c: c, cv: cv, comp: comp}
 	} else if owner != r {
-		return owner.conversation(c, cv, comp)
+		return owner.conversationWithResources(c, cv, comp, visible)
 	}
 	if unsentDraft(cv) {
 		// Drafts have no conversation observation to clear an old Host's
@@ -440,6 +444,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 		cv.Session.Connection = conversation.Connected
 	}
 	cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
+	resources := r.captureConversationResources(cv, visible)
 	snapshot := r.snapshot()
 	var page protocol.ConversationPage
 	unsynced := false
@@ -480,7 +485,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 			r.projectConversationAssets(cv, state)
 			images := r.bindAttachmentSources(cv.ID, state.Snapshot.Page)
 			if page.Session == id && !state.Removed {
-				r.bindTranscriptEmbeds(cv, page, images)
+				r.bindTranscriptEmbeds(cv, page, images, resources)
 			} else if state.Removed || faultCode(state.Err) == protocol.ErrorCodePermissionDenied || faultCode(state.Err) == protocol.ErrorCodeNotFound {
 				r.releaseAttachmentImages(cv.ID)
 				r.App.Messages.CloseImages(cv.ID)
@@ -699,7 +704,7 @@ func (r *Runtime) conversation(c *ui.Context, cv *viewmodel.Conversation, comp *
 	r.projectPluginComposer(c, cv, comp, ctx)
 	r.projectContextMeter(cv, comp, config)
 	r.bindSkillReferences(cv, comp)
-	actions := &conversationActions{r: r, c: c, cv: cv, comp: comp}
+	actions := &conversationActions{r: r, c: c, cv: cv, comp: comp, resources: resources}
 	r.projectComposerModes(c, cv, comp, ctx)
 	r.projectComposerQueue(actions, ctx)
 	ctx.Prompts = r.conversationPrompts(c, cv, page, ctx)
@@ -1101,11 +1106,12 @@ func composerReference(ref protocol.ConversationReference) (composer.Reference, 
 }
 
 type conversationActions struct {
-	r       *Runtime
-	c       *ui.Context
-	cv      *viewmodel.Conversation
-	comp    *composer.State
-	created func(protocol.Session)
+	r         *Runtime
+	c         *ui.Context
+	cv        *viewmodel.Conversation
+	comp      *composer.State
+	created   func(protocol.Session)
+	resources *conversationResources
 	// restore is the submission a failed send offers to put back.
 	restore      *composer.Message
 	restoreDraft string // the composer's fingerprint when it was captured
@@ -1360,21 +1366,36 @@ func (x *conversationActions) Export(turn string, format conversation.ExportForm
 }
 func (x *conversationActions) OpenChild(id string) {
 	if x.owned() {
-		x.r.openLiveChild(x.cv, id)
+		x.r.openLiveChild(x.cv, id, x.resources)
 	}
 }
+func (x *conversationActions) resourceAvailable() bool {
+	return x.owned() && (x.resources == nil || x.resources.current())
+}
+
+func (x *conversationActions) OpenLink(c *ui.Context, link string) bool {
+	if strings.HasPrefix(strings.TrimSpace(link), "#") {
+		return false
+	}
+	if x.resources == nil {
+		kit.Toast(c, kit.Failed, i18n.T(c, "unavailable"))
+		return true
+	}
+	return x.r.localRuntime().openChatLinkFrom(c, x.cv.ID, link, x.resources)
+}
+
 func (x *conversationActions) OpenFile(file conversation.File) {
-	if x.owned() {
+	if x.resourceAvailable() {
 		x.r.openAttachmentFile(x, file)
 	}
 }
 func (x *conversationActions) FileAction(file conversation.File, action conversation.FileAction) {
-	if x.owned() {
+	if x.resourceAvailable() {
 		x.r.attachmentFileAction(x, file, action)
 	}
 }
 func (x *conversationActions) ImageAction(action kit.ImageAction, image conversation.Image) {
-	if x.owned() {
+	if x.resourceAvailable() {
 		x.r.attachmentImageAction(x, action, image)
 	}
 }

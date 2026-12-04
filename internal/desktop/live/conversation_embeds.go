@@ -44,7 +44,7 @@ func imageReference(dest string) (string, bool) {
 // Bind this frame's sources to the exact view and execution Node. The run's
 // captured worktree is independent of the session's mutable selection, and a
 // joined run's source is independent of the row displaying it.
-func (r *Runtime) bindTranscriptEmbeds(cv *viewmodel.Conversation, page protocol.ConversationPage, references map[string]conversation.Image) {
+func (r *Runtime) bindTranscriptEmbeds(cv *viewmodel.Conversation, page protocol.ConversationPage, references map[string]conversation.Image, sources ...*conversationResources) {
 	if r.attachments == nil {
 		return
 	}
@@ -78,7 +78,7 @@ func (r *Runtime) bindTranscriptEmbeds(cv *viewmodel.Conversation, page protocol
 		if !owned() {
 			return true
 		}
-		return r.openHistoricalReplyFile(c, id, trees[turn], link)
+		return r.openHistoricalReplyFile(c, id, trees[turn], link, sources...)
 	}
 }
 
@@ -96,9 +96,13 @@ func (r *Runtime) replyWorktreeRoot(worktree protocol.WorktreeID) string {
 // Historical files do not belong in the current worktree's editor. Give the
 // existing captured preview or external transfer the original source instead.
 // Never fall back to the current worktree if the producing run is unknown.
-func (r *Runtime) openHistoricalReplyFile(c *ui.Context, session protocol.SessionID, worktree protocol.WorktreeID, link string) bool {
+func (r *Runtime) openHistoricalReplyFile(c *ui.Context, session protocol.SessionID, worktree protocol.WorktreeID, link string, sources ...*conversationResources) bool {
 	if current, ok := r.session(session.String()); ok && worktree != (protocol.WorktreeID{}) && worktree == current.Worktree {
 		return false
+	}
+	if len(sources) != 0 && !sources[0].current() {
+		kit.Toast(c, kit.Failed, i18n.T(c, "files_open_failed"))
+		return true
 	}
 	root := r.replyWorktreeRoot(worktree)
 	target, ok := resolveFileLink(link, root)
@@ -113,7 +117,7 @@ func (r *Runtime) openHistoricalReplyFile(c *ui.Context, session protocol.Sessio
 	if conversation.External(c) {
 		r.openExternalAttachment(descriptor, false)
 	} else {
-		r.openCapturedFilePreview(session.String(), conversation.File{ID: replyFileID(worktree, target.path), Path: target.path}, descriptor)
+		r.openCapturedFilePreview(session.String(), conversation.File{ID: replyFileID(worktree, target.path), Path: target.path}, descriptor, sources...)
 	}
 	return true
 }

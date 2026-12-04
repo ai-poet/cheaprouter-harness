@@ -6,7 +6,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
@@ -14,6 +13,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // overviewLimit is how many asset groups one read of the overview asks for.
@@ -152,16 +152,17 @@ func (r *Runtime) sessionOverview(c *ui.Context, cv *viewmodel.Conversation) *co
 		read.loading = false
 	}
 	view.Load = func(more bool) { r.loadOverview(session.ID, read, more) }
-	view.OpenChild = func(id string) { r.openLiveChild(cv, id) }
+	resources := r.captureConversationResources(cv, nil)
+	view.OpenChild = func(id string) { r.openLiveChild(cv, id, resources) }
 	view.OpenSource = func(uri string) {
-		if !r.localRuntime().openChatLink(c, cv.ID, uri) && ui.SafeToOpen(uri) {
+		if !r.localRuntime().openChatLinkFrom(c, cv.ID, uri, resources) && ui.SafeToOpen(uri) {
 			c.OpenURL(uri)
 		}
 	}
 	view.OpenAsset = func(id string) {
 		for _, row := range rows {
 			if row.view.ID == id {
-				r.openOverviewAsset(session, row)
+				r.openOverviewAsset(session, row, resources)
 			}
 		}
 	}
@@ -301,7 +302,11 @@ func overviewAssets(groups []protocol.ConversationAssetsGroup) []overviewAsset {
 
 // openOverviewAsset opens pictures in the image viewer, other attachments,
 // documents and output files in the panel, and source files in Files.
-func (r *Runtime) openOverviewAsset(session protocol.Session, row overviewAsset) {
+func (r *Runtime) openOverviewAsset(session protocol.Session, row overviewAsset, sources ...*conversationResources) {
+	if len(sources) != 0 && !sources[0].current() {
+		r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "asset source is unavailable"))
+		return
+	}
 	id := "overview/" + row.view.ID
 	file := conversation.File{ID: id, Path: row.view.Name}
 	descriptor := attachmentDescriptor{session: session.ID, worktree: row.group.Worktree, name: row.view.Name}
@@ -325,8 +330,16 @@ func (r *Runtime) openOverviewAsset(session protocol.Session, row overviewAsset)
 	case "file":
 		value, _ := detail[protocol.ConversationAssetsTargetFilePayload](row.target.Data)
 		if row.group.Kind == protocol.ConversationAssetsKindResource && attachmentFileKind(value.Path, "") != conversation.ImageFile {
-			r.openWorkspaceFile(session.ID, row.group.Worktree, value.Path)
-			return
+			if len(sources) == 0 {
+				r.openWorkspaceFile(session.ID, row.group.Worktree, value.Path)
+				return
+			}
+			if row.group.Worktree == sources[0].worktree {
+				if !r.openConversationWorkspaceFile(sources[0], value.Path, 0) {
+					r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "asset workspace is unavailable"))
+				}
+				return
+			}
 		}
 		descriptor.path = value.Path
 	}
@@ -335,5 +348,5 @@ func (r *Runtime) openOverviewAsset(session protocol.Session, row overviewAsset)
 	}
 	file.Mime = descriptor.mime
 	r.attachments.files[attachmentKey(session.ID.String(), id)] = descriptor
-	r.openCapturedFilePreview(session.ID.String(), file, descriptor)
+	r.openCapturedFilePreview(session.ID.String(), file, descriptor, sources...)
 }

@@ -1307,8 +1307,12 @@ CrychicUI, chart variants use the conversation painter over limu, and math uses
 Untie. These render natively and keep source text on failure. File preview draws
 text, code, Markdown, notebooks and images; unsupported formats open in the system
 application. Conversation image assets open directly in the shared window image
-viewer without changing the detail panel. Transcript rows request thumbnails as
-the virtualized list builds them, through the owning conversation and Node.
+viewer without changing the detail panel, and the viewer closes when its source
+is no longer visible. File previews and browser tabs belong to the pane that
+opened them, even while that pane's strip is parked. A child transcript uses
+its containing panel without borrowing its parent's worktree. Transcript rows
+request thumbnails as the virtualized list builds them, through the owning
+conversation and Node.
 Reply Markdown uses the producing run's captured worktree, including joined
 runs displayed in one row. Workspace image caches distinguish identical paths
 in different worktrees. Historical files outside the current worktree use a

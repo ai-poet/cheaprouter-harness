@@ -7,12 +7,12 @@ import (
 	"path"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (p *workspaceProject) cancelFileSearch() {
@@ -76,6 +76,10 @@ func (p *workspaceProject) openFileAt(relative string, line int) {
 	p.showItem(panel.Files, relative)
 }
 func (p *workspaceProject) openFileKind(relative string) bool {
+	return p.openFileKindFrom(relative)
+}
+
+func (p *workspaceProject) openFileKindFrom(relative string, sources ...*conversationResources) bool {
 	media := mime.TypeByExtension(strings.ToLower(path.Ext(relative)))
 	kind := attachmentFileKind(relative, media)
 	if strings.EqualFold(path.Ext(relative), ".ipynb") || kind == conversation.TextFile || kind == conversation.CodeFile || kind == conversation.MarkdownFile {
@@ -88,6 +92,6 @@ func (p *workspaceProject) openFileKind(relative string) bool {
 	if source, ok := p.files[relative]; ok {
 		descriptor.revision = source.Revision
 	}
-	p.runtime.openCapturedFilePreview(p.session.String(), conversation.File{ID: relative, Path: relative, Kind: kind}, descriptor)
+	p.runtime.openCapturedFilePreview(p.session.String(), conversation.File{ID: relative, Path: relative, Kind: kind}, descriptor, sources...)
 	return true
 }

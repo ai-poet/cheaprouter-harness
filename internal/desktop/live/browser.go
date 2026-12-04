@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -17,6 +15,8 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // browserState is the window's browser: one WebView per panel browser tab,
@@ -76,6 +76,7 @@ func (r *Runtime) SetWebViewWindow(window *mygo.Window) {
 	if r.attachments != nil && r.attachments.native.DocumentView == nil {
 		actions := r.attachments.native
 		actions.DocumentView = r.documentView
+		actions.documentPreview = r.documentViewFor
 		r.SetNativeFileActions(actions)
 	}
 	r.wake()
@@ -222,17 +223,12 @@ const browserPopupTabs = 8
 // tab once the conversation has browserPopupTabs. Main thread only.
 func (r *Runtime) browserPopup(source *browserTab, address string, gesture bool) *browserTab {
 	origin := panel.Tab{Kind: panel.Browser, ID: strconv.FormatUint(source.id, 10)}
-	if !browserAddress(address) || r.browser.tabs[origin.ID] != source || !r.App.HasPanelTab(origin) {
+	host := r.App.PanelHostOf(origin)
+	if !browserAddress(address) || r.browser.tabs[origin.ID] != source || host == (shell.PanelHost{}) {
 		return nil
 	}
 	shown := slices.Contains(r.App.Panel.Tabs, origin)
-	siblings := r.App.Panel.Tabs
-	if !shown {
-		siblings = r.App.ConversationTabs(source.conversation)
-		if !slices.Contains(siblings, origin) {
-			return nil
-		}
-	}
+	siblings := r.App.PanelHostTabs(host)
 	if !gesture {
 		pages := 0
 		for _, sibling := range siblings {
@@ -248,7 +244,7 @@ func (r *Runtime) browserPopup(source *browserTab, address string, gesture bool)
 	tab := r.browserTabFor(open.ID)
 	tab.node, tab.conversation, tab.background = source.node, source.conversation, source.background
 	if !shown {
-		r.App.MovePanelTab(open, source.conversation)
+		r.App.MoveTabToPanelHost(open, host)
 	}
 	return tab
 }
@@ -385,6 +381,9 @@ func (r *Runtime) browserNavigate(id, address string) {
 	}
 	// The WebView is made before the next frame builds, not inside this one.
 	r.enqueue(func(*ui.Context) {
+		if !r.App.HasPanelTab(panel.Tab{Kind: panel.Browser, ID: id}) {
+			return
+		}
 		if tab := r.browserTabFor(id); tab != nil {
 			// A page that cannot be made is the tab's failed state, which
 			// its body shows: no toast repeats it.
@@ -464,10 +463,11 @@ func (r *Runtime) browserStep(id string, step int) {
 // browserReveal shows a tab the agent brought forward, when its conversation
 // is the one on screen.
 func (r *Runtime) browserReveal(tab *browserTab) {
-	if r.App.Sidebar.Selected != tab.conversation {
+	open := panel.Tab{Kind: panel.Browser, ID: strconv.FormatUint(tab.id, 10)}
+	if !slices.Contains(r.App.Panel.Tabs, open) {
 		return
 	}
-	r.App.Panel.Show(panel.Tab{Kind: panel.Browser, ID: strconv.FormatUint(tab.id, 10)})
+	r.App.Panel.Show(open)
 	if r.App.Page == shell.ConversationPage {
 		r.App.PanelOpen = true
 	}
