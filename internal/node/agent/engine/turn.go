@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -409,7 +408,7 @@ func (r *Runtime) turn(x *execution) error {
 			return err
 		}
 	}
-	guides, err := prompt.CaptureGuides(x.ctx, inv.Worktree.Path, nil)
+	guides, err := prompt.CaptureGuides(x.ctx, inv.Worktree.Path, nil, state.Context.Guides)
 	if err != nil {
 		return err
 	}
@@ -423,13 +422,7 @@ func (r *Runtime) turn(x *execution) error {
 		initial = append(initial, record)
 	}
 	if inv.Run.Kind != protocol.ConversationRunKindCompaction {
-		current := canonical.Context{Policy: &policy, Personal: &personal, Guides: maps.Clone(state.Context.Guides)}
-		if current.Guides == nil {
-			current.Guides = map[string]canonical.Guide{}
-		}
-		for key, guide := range guides {
-			current.Guides[key] = guide
-		}
+		current := canonical.Context{Policy: &policy, Personal: &personal, Guides: guides}
 		if err := validateInstructionContext(binding, current, inv.Session.Delegation != nil); err != nil {
 			return err
 		}
