@@ -382,6 +382,14 @@ func (x *conversationActions) adoptCreation(before string, session protocol.Sess
 	}
 	x.r.browserAdopt(before, session.ID.String())
 	x.cv.ID = session.ID.String()
+	if x.r.teams != nil {
+		if draftState, ok := x.r.teams.composers[before]; ok {
+			delete(x.r.teams.composers, before)
+			draftState.revision = session.Revision
+			draftState.observed = composerTeamKey(x.comp)
+			x.r.teams.composers[x.cv.ID] = draftState
+		}
+	}
 	x.r.composerInitialized[x.cv.ID] = true
 	x.r.composerRevisions[x.cv.ID] = session.Revision
 	x.r.composerBases[x.comp] = session.Config

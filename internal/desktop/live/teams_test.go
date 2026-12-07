@@ -9,6 +9,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
@@ -502,4 +503,96 @@ func TestTeamsProjection(t *testing.T) {
 			t.Fatal("explicit null delegation made a main session readonly")
 		}
 	})
+}
+
+func TestNewDraftDefaultsToSingleModelAndRestoresOnTeamSwitch(t *testing.T) {
+	node, provider := protocol.NodeID{1}, protocol.ProviderID{2}
+	teamID, roleID := protocol.TeamID{3}, protocol.RoleID{4}
+	singleID := modelKey(provider, "claude-sonnet-5-5")
+	teamLeadID := modelKey(provider, "claude-opus-5-5")
+
+	snapshot := protocol.DefaultSnapshot()
+	snapshot.Node = node
+	snapshot.Providers = []protocol.ConversationProvider{{
+		ID:      provider,
+		Name:    "Anthropic",
+		Enabled: true,
+		Models: []protocol.ConversationModel{
+			{ID: "claude-sonnet-5-5", Reasoning: true, Efforts: []protocol.Effort{{Kind: "low"}, {Kind: "high"}}, DefaultEffort: protocol.Effort{Kind: "low"}},
+			{ID: "claude-opus-5-5", Reasoning: true, Efforts: []protocol.Effort{{Kind: "low"}, {Kind: "high"}}, DefaultEffort: protocol.Effort{Kind: "high"}},
+		},
+	}}
+	role := protocol.DefaultRoleProfile()
+	role.ID, role.Name = roleID, "Lead Engineer"
+	snapshot.Roles = []protocol.RoleProfile{role}
+	team := protocol.DefaultTeamProfile()
+	team.ID, team.Name, team.Members, team.Lead = teamID, "Product Team", []protocol.RoleID{roleID}, &roleID
+	team.Model = &protocol.RoleModel{Provider: provider, Model: "claude-opus-5-5", Effort: &protocol.Effort{Kind: "high"}}
+	snapshot.Teams = []protocol.TeamProfile{team}
+
+	controller := client.New(&conversationTestTransport{snapshot: snapshot})
+	if err := controller.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+
+	prefs := &preferences.Store{Data: preferences.Default()}
+	prefs.Data.Composer = &preferences.Composer{
+		Team: teamID.String(),
+		Model: &preferences.Model{
+			Source:   node,
+			Provider: provider,
+			Model:    "claude-opus-5-5",
+			Effort:   protocol.Effort{Kind: "high"},
+		},
+		SingleModel: &preferences.Model{
+			Source:   node,
+			Provider: provider,
+			Model:    "claude-sonnet-5-5",
+			Effort:   protocol.Effort{Kind: "high"},
+		},
+	}
+
+	r := &Runtime{
+		controller:          controller,
+		ctx:                 t.Context(),
+		Preferences:         prefs,
+		teams:               newTeamState(),
+		composerInitialized: map[string]bool{},
+		composerRevisions:   map[string]uint64{},
+		composerObserved:    map[string]string{},
+		composerSaving:      map[string]bool{},
+		composerBases:       map[*composer.State]protocol.SessionConfig{},
+	}
+
+	cv := &viewmodel.Conversation{ID: "draft/new", Node: node.String()}
+	comp := composer.New(singleID)
+	comp.Effort = 1
+	ctx := &composer.Context{Models: []composer.Model{
+		{ID: singleID, Name: "Claude Sonnet 5.5", Reasoning: true, Efforts: []string{"low", "high"}, DefaultEffort: "low"},
+		{ID: teamLeadID, Name: "Claude Opus 5.5", Reasoning: true, Efforts: []string{"low", "high"}, DefaultEffort: "high"},
+	}}
+
+	r.projectTeamComposer(cv, comp, ctx, "en")
+	if comp.Team != "" {
+		t.Fatalf("new draft jumped to team %q instead of starting in single-model mode", comp.Team)
+	}
+	if len(ctx.Teams) < 2 || ctx.Teams[1].Lead != "Lead Engineer" {
+		t.Fatalf("team catalog missing Lead summary: %+v", ctx.Teams)
+	}
+
+	// Switching to a team with a lead model changes the active draft model;
+	// switching back to single model restores the previous single-model choice.
+	if !comp.SelectTeam(teamID.String()) {
+		t.Fatal("failed to select team")
+	}
+	if comp.Team != teamID.String() || comp.Model != teamLeadID {
+		t.Fatalf("selecting team left team=%q model=%q", comp.Team, comp.Model)
+	}
+	if !comp.SelectTeam("") {
+		t.Fatal("failed to switch back to single model")
+	}
+	if comp.Team != "" || comp.Model != singleID || comp.Effort != 1 {
+		t.Fatalf("switching back to single model did not restore choice: team=%q model=%q effort=%v", comp.Team, comp.Model, comp.Effort)
+	}
 }

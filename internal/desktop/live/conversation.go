@@ -532,8 +532,13 @@ func (r *Runtime) conversationWithResources(c *ui.Context, cv *viewmodel.Convers
 					return false
 				}
 				applied := false
-				if m := saved.Model; m != nil && (m.Source == snapshot.Node || r.forwards(m.Provider) && m.Source == r.parent.controller.Target()) {
-					applied = applySaved(m.Provider, m.Model, m.Effort, m.Features)
+				for _, m := range []*preferences.Model{saved.SingleModel, saved.Model} {
+					if m != nil && (m.Source == snapshot.Node || r.forwards(m.Provider) && m.Source == r.parent.controller.Target()) {
+						if applySaved(m.Provider, m.Model, m.Effort, m.Features) {
+							applied = true
+							break
+						}
+					}
 				}
 				if !applied {
 					for _, recent := range saved.RecentModels() {

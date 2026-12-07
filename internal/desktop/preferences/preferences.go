@@ -62,9 +62,8 @@ type Composer struct {
 	Recent      []RecentModel       `json:"recent,omitempty"`
 	Mode        protocol.WorkMode   `json:"mode"`
 	Permission  protocol.Permission `json:"permission"`
-	// Team is the team the last message was sent with, "" for one model:
-	// a new conversation starts as the last one did, and a new profile
-	// with one model.
+	// Team is retained for preference round trips; new conversations start
+	// in single-model mode by default.
 	Team string `json:"team,omitempty"`
 }
 type RecentModel struct {
