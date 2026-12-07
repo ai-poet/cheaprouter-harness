@@ -10,15 +10,18 @@ import (
 	"strings"
 	"unicode"
 
-	git "github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/storage/filesystem"
 )
 
 func (node *Node) prepare(ctx context.Context, command protocol.Command) (store.PreparedPaths, error) {
 	if draft, ok := command.Data.(*protocol.ProjectsDraft); ok && command.Kind == "create_project" && draft.Source.Kind == "clone" {
+		if node.projectRoot != "" {
+			return store.PreparedPaths{}, &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "only local project registration is allowed with a project root"}
+		}
 		if err := store.ValidateProjectDraft(*draft); err != nil {
 			return store.PreparedPaths{}, err
 		}
@@ -29,6 +32,13 @@ func (node *Node) prepare(ctx context.Context, command protocol.Command) (store.
 	prepared, err := store.PreparePaths(command)
 	if err != nil {
 		return prepared, err
+	}
+	if prepared.Path != "" && node.projectRoot != "" {
+		// Also check an unchanged path: it may now point at a different directory.
+		prepared.Path, err = node.boundedProjectPath(prepared.Path)
+		if err != nil {
+			return prepared, err
+		}
 	}
 	var project protocol.ProjectID
 	switch input := command.Data.(type) {
@@ -59,16 +69,76 @@ func (node *Node) prepare(ctx context.Context, command protocol.Command) (store.
 		return prepared, err
 	}
 	if command.Kind == "register_worktree" {
+		root, err = node.boundedProjectPath(root)
+		if err != nil {
+			return prepared, err
+		}
 		return prepared, verifyGitMembership(ctx, root, prepared.Path)
 	}
 	for _, tree := range trees {
 		if tree.Project != nil && *tree.Project == project && !tree.Main {
-			if err := verifyGitMembership(ctx, prepared.Path, tree.Path); err != nil {
+			path, err := node.boundedProjectPath(tree.Path)
+			if err != nil {
+				return prepared, err
+			}
+			if err := verifyGitMembership(ctx, prepared.Path, path); err != nil {
 				return prepared, err
 			}
 		}
 	}
 	return prepared, nil
+}
+
+func projectPathDenied() *protocol.Fault {
+	return &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "path is outside the project root"}
+}
+
+func (node *Node) boundedProjectPath(path string) (string, error) {
+	if node.projectRoot == "" {
+		return path, nil
+	}
+	canonical, err := store.WorkspaceDirectory(path)
+	if err != nil {
+		return "", err
+	}
+	if !withinWorkspace(canonical, node.projectRoot) {
+		return "", projectPathDenied()
+	}
+	return canonical, nil
+}
+
+// boundedProjectFile resolves existing links, including links in ancestors of
+// a new target. Broken links are not treated as missing files.
+func (node *Node) boundedProjectFile(path string) (string, error) {
+	if node.projectRoot == "" {
+		return path, nil
+	}
+	if !filepath.IsAbs(path) {
+		return "", projectPathDenied()
+	}
+	current, missing := filepath.Clean(path), ""
+	for {
+		canonical, err := filepath.EvalSymlinks(current)
+		if err == nil {
+			canonical = filepath.Join(canonical, missing)
+			if !withinWorkspace(canonical, node.projectRoot) {
+				return "", projectPathDenied()
+			}
+			return canonical, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", projectPathDenied()
+		}
+		if _, err := os.Lstat(current); !errors.Is(err, os.ErrNotExist) {
+			return "", projectPathDenied()
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return "", projectPathDenied()
+		}
+		missing = filepath.Join(filepath.Base(current), missing)
+		current = parent
+	}
 }
 
 // go-git opens linked worktrees; retained roots reject replaced acquisition paths.

@@ -8,6 +8,8 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
@@ -62,18 +64,37 @@ func childTitle(page *protocol.ConversationPage, child protocol.ConversationChil
 	return i18n.In(locale, "chat_child")
 }
 
-func (r *Runtime) openLiveChild(parent *viewmodel.Conversation, id string) {
+func (r *Runtime) openLiveChild(parent *viewmodel.Conversation, id string, sources ...*conversationResources) {
+	var source *conversationResources
+	if len(sources) > 0 {
+		source = sources[0]
+	}
+	if source == nil {
+		source = r.captureConversationResources(parent, nil)
+	}
+	if !source.current() || source.host == (shell.PanelHost{}) {
+		r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "child conversation panel is unavailable"))
+		return
+	}
 	parentID, err := protocol.ParseSessionID(parent.ID)
 	if err != nil {
+		r.openDraftOn(parent.Node)
 		return
 	}
 	child, session, ok := r.childSession(parentID, id)
 	if !ok {
-		r.enqueue(func(c *ui.Context) { kit.Toast(c, kit.Failed, i18n.T(c, "chat_child_unavailable")) })
+		r.openDraftOn(parent.Node)
 		return
 	}
 	r.executeScoped("child-tab/"+id, protocol.Command{Kind: "read_session", Data: protocol.CommandReadSessionPayload{Session: session.ID}}, func(c *ui.Context, out protocol.Output, err error) {
+		if !source.current() {
+			return
+		}
 		if err != nil {
+			if faultCode(err) == protocol.ErrorCodeNotFound {
+				r.openDraftOn(parent.Node)
+				return
+			}
 			r.reportKeys(c, err, "chat_child_unavailable", "chat_child_unavailable", "chat_child_unavailable")
 			return
 		}
@@ -88,7 +109,7 @@ func (r *Runtime) openLiveChild(parent *viewmodel.Conversation, id string) {
 		if state, ready := r.controller.Conversation(parentID); ready {
 			page = &state.Snapshot.Page
 		}
-		r.App.Panel.ShowChild(id, childTitle(page, child, c.Locale()))
+		r.App.OpenScopedPanel(source.host, func(p *panel.State) { p.ShowChild(id, childTitle(page, child, c.Locale())) })
 	})
 }
 

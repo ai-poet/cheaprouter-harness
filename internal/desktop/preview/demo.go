@@ -10,6 +10,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	cv "github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"go.yaml.in/yaml/v3"
 )
@@ -128,6 +129,7 @@ func DemoModels() []Model {
 func DemoComposer(d *Data, c *Conversation, worktree string) *composer.Context {
 	ctx := Composer(d, c, worktree)
 	ctx.Families, ctx.Teams = DemoFamilies, nil
+	ctx.LocationLocked = c.Directory != nil
 	if c.Session.ReadOnly {
 		// A subagent's session has no composer, only its queue's tray.
 		ctx.Readonly, ctx.Child = true, true
@@ -249,7 +251,12 @@ func Demo(locale, host string) *Data {
 	d.Projects[0].Icon, d.Projects[0].Color = "server", "teal"
 	d.Projects[1].Icon, d.Projects[1].Color = "analytics", "violet"
 	d.Projects[2].Icon, d.Projects[2].Color = "writing", "amber"
-	d.Unassigned = []*Conversation{b.handbook(), b.hashing(), b.staging(), b.releaseNotes(), b.translate(), b.waitingForController()}
+	guide := b.fieldGuide()
+	d.Directory = []viewmodel.DirectoryContact{guide}
+	d.Unassigned = []*Conversation{
+		b.handbook(), b.hashing(), b.staging(), b.releaseNotes(), b.translate(), b.waitingForController(),
+		b.gardenChecklist(guide), b.gardenKickoff(guide), b.gardenReview(), NewDemoBotDraft(guide, "draft/field-guide"),
+	}
 	DemoReplies(d, locale)
 	return d
 }

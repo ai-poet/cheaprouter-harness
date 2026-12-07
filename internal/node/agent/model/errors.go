@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	anthropicsdk "github.com/anthropics/anthropic-sdk-go"
+	"github.com/openai/openai-go/v3/packages/ssestream"
 )
 
 type FailureKind string
@@ -54,10 +57,9 @@ type Failure struct {
 	streamIdle     time.Duration
 	// A transport EOF can recover; other invalid responses remain permanent.
 	truncated bool
-	// forbidden marks an Authentication failure the provider refused with
-	// HTTP 403 rather than a rejected key. Relay gateways that pool upstream
-	// accounts answer 403 while they rotate to another account, so it uses
-	// the shared retry policy; a rejected key only gets the HTTP resend.
+	// forbidden marks a 403-like refusal rather than a rejected key.
+	// Relay gateways can rotate upstream accounts on retry, so this uses
+	// the shared retry policy even when the refusal arrives in a stream.
 	forbidden          bool
 	concurrencyLimited bool
 }
@@ -234,7 +236,11 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 		}
 		invalidKey := anyCode(codes, invalidKeyCodes...)
 		message := ""
-		for _, path := range [][]string{{"error", "message"}, {"response", "error", "message"}, {"message"}, {"detail"}} {
+		if body == nil {
+			// A JSON string can be the entire upstream diagnostic.
+			_ = json.Unmarshal(provider.ResponseBody, &message)
+		}
+		for _, path := range [][]string{{"error", "message"}, {"response", "error", "message"}, {"message"}, {"detail"}, {"error"}, {"response", "error"}} {
 			if value := jsonString(body, path...); value != "" {
 				message = value
 				break
@@ -242,6 +248,12 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 		}
 		for _, path := range [][]string{{"error", "reason"}, {"response", "error", "reason"}, {"reason"}} {
 			usageMissing = usageMissing || containsCode(jsonString(body, path...), "upstream_usage_missing")
+		}
+		diagnostic := strings.ToLower(message)
+		if body == nil && !json.Valid(provider.ResponseBody) {
+			// Plain text is itself the diagnostic. Structured responses can
+			// carry unrelated request text outside the diagnostic fields.
+			diagnostic = strings.ToLower(string(provider.ResponseBody))
 		}
 		usageMissing = (status == 0 || status >= 200 && status <= 299) && (usageMissing || strings.HasPrefix(message, `error: code=502 reason="UPSTREAM_USAGE_MISSING" message="`))
 		if len(provider.ResponseBody) > 0 {
@@ -261,17 +273,31 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			// account of why the stream broke.
 			f.Message += ": " + cause
 		}
-		lower := strings.ToLower(string(provider.ResponseBody))
-		concurrencyLimit := anyCode(codes, concurrencyLimitCodes...) ||
-			concurrencyLimitMessage(message) || concurrencyLimitMessage(string(provider.ResponseBody))
+		quotaExceeded := anyCode(codes, quotaCodes...) || strings.Contains(diagnostic, "all available accounts exhausted")
+		concurrencyLimit := anyCode(codes, concurrencyLimitCodes...) || concurrencyLimitMessage(diagnostic)
+		var streamKind FailureKind
+		var streamForbidden bool
+		streamError := status >= 200 && status <= 299 && isStreamErrorEvent(body, provider.Cause)
+		if streamError {
+			streamKind, streamForbidden = classifyStreamRejection(codes, diagnostic, quotaExceeded, concurrencyLimit)
+		}
+		upstreamRateLimit := false
+		if status == http.StatusServiceUnavailable {
+			rateDiagnostic := diagnostic
+			if len(provider.ResponseBody) == 0 {
+				rateDiagnostic = strings.ToLower(provider.Message)
+			}
+			upstreamRateLimit = strings.Contains(rateDiagnostic, "upstream rate limit exceeded")
+		}
 		switch {
 		case status >= 300 && status <= 399:
 			f.Kind = InvalidRequest
-		case overflow || strings.Contains(lower, "maximum context length") ||
-			strings.Contains(strings.ToLower(message), "input exceeds the context window"):
+		case overflow || contextOverflowMessage(diagnostic):
 			f.Kind = ContextOverflow
-		case !invalidKey && (status == 402 || anyCode(codes, "insufficient_quota", "credits_exhausted", "billing_not_active", "quota_exceeded", "billing_hard_limit_reached", "insufficient_balance", "insufficient_credits", "payment_required") ||
-			strings.Contains(lower, "all available accounts exhausted")):
+		case streamKind != "":
+			f.Kind, f.forbidden = streamKind, streamForbidden
+			f.concurrencyLimited = streamKind == RateLimited && concurrencyLimit
+		case !invalidKey && (status == 402 || quotaExceeded):
 			// A declared balance code is checked before the authentication
 			// rule, since gateways send it with 403. A refusal stated only in
 			// prose stays a 403 and is shown with the provider's own message.
@@ -280,7 +306,7 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			f.Kind = Authentication
 			// A 403 that names a credential failure is not an account rotation.
 			f.forbidden = status == 403 && !invalidKey && !anyCode(codes, "authentication_error", "unauthorized", "AccessDeniedException")
-		case status == 429 || anyCode(codes, rateLimitCodes...) || concurrencyLimit:
+		case status == 429 || anyCode(codes, rateLimitCodes...) || concurrencyLimit || upstreamRateLimit:
 			f.Kind = RateLimited
 			f.concurrencyLimited = concurrencyLimit
 		// Bedrock reports stream exceptions by type after a 200 response.
@@ -297,6 +323,8 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			f.Kind = InvalidResponse
 		case http2Interrupted(err) || errors.As(provider.Cause, &network) || errors.Is(provider.Cause, context.DeadlineExceeded):
 			f.Kind = Network
+		case streamError && anyCode(codes, "upstream_error"):
+			f.Kind, f.forbidden = Authentication, true
 		default:
 			f.Kind = InvalidResponse
 		}
@@ -322,7 +350,59 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 	return f
 }
 
+// The SDKs either deliver the error envelope or stop iteration on the SSE
+// event itself. A successful HTTP status alone is not evidence of a rejection.
+func isStreamErrorEvent(body map[string]any, cause error) bool {
+	if containsCode(jsonString(body, "type"), "error", "response.failed") {
+		return true
+	}
+	if _, ok := errors.AsType[*ssestream.StreamError](cause); ok {
+		return true
+	}
+	// Anthropic's SSE decoder reports event:error as an API error whose
+	// status is the original (successful) HTTP status.
+	apiError, ok := errors.AsType[*anthropicsdk.Error](cause)
+	return ok && apiError.StatusCode >= 200 && apiError.StatusCode <= 299
+}
+
+func classifyStreamRejection(codes []string, diagnostic string, quotaExceeded, concurrencyLimit bool) (kind FailureKind, forbidden bool) {
+	// Specific codes win over prose. Classify handles a generic upstream_error
+	// only if neither the event nor the existing provider rules diagnose it.
+	switch {
+	case anyCode(codes, invalidKeyCodes...) || anyCode(codes, "401", "unauthorized", "authentication", "authentication_error"):
+		return Authentication, false
+	case quotaExceeded || anyCode(codes, "402", "quota", "billing_error"):
+		return Quota, false
+	case anyCode(codes, rateLimitCodes...) || anyCode(codes, "429", "rate_limit"):
+		return RateLimited, false
+	case anyCode(codes, "400", "invalid_request", "invalid_request_error", "bad_request"):
+		return InvalidRequest, false
+	case anyCode(codes, "403", "forbidden", "forbidden_error", "permission", "permission_error", "permission_denied"):
+		return Authentication, true
+	}
+	switch {
+	case streamUnauthorizedMessage.MatchString(diagnostic):
+		return Authentication, false
+	case streamRateLimitMessage.MatchString(diagnostic) || concurrencyLimit:
+		return RateLimited, false
+	case streamQuotaMessage.MatchString(diagnostic):
+		return Quota, false
+	case streamForbiddenMessage.MatchString(strings.TrimSpace(diagnostic)):
+		return Authentication, true
+	default:
+		return "", false
+	}
+}
+
 var (
+	streamUnauthorizedMessage = regexp.MustCompile(`\b(?:unauthorized|invalid[ _]api[ _]key|authentication)\b`)
+	streamRateLimitMessage    = regexp.MustCompile(`\b(?:rate[ _]limit(?:ed)?|too many requests)\b`)
+	streamQuotaMessage        = regexp.MustCompile(`\b(?:insufficient[ _](?:balance|quota|credits)|quota (?:exceeded|exhausted)|out of quota)\b`)
+	streamForbiddenMessage    = regexp.MustCompile(`^(?:403[: ]+)?forbidden\b|^(?:banned|blocked)[.!]?$|\b(?:account|access|credential|api key) (?:(?:is|was|has been) )?(?:forbidden|banned|blocked)\b`)
+	quotaCodes                = []string{
+		"insufficient_quota", "credits_exhausted", "billing_not_active", "quota_exceeded",
+		"billing_hard_limit_reached", "insufficient_balance", "insufficient_credits", "payment_required",
+	}
 	concurrencyLimitCodes = []string{
 		"concurrency_limit_exceeded",
 		"concurrent_limit_exceeded",
@@ -369,6 +449,13 @@ func anyCode(values []string, codes ...string) bool {
 
 func contextOverflowCode(code string) bool {
 	return containsCode(code, "context_length_exceeded", "context_window_exceeded", "prompt_too_long", "request_too_large")
+}
+
+func contextOverflowMessage(message string) bool {
+	text := strings.ToLower(message)
+	return contextOverflowCode(strings.TrimSpace(text)) || strings.Contains(text, "context_length_exceeded") ||
+		strings.Contains(text, "maximum context length") || strings.Contains(text, "input exceeds the context window") ||
+		strings.Contains(text, "context window exhausted")
 }
 
 func isTCPDialTimeout(err error) bool {

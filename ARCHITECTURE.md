@@ -53,6 +53,8 @@ explicitly replayable forward can repeat the create with the same request ID.
 An ordinary draft keeps its creation receipt when a host binding is replaced.
 Recovery through the replacement can open the session but leaves the turn
 unsent in the composer.
+When explicit navigation cannot find a session on the requested Node, Desktop
+opens an editable draft on that Node and preserves any existing draft input.
 Link authenticates peers and transports requests and observations. Client reduces
 those observations into ordered controller state. MyGo and Flutter own view state.
 The initiating controller's Node is the resource entry. Its directory combines
@@ -148,6 +150,11 @@ identity below the target is project → worktree → session or terminal.
 Navigation does not change that scope. File and Git operations retain their
 captured worktree; plugin surfaces retain their Node and resource
 identity. Registered projects remain at their original filesystem paths.
+When a Node sets a project root, it resolves filesystem links and confines
+project registration, workspace files, browsing and local project media to that
+directory. Approved external file access may still cross worktrees inside the
+root; without a root, its existing behavior is unchanged. This setting does
+not replace process isolation or relocate Node-owned scratch workspaces.
 
 Machine paths carry their owner as `HostPath{node, path}`. Caching configuration
 does not move its files to another execution Node. Legacy locations remain
@@ -183,7 +190,9 @@ Node authenticates callers before every command family, direct subscription and
 byte stream; typed resource identifiers are checked centrally and unknown commands
 fail closed. Snapshots, catalogs and batch events contain only accessible
 resources. Node event streams retain a cursor watermark, not prefiltered pages.
-Each delivery reads its row and current audience in the same snapshot. Historical
+An explicit resume reads the complete bounded range through the current head
+in one delivery snapshot; an unusable range falls back to a fresh projection.
+Live delivery reads one row and its current audience in the same snapshot. Historical
 audiences retain deletion scope; hidden rows advance the cursor without payload,
 and visibility changes invalidate projections. Open streams recheck current access.
 
@@ -194,9 +203,10 @@ session to an external object without granting resource access. Defaults initial
 new sessions; revision-checked commands change existing configuration. A turn
 captures its model or team, configuration, permissions and referenced revisions.
 Editing a task's original input updates the visible history and admits its
-replacement turn in the same session atomically. Consumed guidance belongs to
-its recipient task and cannot be replaced independently. Original records remain
-stored. Explicit forks and rewind backups copy history into a separate session.
+replacement turn in the same session atomically. Notice turns cannot be edited.
+Consumed guidance belongs to its recipient task and cannot be replaced
+independently. Original records remain stored. Explicit forks and rewind backups
+copy history into a separate session.
 History boundaries follow recorded execution order and retain consumed guidance
 with its recipient turn. Queue admission order remains the public history-head
 concurrency token; it does not determine which messages a history action retains.
@@ -224,6 +234,14 @@ and invalidation. Cached records are never published onward as another
 controller's source. Composite exports, including package settings references,
 retain their own monotonic export revision rather than reusing a connection's
 business revision for changing content. This leaves connection edit CAS intact.
+
+Teams store an ordered Bot roster, an optional Lead, and provider-qualified
+member model overrides in the existing configuration catalog. A team addressed
+in a parent turn contributes a frozen roster to that turn only; it does not
+change the session's selection or the parent's model. The runtime records one
+foreground delegation call per member and uses the existing child scheduler,
+permission boundaries, step limits, and result collection. Team dispatch does
+not start a group conversation or install a coordination workflow.
 
 Remote session creation forwards frozen provider and role metadata under the
 original request identity. The executor resolves their controller cache and
@@ -291,6 +309,11 @@ windows below 8,192 tokens do not establish a capacity. An unknown context
 uses an internal budget estimate, but the conversation meter does not display
 it as a known denominator. Recorded measurements retain their captured limit.
 
+The Node resolves image input before capturing a turn. User capability tags and
+explicit discovery take precedence over the channel catalog. A catalog alias can
+resolve through its canonical model, but missing or conflicting metadata does not
+block image input on a route that can carry it.
+
 Sign-in and renewal run on the controller. Execution hosts receive static keys
 and the current runtime credentials needed for their captured operations, with
 the original account identity, generation and real expiry. Refresh tokens, OAuth
@@ -298,7 +321,9 @@ client secrets, private registrations and other renewal material remain at the
 source. Declared runtime header and connector slots cannot expose those fields.
 Machine-bound CLI credentials stay on their own Node. The implementation stores
 secrets as plaintext in private profile databases; it has no encrypted vault or
-OS keychain. Public projections and diagnostics exclude secret values.
+OS keychain. Public projections, durable command outcomes and diagnostics exclude
+connector secret values. The direct local owner's Connector settings read can
+return saved secret fields for masked editing, but never OAuth grants.
 
 Renewable grants with a known issue time are due at
 `issued_at + (expires_at - issued_at) / 4`, respecting any provider-declared
@@ -421,8 +446,10 @@ Command output is bounded both per stream and across the Node.
 The current Link protocol is version 2. The Agent Plugins manifest and Sailry
 extension contract remain version 1; they are separate version boundaries.
 Desktop, Host and Mobile peers must support the same Link protocol. Compatibility
-compares protocol numbers, not product version strings. The hand-maintained
-decoder distinguishes the source and purpose of input:
+compares protocol numbers, not product version strings. Desktop publishes its
+packaged product version before starting Node, and Link endpoints capture their
+advertised version at bind time. Unpackaged builds use the compiled default.
+The hand-maintained decoder distinguishes the source and purpose of input:
 
 | Input | Unknown object members | Unknown enum values or union variants |
 | --- | --- | --- |
@@ -450,6 +477,83 @@ selected, converted or removed. Legacy plugin records stay
 preserved when the normal schema update adds per-user configuration tables;
 initialization runs once with those tables so later restarts do not resurrect
 removed configuration.
+
+Bot notes and private skills in Node storage belong to the owner of the
+canonical role, not to its conversation or team. A directory hint on a wire
+request is not a Node-verified directory binding. The model invocation's
+executing Bot context comes from a named delegation or the matching frozen
+role of a verified Bot directory discussion. A roster or an unverified
+association cannot grant that context. Only that Bot's active, non-plugin turn can use
+its private memory tools. The authenticated owner can edit the same notebook
+from Bot settings. Saves and restores compare the notebook revision; restore
+consumes the previous text and advances the revision without deleting the row.
+Save bodies are digested in the request ledger. Mutation receipts and canonical
+tool history contain metadata, not notebook text; tool reads materialize the
+text only in the live turn's model input, not on resident agent transports.
+Team templates install an ordered roster and reuse existing Bots by key in
+the current user's catalog. New template installs record the bundled template
+key on each newly created profile, not on reused or custom profiles. Desktop
+uses that provenance to show localized welcome starters alongside the user's
+pinned prompts; it never guesses a template from a name or catalog key.
+Skill commands are declared on the wire but do not have Node handlers yet.
+
+The personal Bot roster projects saved roles without changing how delegation
+selects them. The untouched legacy delegation presets remain on the Roles tab.
+`install_bot_template` resolves a bundled template on the Node, then commits
+a fresh role through the same revision and event path as `put_role`. Bot
+portraits are validated identifiers in `RoleProfile.Appearance.Icon`. Desktop
+resolves legacy seeds to gallery portraits at display time without rewriting
+stored records. The sidebar projects one entry per directory contact. The
+entry opens the latest active discussion on that Node or an editable draft;
+explicit New chat opens a draft that will create a fresh discussion. Desktop
+keeps the existing creation receipt and separate first-turn admission.
+The standalone Desktop composer can also address a Bot directly. It uses
+the selected Node's directory reuse path and consumes the recipient chip as
+routing, not as a delegation reference. Team references retain their stable
+catalog identity and can follow a display-only rename without accepting a
+different roster. The composer saves a draft Bot's default speed through the
+role catalog, an existing Bot discussion's speed through session configuration,
+and Team member choices through the role-keyed session overrides.
+
+The execution Node verifies directory bindings against the authenticated user's
+Bot or Team catalog and stores them in `session_associations`. Reuse is scoped
+to that user, Node and verified contact. A fresh discussion archives older idle
+discussions for the same contact in the creation transaction; it leaves busy
+sessions and their work untouched. Links still address concrete session IDs,
+including archived history. Missing sessions use the normal same-Node draft
+fallback. The registered native module host can queue a local Bot turn using
+the same reuse path, with durable request identity and module provenance.
+
+The local owner can dispatch a durable project-board card to a Bot or Team.
+The built-in board implements the native card interface using the same Node
+writer transaction as the request receipt, directory discussion and admitted
+turn. Project work reuses the latest active discussion for the same owner,
+contact, project and worktree; it never reuses a standalone discussion.
+The current recipient model and roster are resolved during admission. The
+task's mode and permission set the execution revision before admitting the
+turn without changing the conversation's own settings. Later session changes
+do not rewrite that capture. Plan requests become Code, and an omitted
+executor permission requires approval.
+The card follows the bound turn's durable terminal state, including interrupted
+runs on restart. Board invalidation is local-owner only and contains no card
+content. There is no cross-Node board routing.
+
+Directory turns freeze input and reply speakers on the canonical run before
+entering the queue. The authenticated user supplies the human identity, a native
+module supplies its registered system identity, and a Bot or a frozen Team
+member supplies the reply identity, name and portrait. Team turns address one
+member by structured reference, or use the captured Lead in its absence. They
+execute in the same transcript, not in a delegated session. Their model input
+and history retain their normal ordering. Visible system input uses the
+notice edit guard, without hiding it as model-only background input. Older
+turns without speaker metadata keep their original presentation.
+
+The Node captures `SessionConfig.Silent` per run. A native module wake is silent
+without changing the session default or later user turns. Silent runs still
+publish history and interaction state but do not produce automatic notices or
+unread marks. Their replies do not take over the Desktop composer; new input
+runs separately. Native owner-review associations remain explicitly addressable
+but do not become directory contacts or ordinary chat list entries.
 
 Source builds default to `~/.sailry-go`. Release packaging sets `core.Default` to
 `~/.sailry` at link time. Development checks use isolated profiles as described in
@@ -517,6 +621,16 @@ completion records before ending normally. Settlement retries only storage work,
 without replaying the model, tools or hooks. On shutdown, recovery handles any
 owners whose settlement could not finish.
 
+After an eligible interactive turn completes, a Node-owned background worker
+may request two to four optional follow-up prompts from the model that answered.
+It sends only bounded excerpts of the user input and final reply, without tools,
+and does not use the turn's retry budget. The controller user's revisioned
+suggestion setting defaults to on; connected execution Nodes follow its
+switch without receiving personalized welcome text. The worker checks it
+before requesting and again before saving on the completed run. Desktop shows
+only the latest completed reply's suggestions, and clicking one or a pinned
+welcome starter fills the draft without submitting a turn.
+
 The model boundary supports provider SDK adapters, package-declared translations
 and Agent Client Protocol programs. Fantasy supplies the per-step
 `LanguageModel` stream interface; Sailry runs the loop, tools, approvals,
@@ -542,7 +656,9 @@ replayed into a new session; `replay_bytes` bounds that replay, and a larger
 one is a context overflow handled by compaction. A replaced session is closed
 when the agent offers `session/close`. A program whose copy of a session is
 older than the record, because another program continued it, closes its
-outdated copy where supported before resuming the recorded session. Transcript
+outdated copy before resuming the recorded session. A process that cannot
+close the copy must not resume or load that session ID; it is skipped during
+leasing when known stale, or replays into a new session if the close fails. Transcript
 summary requests, discovery and a request whose agent session is busy
 share any compatible program with room, each in an agent session of its own
 that ends with the request. A package runs at most
@@ -758,7 +874,10 @@ provider that needs a slower pace says so through its wait hint. Provider
 wait hints are minimums, never shortened to fit the budget. A model response
 that sends nothing for 300 seconds fails as a retryable network error. If the
 attempt produced no model output, that idle interval consumes the same wait
-budget as backoff. An ACP agent may stay silent for 600 seconds while running tools.
+budget as backoff. After HTTP 503, a replay receiving only SSE heartbeats also
+counts as stalled until model output or a finish frame arrives. Recording the
+retry does not restart the gateway's wait hint. An ACP agent may stay silent
+for 600 seconds while running tools.
 Direct model requests share one connection pool that sends HTTP/2 health pings
 after 15 seconds without data and retires idle connections after 30 seconds,
 so a connection a gateway dropped silently fails fast instead of stalling.
@@ -780,11 +899,16 @@ Interrupted main requests clear the failed attempt's provisional draft before re
 model step; tool calls execute only after that step completes. Consumers without
 a draft-reset boundary stop automatic retry after emitting content. Summary
 requests buffer their output. Cancellation interrupts waits. Actual HTTP 4xx or
-5xx responses not covered by transient recovery get one resend of the same
-request within the same budgets, respecting Retry-After. A repeated rejection
-retains its original diagnosis, including unauthorized and context overflow.
-Permanent failures without an HTTP error response do not earn that resend;
-completed tools are not replayed.
+5xx responses not covered by transient recovery get one resend within the same budgets, respecting
+Retry-After. A repeated rejection retains its diagnosis, including unauthorized
+and context overflow. Explicit SSE errors can diagnose a provider refusal
+independently of the wire status. A 403-like stream refusal uses the same
+bounded retry as HTTP 403 so a gateway can rotate accounts; invalid credentials
+and exhausted quota do not use that retry. The trace keeps the original HTTP
+status and stream ending, while its verdict points to the channel and upstream
+account. A malformed response with HTTP 200 or no status does not qualify for
+the HTTP resend. Independently, the engine can retry a completed but empty
+response. Completed tools are not replayed.
 The Node shares throttle windows across model calls using the same upstream
 origin and credential. Replacing an API key starts a separate window; rotating
 an OAuth token on the same account does not. A throttled attempt publishes
@@ -797,7 +921,25 @@ and termination handling.
 
 Tools come from the captured enabled declarations. Everyday file, command, Git,
 code and web tools are initially exposed; `tool_search` discovers other declared
-tools without granting permission. Each approval settles before its effect. The batch queues native coding tools by
+tools without granting permission. An optional compile-time Node module can
+contribute tools to the same turn and reuse its scoped operations and approvals.
+The Desktop assembly enables no modules by default. When explicitly assembled,
+the `bots` module contributes the deferred, read-only `list_roles` tool. It reads
+the same Node role catalog that Settings shows.
+Captured package declarations keep their names; module tools do not replace
+them. Only tools admitted to a turn contribute module presentation and discovery
+labels. A native module can list pending tool approvals in an accessible session
+and deny approvals outside its own turn session. This capability is available to
+local or internal callers only and uses Node's existing approval records and
+publication path. Desktop can also show a waiting directory Bot's tool card in
+another conversation on the local Node. The user's decision identifies both
+sessions and the exact approval; Node checks access and the run's captured
+tenant, then applies the ordinary resolver without remembering a grant. This
+path does not authorize modules to approve on behalf of users. The project task
+board contract lets a product own its card storage without transferring Node's
+authorization or execution responsibilities.
+No board is installed by default. Each approval settles before its effect.
+The batch queues native coding tools by
 their prepared arguments, with up to eight execution slots. Reads and writes to
 one file follow model order; a foreground command precedes later file access. File reservations include
 move destinations and order workspace effects through durable completion. Tool
@@ -823,9 +965,11 @@ checks the role again against its own executors.
 Children cannot schedule workers or use role/team catalog operations. Progress
 updates are excluded from their default tools but an explicit role may select
 them. A delegated turn without a role-specific limit gets 12 model steps in
-Plan or a read-only role, otherwise 20. The model sees usage from halfway
-onward and a wrap-up cue within the last two steps. Parent turns have no child
-budget.
+Plan or a read-only role, otherwise 200. The model sees usage from halfway
+onward and a wrap-up cue before the last step. The last step is a text handoff
+of completed work, actual checks and remaining work: tools are neither offered
+nor executed, and the reply and turn-limit note commit together. A child that
+finishes earlier returns a normal result. Parent turns have no child budget.
 Team settings control child concurrency, with a default of eight per root session.
 
 `list_subagents` reads a bounded page of direct child sessions from durable
@@ -843,8 +987,12 @@ and delivers its result as background work. A stop in the parent session
 cancels a claimed retry and waits for admitted work to settle.
 
 Input received during a running task is durable guidance, consumed at a model
-boundary. At a child step limit, unconsumed guidance runs as a successor in
-the same child session rather than joining a turn with no inference left.
+boundary. A child at its step limit returns a partial result and does not
+restart on its own. `wait_agent` with the exact turn returns the full handoff
+and `partial: true`; completion notices carry a bounded preview. The parent
+can use `guide_agent` to continue in the same child session. Explicit guidance
+already admitted for the child runs as a successor rather than joining a turn
+with no inference left.
 A delegated child that fails or is stopped holds its own queue, so
 guidance it settles without joining ends cancelled with it;
 the parent sees the child's outcome and can guide it again. Node recovery
@@ -948,10 +1096,28 @@ permissions or offering an update, and checks local requirements for packages
 with Desktop contributions. The loader checks those requirements again for
 remote UI code. Bundled installation also honors withdrawals in the embedded
 catalog, including offline fallback and default initialization.
-Desktop Market browses only the official plugin catalog. Node retains the
-third-party catalog protocol for older clients and the agent's plugin tools.
+The Desktop Market's Plugins tab browses only the official plugin catalog.
+Node retains the third-party catalog protocol for older clients and the agent's plugin tools.
 The Skills tab loads one page per source in each round. Desktop follows each
 source's cursor independently and preserves results when another source fails.
+
+The Bots tab reads the controller Node's separate Bot template catalog. The
+built-in entries come from the personal Bot templates. An optional HTTPS
+catalog is fetched only on catalog reads after the operator sets
+`SAILRY_BOTS_CATALOG_URL`; an empty setting makes no request. Node revalidates
+the last successful catalog after its 15-minute TTL or when the Bots tab
+opens, using its ETag when available. A failed refresh returns only built-in
+Bots without discarding the last verified cache. The disk cache is never an
+offline source of remote Bots.
+
+Bot installation resolves the selected ID and digest against the Node's
+available catalog. Catalog IDs are reserved separately from editable role keys.
+The existing personal role installation path, private skill rows, optional team
+membership, events and request receipt commit together. Reinstalling an
+unchanged template is a no-op; changed content updates the same role. A
+recommended model is a hint, not a provider selection. An update only manages
+the private skills it installed and conflicts rather than overwriting an
+independently edited skill.
 
 Installations keep exact content provenance separately from their ongoing update
 source and pinned preference. Official updates continue following the official
@@ -1090,7 +1256,8 @@ with that pane and do not join splits. A terminal ID has one surface at a
 time; moving it keeps its Node attachment. Closing a main surface releases its
 observation while the Node process continues, available through terminal activity.
 Explicitly closing a right-panel terminal stops its shell. Project overview lists
-active and archived conversations separately.
+active and archived conversations separately. The local project's Tasks view
+reads its board while visible and uses the same session navigation for work links.
 
 Client restores the previously loaded history range after a new authoritative
 conversation snapshot, preserving that target even if another reconnect
@@ -1110,7 +1277,14 @@ advance from each row's recorded start without rebuilding its history.
 Leaving a conversation releases its presentation cache and unbinds
 the transcript payload without resetting scroll. Historical command output opens
 on its original tool row; closing the disclosure releases the read, not the process.
+Bound launches redact configured byte sequences separately per output stream
+before publishing or retaining output. Launch bindings are process-local and do
+not enter command history.
 Command admission reads current Client state independently of rendering.
+For a send from a stale running frame, Desktop submits a normal turn if the
+session is idle. In a busy session, addressed agent or team messages and
+messages that cannot guide a running task queue as independent turns.
+Other references do not prevent guidance.
 
 Tool groups and outputs share the transcript's vertical scroll. An open group
 shows its latest eight rows; open rows stay visible as calls arrive, and each
@@ -1133,8 +1307,16 @@ CrychicUI, chart variants use the conversation painter over limu, and math uses
 Untie. These render natively and keep source text on failure. File preview draws
 text, code, Markdown, notebooks and images; unsupported formats open in the system
 application. Conversation image assets open directly in the shared window image
-viewer without changing the detail panel. Transcript rows request thumbnails as
-the virtualized list builds them, through the owning conversation and Node.
+viewer without changing the detail panel, and the viewer closes when its source
+is no longer visible. File previews and browser tabs belong to the pane that
+opened them, even while that pane's strip is parked. A child transcript uses
+its containing panel without borrowing its parent's worktree. Transcript rows
+request thumbnails as the virtualized list builds them, through the owning
+conversation and Node.
+Reply Markdown uses the producing run's captured worktree, including joined
+runs displayed in one row. Workspace image caches distinguish identical paths
+in different worktrees. Historical files outside the current worktree use a
+captured preview or scoped transfer, not the current worktree's editor.
 Closing the transcript or scrolling its image rows away releases their decoded
 bitmaps after layout's last use. The captured source owner supplies the
 read and image actions; closing or replacing the viewer cancels its pending read.
@@ -1285,6 +1467,10 @@ exchanges a six-digit, one-minute code for an opaque invitation ticket; Link
 authenticates the endpoint and persists trust. Reconnect reuses that trust. An
 iroh data relay carries encrypted traffic when direct transport is unavailable;
 the pairing service and data relay are distinct services.
+
+Link observers reacquire closed telemetry, reusing the transport if it is still
+open. Failed reconnect attempts back off from one second to eight seconds;
+publishing a connection wakes observers immediately.
 
 A pairing code connects to an already-running Node and follows the relay address
 in its invitation; the claiming device does not choose or change its own relay

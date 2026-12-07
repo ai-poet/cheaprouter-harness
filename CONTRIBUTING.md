@@ -280,7 +280,7 @@ integration checks and tag releases keep their own runs.
 `release.yml` runs on a `v*` tag. Every job has read-only repository access
 except `publish`:
 
-- `version`: the tag must equal `link.ProductVersion`, the `mygo.json` version
+- `version`: the tag must equal the Link default, the `mygo.json` version
   and the `pubspec.yaml` version, and `CHANGELOG.md` must hold the entry.
 - `checks`: reuse a successful default-branch CI run for the exact source
   commit, then run integration tests. Go checks require a successful lint job
@@ -341,8 +341,9 @@ runtime selected with `SAILRY_PYTHON_RUNTIME`; see the runtime checks in
 `internal/node/python`.
 
 The Desktop package is described by `cmd/sailry-desktop/mygo.json`; its version
-equals `link.ProductVersion`. Shipped files sit beside the executable, or in
-`Contents/Resources` of the macOS bundle, where every loader reads them.
+matches the Link default in `internal/link/compatibility.go`. Shipped files sit
+beside the executable, or in `Contents/Resources` of the macOS bundle, where
+every loader reads them.
 
 A release build is one linked with
 `-X github.com/ai-poet/cheaprouter-harness/internal/core.Default=~/.sailry`
@@ -630,8 +631,8 @@ Both commands emit one JSON result. Exit codes are 0 for admitted/completed, 1
 for failed/stopped, 3 for approval/input/paused, 4 for uncertain, 124 for timeout
 and 130 for cancelled observation.
 
-WSL setup installs the published release of `link.ProductVersion`: the bootstrap
-downloads `install-host.sh` and the target's archive from
+WSL setup installs the published release matching `link.CurrentProductVersion()`.
+The bootstrap downloads `install-host.sh` and the target's archive from
 the release feed and verifies both against their checksum files. To install a
 locally built Host instead, place `sailry-host` and its iroh library under
 `host-artifacts/<goos>-<goarch>/` beside the controller executable, or set

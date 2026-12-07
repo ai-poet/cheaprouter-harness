@@ -174,6 +174,24 @@ func (r *Runtime) captureTools(x *execution) error {
 			return tool.Definition.Name == "set_session_title" || tool.Definition.Name == "ask_user"
 		})
 	}
+	if module := x.inv.ModuleToolPresentation; module != nil {
+		for _, builtin := range builtins {
+			name := builtin.Definition.Name
+			if _, exists := module.Tools[name]; !exists {
+				continue
+			}
+			x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool {
+				if tool.Definition.Name != name {
+					return false
+				}
+				if tool.Close != nil {
+					x.toolCleanup = append(x.toolCleanup, tool.Close)
+				}
+				return true
+			})
+			delete(module.Tools, name)
+		}
+	}
 	x.tools = append(builtins, x.tools...)
 	for index := range x.tools {
 		if bind := x.tools[index].BindDelegation; bind != nil {
@@ -199,17 +217,26 @@ func (r *Runtime) captureTools(x *execution) error {
 				return err
 			}
 			x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool {
+				// Private Bot tools are captured from this child's own role,
+				// never from the parent that requested its retry.
+				if tool.Binding == nil && isBotMemoryTool(tool.Definition.Name) {
+					return false
+				}
 				want, ok := allowed[tool.Definition.Name]
 				got, err := delegatedToolDigest(tool)
 				return !ok || err != nil || got != want
 			})
 		}
-		if x.childRole != nil && x.childRole.Tools != nil {
-			if len(missingRoleTools(*x.childRole, x.inv.Turn.Config.Mode, modelSupportsTools(x.inv.Provider, x.inv.Turn.Config.Model), x.tools)) != 0 {
-				return &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "role references an unavailable tool"}
-			}
+	}
+	if role := x.actingBot(); role != nil && role.Tools != nil {
+		if len(missingRoleTools(*role, x.inv.Turn.Config.Mode, modelSupportsTools(x.inv.Provider, x.inv.Turn.Config.Model), x.tools)) != 0 {
+			return &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "role references an unavailable tool"}
 		}
+	}
+	if x.inv.Session.Delegation != nil && *x.inv.Session.Delegation != nil {
 		x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool { return !inheritableChildTool(tool) || !roleAllowsTool(x.childRole, tool) })
+	} else if x.directoryBot != nil && x.directoryBot.Tools != nil {
+		x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool { return !roleAllowsTool(x.directoryBot, tool) })
 	}
 	if err := r.deferTools(x); err != nil {
 		return err
@@ -435,6 +462,10 @@ func (r *Runtime) runTools(x *execution, state store.AgentState, calls []canonic
 		// A captured deferred tool called by name runs under its own approval:
 		// the saved request already loaded it, as in the Rust catalog.
 		if tool == nil {
+			if isBotMemoryTool(call.Name) {
+				results[i] = toolFault(&protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "Bot memory is private to the executing Bot"})
+				continue
+			}
 			results[i] = ToolResult{Error: true, Value: map[string]any{"content": []any{map[string]any{"type": "text", "text": "This tool call was not handled."}}, "isError": true}}
 			continue
 		}
@@ -442,9 +473,10 @@ func (r *Runtime) runTools(x *execution, state store.AgentState, calls []canonic
 		child := x.inv.Session.Delegation != nil
 		planning := x.inv.Turn.Config.Mode == protocol.WorkModePlan
 		readOnlyRole := child && x.childRole != nil && x.childRole.ReadOnly
+		readOnlyDirectory := x.directoryBot != nil && x.directoryBot.ReadOnly
 		parentException := !child && (tool.Delegation || call.Name == "ask_user" ||
 			tool.Binding != nil && tool.Binding.Operation != nil && *tool.Binding.Operation == protocol.ToolOperationWriteArtifact)
-		if (planning || readOnlyRole) && !tool.ReadOnly && !parentException && !(planning && isPlanRunCommand(tool)) {
+		if !tool.ReadOnly && (readOnlyDirectory || (planning || readOnlyRole) && !parentException && !(planning && isPlanRunCommand(tool))) {
 			results[i] = ToolResult{Failure: &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "planning mode permits read-only tools"}}
 			continue
 		}

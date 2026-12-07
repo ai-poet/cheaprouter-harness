@@ -544,7 +544,7 @@ func TestParentEndSettlesChildren(t *testing.T) {
 						return
 					}
 					if ending == "failed parent" {
-						yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "fixture failure"}})
+						yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidRequest, Message: "fixture failure"}})
 						return
 					}
 					if closing {
@@ -1044,12 +1044,20 @@ func TestDefaultChildTurnBudgetsAndWrapUpCue(t *testing.T) {
 	delegation := &protocol.Delegation{Session: protocol.NewSessionID(), Turn: protocol.NewTurnID(), Entry: "call-1"}
 	x.inv.Session.Delegation = &delegation
 
-	if limit, bounded := effectiveChildMaxTurns(x); !bounded || limit != defaultChildMaxTurns {
-		t.Fatalf("roleless write child limit = %d (%t), want %d", limit, bounded, defaultChildMaxTurns)
+	for _, role := range []*protocol.RoleProfile{nil, {Key: "writer"}} {
+		x.childRole = role
+		if limit, bounded := effectiveChildMaxTurns(x); !bounded || limit != 200 {
+			t.Fatalf("writable child with role %+v: limit = %d (%t), want 200", role, limit, bounded)
+		}
 	}
+	x.childRole = &protocol.RoleProfile{Key: "reader", ReadOnly: true}
+	if limit, bounded := effectiveChildMaxTurns(x); !bounded || limit != 12 {
+		t.Fatalf("read-only role limit = %d (%t), want 12", limit, bounded)
+	}
+	x.childRole = nil
 	x.inv.Turn.Config.Mode = protocol.WorkModePlan
-	if limit, bounded := effectiveChildMaxTurns(x); !bounded || limit != defaultReadOnlyChildMaxTurns {
-		t.Fatalf("read-only child limit = %d (%t), want %d", limit, bounded, defaultReadOnlyChildMaxTurns)
+	if limit, bounded := effectiveChildMaxTurns(x); !bounded || limit != 12 {
+		t.Fatalf("Plan child limit = %d (%t), want 12", limit, bounded)
 	}
 	explicit := uint32(6)
 	x.childRole = &protocol.RoleProfile{Key: "custom", MaxTurns: &explicit}
@@ -1064,13 +1072,31 @@ func TestDefaultChildTurnBudgetsAndWrapUpCue(t *testing.T) {
 		}
 		return store.AgentState{Records: records}
 	}
-	if got := childBudgetContext(x, makeState(2)); got != "" {
+	if got := childBudgetFor(x, makeState(2)).context(); got != "" {
 		t.Fatalf("early child step emitted budget: %q", got)
 	}
-	if got := childBudgetContext(x, makeState(3)); got != "<turn-budget>3/6 used</turn-budget>" {
+	if got := childBudgetFor(x, makeState(3)).context(); got != "<turn-budget>3/6 used</turn-budget>" {
 		t.Fatalf("mid child step budget = %q", got)
 	}
-	if got := childBudgetContext(x, makeState(4)); !strings.Contains(got, "4/6 used") || !strings.Contains(got, "wrap up") {
+	if got := childBudgetFor(x, makeState(4)).context(); !strings.Contains(got, "4/6 used") || !strings.Contains(got, "wrap up") {
 		t.Fatalf("near-limit child step missing wrap-up cue: %q", got)
+	}
+	if budget := childBudgetFor(x, makeState(5)); !budget.handoff() || budget.exhausted() || !strings.Contains(budget.context(), "Final step: no tools") {
+		t.Fatalf("last slot was not reserved for handoff: %+v", budget)
+	}
+	if budget := childBudgetFor(x, makeState(6)); budget.handoff() || !budget.exhausted() {
+		t.Fatalf("budget should be exhausted: %+v", budget)
+	}
+	x.childRole = nil
+	for _, tc := range []struct {
+		mode  protocol.WorkMode
+		limit int
+	}{{protocol.WorkModePlan, 12}, {protocol.WorkModeCode, 200}} {
+		x.inv.Turn.Config.Mode = tc.mode
+		if childBudgetFor(x, makeState(tc.limit-2)).handoff() ||
+			!childBudgetFor(x, makeState(tc.limit-1)).handoff() ||
+			!childBudgetFor(x, makeState(tc.limit)).exhausted() {
+			t.Fatalf("%v child's last slot is not step %d", tc.mode, tc.limit)
+		}
 	}
 }

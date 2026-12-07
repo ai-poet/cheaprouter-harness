@@ -237,8 +237,9 @@ func TeamsData() *TeamSet {
 			{ID: "tester", Key: "tester", Name: "Tester", Description: "Run checks and report verified results", Instructions: "Verify the assigned change."},
 		},
 		Teams: []Team{
-			{ID: "ship", Name: "Ship it", Description: "Implement, test and review", Members: []string{"explore", "tester", "reviewer"},
-				Lead: "anthropic/claude-sonnet-5-5", Effort: "medium"},
+			{ID: "ship", Name: "Ship it", Description: "Implement, test and review", Members: []string{"explore", "tester", "reviewer"}, LeadRole: "explore",
+				MemberModels: map[string]viewmodel.TeamMemberModel{"tester": {Model: "anthropic/claude-sonnet-5-5"}},
+				Lead:         "anthropic/claude-sonnet-5-5", Effort: "medium"},
 			{ID: "study", Name: "Study", Description: "Research before a change", Members: []string{"explore", "research"}},
 		},
 	}

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"sync"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
@@ -10,14 +11,18 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
+const maxNodeResumeGap = 256
+
 type events struct {
 	user    protocol.User
 	node    *Node
+	caller  protocol.NodeID
 	wake    chan struct{}
 	closed  chan struct{}
 	close   sync.Once
 	next    sync.Mutex
 	initial *protocol.Snapshot
+	resume  *protocol.NodeResumeTopic
 	cursor  uint64
 	through uint64
 }
@@ -57,10 +62,28 @@ func (node *Node) subscribe(ctx context.Context, caller protocol.NodeID, topic p
 		return nil, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "conversation session is required"}
 	}
 
-	if topic.Kind != "node" {
+	var resume *protocol.NodeResumeTopic
+	switch topic.Kind {
+	case "node_resume":
+		switch data := topic.Data.(type) {
+		case protocol.NodeResumeTopic:
+			resume = &data
+		case *protocol.NodeResumeTopic:
+			if data != nil {
+				resume = new(*data)
+			}
+		}
+		if resume == nil {
+			return nil, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "node resume cursor is required"}
+		}
+		if resume.User != nil {
+			resume.User = new(*resume.User)
+		}
+	case "node":
+	default:
 		return nil, &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "subscription is unavailable"}
 	}
-	value := &events{user: userFromContext(ctx), node: node, wake: make(chan struct{}, 1), closed: make(chan struct{})}
+	value := &events{user: userFromContext(ctx), node: node, caller: caller, resume: resume, wake: make(chan struct{}, 1), closed: make(chan struct{})}
 	node.mu.Lock()
 	if node.stopped {
 		node.mu.Unlock()
@@ -71,6 +94,9 @@ func (node *Node) subscribe(ctx context.Context, caller protocol.NodeID, topic p
 	node.subscribers[value] = struct{}{}
 	node.subscribersMu.Unlock()
 	node.mu.Unlock()
+	if resume != nil {
+		return value, nil
+	}
 	snapshot, err := node.Snapshot(ctx)
 	if err != nil {
 		_ = value.Close()
@@ -79,6 +105,73 @@ func (node *Node) subscribe(ctx context.Context, caller protocol.NodeID, topic p
 	value.initial = &snapshot
 	value.cursor = snapshot.Cursor
 	return value, nil
+}
+
+// pinResume assembles the entire replay in one read at delivery time. Unlike a
+// buffered series of deliveries, no authorized event body survives this read
+// to be returned by a later Next after a visibility change.
+func (stream *events) pinResume(ctx context.Context, resume protocol.NodeResumeTopic) (protocol.Update, error) {
+	node := stream.node
+	if err := node.begin(); err != nil {
+		return protocol.Update{}, err
+	}
+	defer node.work.Done()
+	var verified context.Context
+	var head uint64
+	var initialBatch []protocol.EventEnvelope
+	var canResume bool
+	err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
+		var err error
+		verified, err = node.authorizeTopicDB(ctx, db, stream.caller, protocol.Topic{Kind: "node_resume"}, true)
+		if err != nil {
+			return err
+		}
+		user := userFromContext(verified)
+		if user.ID != stream.user.ID || resume.User != nil && *resume.User != user.ID {
+			return nil
+		}
+		head, canResume, err = store.CheckResumeCursor(verified, db, resume.Cursor, maxNodeResumeGap)
+		if err != nil || !canResume {
+			return err
+		}
+		size := 0
+		for cursor := resume.Cursor; cursor < head; {
+			_, batch, err := store.EventPage(verified, db, node.ID(), cursor, head)
+			if err != nil || len(batch) == 0 {
+				canResume = false
+				return verified.Err()
+			}
+			for _, event := range batch {
+				if event.Cursor != cursor+1 || event.Event.Kind == "projection_invalidated" {
+					canResume = false
+					return nil
+				}
+				encoded, err := json.Marshal(event)
+				// Leave room for the update wrapper and event separators.
+				size += len(encoded) + 1
+				if err != nil || size > protocol.MAX_FRAME_BYTES-64*1024 {
+					canResume = false
+					return nil
+				}
+				cursor = event.Cursor
+			}
+			initialBatch = append(initialBatch, batch...)
+		}
+		return nil
+	})
+	if err != nil {
+		return protocol.Update{}, nodeFault(err)
+	}
+	if !canResume {
+		snapshot, err := node.Snapshot(verified)
+		if err != nil {
+			return protocol.Update{}, err
+		}
+		stream.cursor = snapshot.Cursor
+		return protocol.Update{Kind: "snapshot", Data: snapshot}, nil
+	}
+	stream.cursor, stream.through = head, head
+	return protocol.Update{Kind: "events", Data: protocol.UpdateEventsPayload{Events: initialBatch}}, nil
 }
 
 // refreshInitial checks the pinned scope at delivery. A normal write leaves
@@ -163,6 +256,13 @@ func (stream *events) Next(ctx context.Context) (protocol.Update, error) {
 		value := *stream.initial
 		stream.initial = nil
 		return protocol.Update{Kind: "snapshot", Data: value}, nil
+	}
+	if stream.resume != nil {
+		update, err := stream.pinResume(ctx, *stream.resume)
+		if err == nil {
+			stream.resume = nil
+		}
+		return update, err
 	}
 	for {
 		if err := stream.node.begin(); err != nil {

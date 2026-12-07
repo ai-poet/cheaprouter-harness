@@ -92,12 +92,28 @@ type TeamProfile struct {
 	ID           TeamID               `json:"id"`
 	Revision     uint64               `json:"revision"`
 	Key          string               `json:"key"`
+	TemplateKey  string               `json:"template_key,omitempty"` // Set by Node when creating a Team from a built-in template.
 	Name         string               `json:"name"`
 	Appearance   *ProjectsAppearance  `json:"appearance"`
 	Description  string               `json:"description"`
 	Model        *RoleModel           `json:"model"`
+	Lead         *RoleID              `json:"lead,omitempty"`
+	MemberModels map[RoleID]RoleModel `json:"member_models,omitempty"`
 	Instructions string               `json:"instructions"`
 	Members      []RoleID             `json:"members"`
+}
+
+// EffectiveLead returns the saved lead or the first member of a legacy team.
+func (value TeamProfile) EffectiveLead() *RoleID {
+	if value.Lead != nil {
+		id := *value.Lead
+		return &id
+	}
+	if len(value.Members) > 0 {
+		id := value.Members[0]
+		return &id
+	}
+	return nil
 }
 
 func DefaultTeamProfile() TeamProfile {

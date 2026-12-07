@@ -49,6 +49,7 @@ func (r *Runtime) initNodeSettings() {
 		return true
 	}
 	m := r.App.Settings
+	m.BotMemoryActions = r.botMemoryActions()
 	m.SavePower = func() { on(func(owner *Runtime) { owner.savePower() }) }
 	m.SaveTrace = func() { on(func(owner *Runtime) { owner.saveTraceSettings() }) }
 	m.ClearAllTraces = func() { on(func(owner *Runtime) { owner.clearAllTraces() }) }
@@ -97,6 +98,16 @@ func (r *Runtime) initNodeSettings() {
 		},
 		SaveRole: func(role viewmodel.Role, done func(kit.Outcome)) {
 			if !on(func(owner *Runtime) { owner.saveRole(role, done) }) {
+				done(kit.Failed)
+			}
+		},
+		InstallBot: func(key string, done func(kit.Outcome)) {
+			if !on(func(owner *Runtime) { owner.installBot(key, done) }) {
+				done(kit.Failed)
+			}
+		},
+		InstallTeam: func(key string, done func(kit.Outcome)) {
+			if !on(func(owner *Runtime) { owner.installTeam(key, done) }) {
 				done(kit.Failed)
 			}
 		},

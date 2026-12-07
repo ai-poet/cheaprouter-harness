@@ -35,8 +35,8 @@ var settleRetry = time.Second
 // did. The last two are final; nothing changes such a row except Prune, and
 // Resolve for a request that another Node holds too.
 
-// CredentialBody is the ledger identity of a new request that carries a secret:
-// its digest, so replay is exact and the secret is not added to the ledger.
+// CredentialBody is the ledger identity of a private request: its digest,
+// so replay is exact without adding the original content to the ledger.
 func CredentialBody(body []byte) []byte {
 	hash := blake3.Sum256(body)
 	return []byte(credentialPrefix + hex.EncodeToString(hash[:]))
@@ -45,14 +45,13 @@ func CredentialBody(body []byte) []byte {
 // DigestOnly reports whether the ledger keeps only the digest of a command's
 // request. It names every durable command whose payload can hold a secret: a
 // protocol.Secret, directly or inside a command carried by a schedule
-// callback, and the server definitions of save_plugin_mcp, whose environment
-// and headers are free-form.
+// callback, or private free-form content.
 func DigestOnly(kind string) bool {
 	switch kind {
 	case "save_database", "save_ssh":
 		// Retired wire payloads must not expose credentials during admission.
 		return true
-	case "save_provider", "complete_provider_login", "import_session", "save_search_settings", "save_plugin_settings", "save_plugin_mcp", "install_mcp", "start_connector_login", "submit_connector_input", "update_connection", "save_backup_settings", "restore_backup", "restore_backup_file", "dispatch", "plugin_transaction", "configuration_follow":
+	case "save_provider", "complete_provider_login", "import_session", "save_search_settings", "save_plugin_settings", "save_plugin_mcp", "install_mcp", "start_connector_login", "submit_connector_input", "update_connection", "save_backup_settings", "restore_backup", "restore_backup_file", "dispatch", "plugin_transaction", "configuration_follow", "save_bot_memory":
 		return true
 	default:
 		return false

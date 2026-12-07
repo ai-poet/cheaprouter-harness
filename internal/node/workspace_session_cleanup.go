@@ -115,7 +115,10 @@ func (node *Node) removeUnusedWorktree(tree protocol.Worktree) {
 	if err != nil || capture.Worktree.Path != tree.Path || capture.Worktree.Path != filepath.Join(core.Worktrees(capture.Project.Path), tree.ID.String()) || node.activeWorkspaceCommands(ctx, tree.ID) {
 		return
 	}
-	path := capture.Worktree.Path
+	path, err := node.boundedProjectPath(capture.Worktree.Path)
+	if err != nil {
+		return
+	}
 	status, err := node.git.Status(ctx, path)
 	if err != nil || status.Head == nil || status.Branch == nil {
 		node.keptWorktrees.remember(tree.ID, time.Now())

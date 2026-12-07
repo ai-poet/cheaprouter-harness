@@ -1,6 +1,7 @@
 package live
 
 import (
+	"mime"
 	"net/url"
 	"path"
 	"strconv"
@@ -40,11 +41,17 @@ func imageReference(dest string) (string, bool) {
 	return call + "/" + number, true
 }
 
-// Bind this frame's interpretation to the exact view and execution Node. A
-// delegated tab is not part of the sidebar data used for ordinary navigation.
-func (r *Runtime) bindTranscriptImages(cv *viewmodel.Conversation, id protocol.SessionID, references map[string]conversation.Image) {
+// Bind this frame's sources to the exact view and execution Node. The run's
+// captured worktree is independent of the session's mutable selection, and a
+// joined run's source is independent of the row displaying it.
+func (r *Runtime) bindTranscriptEmbeds(cv *viewmodel.Conversation, page protocol.ConversationPage, references map[string]conversation.Image, sources ...*conversationResources) {
 	if r.attachments == nil {
 		return
+	}
+	id := page.Session
+	trees := make(map[string]protocol.WorktreeID, len(page.Runs))
+	for _, run := range page.Runs {
+		trees[run.Turn.String()] = run.Worktree
 	}
 	session, frame := cv.ID, r.attachments.imageFrame
 	owned := func() bool {
@@ -56,17 +63,72 @@ func (r *Runtime) bindTranscriptImages(cv *viewmodel.Conversation, id protocol.S
 		}
 		return r.resolveConversationImage(session, image)
 	}
-	cv.Session.Embed = func(_, dest, _ string, image bool) (conversation.Embed, bool) {
-		if !image || !owned() {
+	cv.Session.Embed = func(turn, dest string) (conversation.Embed, bool) {
+		if !owned() {
 			return conversation.Embed{}, false
 		}
-		return r.chatEmbed(session, dest, references)
+		return r.chatEmbed(session, trees[turn], dest, references)
 	}
+	cv.Session.OpenTurnFile = func(c *ui.Context, turn, link string) bool {
+		link = normalizeLink(link)
+		// Keep anchors, web, knowledge and session links in normal routing.
+		if _, file := resolveFileLink(link, "/"); !file {
+			return false
+		}
+		if !owned() {
+			return true
+		}
+		return r.openHistoricalReplyFile(c, id, trees[turn], link, sources...)
+	}
+}
+
+func (r *Runtime) replyWorktreeRoot(worktree protocol.WorktreeID) string {
+	if worktree != (protocol.WorktreeID{}) {
+		for _, candidate := range r.snapshot().Worktrees {
+			if candidate.ID == worktree {
+				return candidate.Path
+			}
+		}
+	}
+	return ""
+}
+
+// Historical files do not belong in the current worktree's editor. Give the
+// existing captured preview or external transfer the original source instead.
+// Never fall back to the current worktree if the producing run is unknown.
+func (r *Runtime) openHistoricalReplyFile(c *ui.Context, session protocol.SessionID, worktree protocol.WorktreeID, link string, sources ...*conversationResources) bool {
+	if current, ok := r.session(session.String()); ok && worktree != (protocol.WorktreeID{}) && worktree == current.Worktree {
+		return false
+	}
+	if len(sources) != 0 && !sources[0].current() {
+		kit.Toast(c, kit.Failed, i18n.T(c, "files_open_failed"))
+		return true
+	}
+	root := r.replyWorktreeRoot(worktree)
+	target, ok := resolveFileLink(link, root)
+	if root == "" || !ok || !target.workspace || !validWorkspaceRelative(target.path) || strings.HasSuffix(link, "/") {
+		kit.Toast(c, kit.Failed, i18n.T(c, "files_open_failed"))
+		return true
+	}
+	descriptor := attachmentDescriptor{
+		session: session, worktree: worktree, path: target.path,
+		name: path.Base(target.path), mime: mime.TypeByExtension(strings.ToLower(path.Ext(target.path))),
+	}
+	if conversation.External(c) {
+		r.openExternalAttachment(descriptor, false)
+	} else {
+		r.openCapturedFilePreview(session.String(), conversation.File{ID: replyFileID(worktree, target.path), Path: target.path}, descriptor, sources...)
+	}
+	return true
+}
+
+func replyFileID(worktree protocol.WorktreeID, path string) string {
+	return "link/" + worktree.String() + "/" + path
 }
 
 // Resolve image markup, not ordinary links. Tool image references are scoped
 // to the observed session; workspace references keep their path checks.
-func (r *Runtime) chatEmbed(session, dest string, references map[string]conversation.Image) (conversation.Embed, bool) {
+func (r *Runtime) chatEmbed(session string, worktree protocol.WorktreeID, dest string, references map[string]conversation.Image) (conversation.Embed, bool) {
 	if reference, ok := imageReference(dest); ok {
 		if image, found := references[reference]; found {
 			return conversation.Embed{Image: &image}, true
@@ -76,23 +138,14 @@ func (r *Runtime) chatEmbed(session, dest string, references map[string]conversa
 	if strings.ContainsAny(dest, "#?") {
 		return conversation.Embed{}, false
 	}
-	current, ok := r.session(session)
-	if !ok {
-		return conversation.Embed{}, false
-	}
-	root := ""
-	for _, candidate := range r.snapshot().Worktrees {
-		if candidate.ID == current.Worktree {
-			root = candidate.Path
-		}
-	}
+	root := r.replyWorktreeRoot(worktree)
 	target, ok := resolveFileLink(normalizeLink(dest), root)
-	if !ok || root == "" || !target.workspace || target.path == "" || target.line != 0 || strings.HasSuffix(dest, "/") {
+	if !ok || root == "" || !target.workspace || !validWorkspaceRelative(target.path) || target.line != 0 || strings.HasSuffix(dest, "/") {
 		return conversation.Embed{}, false
 	}
 	kind := attachmentFileKind(target.path, "")
-	id := "link/" + target.path
-	r.registerWorkspaceFile(session, id, current.Worktree, target.path, nil)
+	id := replyFileID(worktree, target.path)
+	r.registerWorkspaceFile(session, id, worktree, target.path, nil)
 	if kind == conversation.ImageFile {
 		picture := r.resolveConversationImage(session, conversation.Image{ID: id, Name: path.Base(target.path)})
 		// A picture that cannot show falls back to its file's card.
@@ -100,8 +153,9 @@ func (r *Runtime) chatEmbed(session, dest string, references map[string]conversa
 			return conversation.Embed{Image: &picture}, true
 		}
 	}
+	current, admitted := r.session(session)
 	file := conversation.File{ID: id, Path: target.path, Kind: kind,
-		Editable: kind == conversation.TextFile || kind == conversation.CodeFile || kind == conversation.MarkdownFile}
+		Editable: admitted && worktree == current.Worktree && (kind == conversation.TextFile || kind == conversation.CodeFile || kind == conversation.MarkdownFile)}
 	return conversation.Embed{File: &file}, true
 }
 

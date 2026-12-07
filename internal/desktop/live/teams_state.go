@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // teamState retains immutable editor bases and pending commands, not history.
@@ -23,6 +23,7 @@ type teamState struct {
 	settingsSaving  map[protocol.TeamSettings]func() bool
 	settingsUnknown *protocol.TeamSettings
 	composers       map[string]*teamComposer
+	botSpeeds       map[protocol.RoleID]*botSpeedSave
 	childParents    map[string]protocol.SessionID
 	skills          map[protocol.PluginReference]protocol.PluginInfo
 	skillReads      map[protocol.PluginReference]bool
@@ -37,7 +38,7 @@ func (r *Runtime) initTeams() {
 }
 
 func newTeamState() *teamState {
-	return &teamState{roles: map[string]protocol.RoleProfile{}, teams: map[string]protocol.TeamProfile{}, creates: map[string]protocol.Command{}, composers: map[string]*teamComposer{}, childParents: map[string]protocol.SessionID{}, skills: map[protocol.PluginReference]protocol.PluginInfo{}, skillReads: map[protocol.PluginReference]bool{}, skillFailures: map[protocol.PluginReference]bool{}}
+	return &teamState{roles: map[string]protocol.RoleProfile{}, teams: map[string]protocol.TeamProfile{}, creates: map[string]protocol.Command{}, composers: map[string]*teamComposer{}, botSpeeds: map[protocol.RoleID]*botSpeedSave{}, childParents: map[string]protocol.SessionID{}, skills: map[protocol.PluginReference]protocol.PluginInfo{}, skillReads: map[protocol.PluginReference]bool{}, skillFailures: map[protocol.PluginReference]bool{}}
 }
 
 func profileKey(id string, revision uint64) string { return fmt.Sprintf("%s/%d", id, revision) }
@@ -66,14 +67,17 @@ func (r *Runtime) teamsFrame() {
 
 func roleView(role protocol.RoleProfile) viewmodel.Role {
 	model, effort := roleModelView(role.Model)
-	return viewmodel.Role{ID: role.ID.String(), Revision: role.Revision, Key: role.Key, Name: role.Name, Description: role.Description, Model: model, Effort: effort, ReadOnly: role.ReadOnly, ConfigurationReadOnly: role.Source != nil, Instructions: role.Instructions, Features: roleFeatures(role.Model), Avatar: roleAvatar(role.Appearance)}
+	return viewmodel.Role{ID: role.ID.String(), Revision: role.Revision, Key: role.Key, Name: role.Name, Description: role.Description, Model: model, Effort: effort, ReadOnly: role.ReadOnly, ConfigurationReadOnly: role.Source != nil, DelegationPreset: delegationPreset(role), Instructions: role.Instructions, Features: roleFeatures(role.Model), Avatar: roleAvatar(role.Appearance)}
 }
 
 // roleAvatar is the avatar a role's appearance names: its icon, when that
 // is an avatar this build has the picture of. Any other icon, one a newer
 // peer stored too, is "" and the role shows its mark.
 func roleAvatar(appearance *protocol.ProjectsAppearance) string {
-	if appearance == nil || icons.Avatar(appearance.Icon) == nil {
+	if appearance == nil {
+		return ""
+	}
+	if _, legacy := protocol.RoleAvatarSeed(appearance.Icon); !legacy && !protocol.ValidBotAvatar(appearance.Icon) {
 		return ""
 	}
 	return appearance.Icon
@@ -117,9 +121,19 @@ func roleFeatures(model *protocol.RoleModel) map[string]string {
 
 func teamView(team protocol.TeamProfile) viewmodel.Team {
 	model, effort := roleModelView(team.Model)
-	view := viewmodel.Team{ConfigurationReadOnly: team.Source != nil, ID: team.ID.String(), Revision: team.Revision, Name: team.Name, Description: team.Description, Lead: model, Effort: effort, Instructions: team.Instructions, Features: roleFeatures(team.Model), Avatar: teamAvatar(team.Appearance)}
+	view := viewmodel.Team{ConfigurationReadOnly: team.Source != nil, ID: team.ID.String(), Key: team.Key, Revision: team.Revision, Name: team.Name, Description: team.Description, Lead: model, Effort: effort, Instructions: team.Instructions, Features: roleFeatures(team.Model), Avatar: teamAvatar(team.Appearance)}
+	if team.Lead != nil {
+		view.LeadRole = team.Lead.String()
+	}
 	for _, member := range team.Members {
 		view.Members = append(view.Members, member.String())
+	}
+	if len(team.MemberModels) > 0 {
+		view.MemberModels = make(map[string]viewmodel.TeamMemberModel, len(team.MemberModels))
+		for id, model := range team.MemberModels {
+			selection, effort := roleModelView(&model)
+			view.MemberModels[id.String()] = viewmodel.TeamMemberModel{Model: selection, Effort: effort, Features: roleFeatures(&model)}
+		}
 	}
 	return view
 }

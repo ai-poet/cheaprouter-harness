@@ -1,12 +1,41 @@
 package link
 
-import "github.com/ai-poet/cheaprouter-harness/internal/protocol"
+import (
+	"sync/atomic"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+)
+
+// ProductVersion is the default when no runtime override has been set.
+//
+// Deprecated: Use CurrentProductVersion and SetProductVersion. Legacy writes
+// to this variable must finish before any concurrent use of Link.
 var ProductVersion = "0.5.6"
+
+var productVersionState atomic.Pointer[string]
+
+// SetProductVersion sets the runtime product version. An empty string restores
+// the default.
+func SetProductVersion(version string) {
+	if version == "" {
+		productVersionState.Store(nil)
+		return
+	}
+	productVersionState.Store(&version)
+}
+
+// CurrentProductVersion returns the active product version.
+func CurrentProductVersion() string {
+	if version := productVersionState.Load(); version != nil {
+		return *version
+	}
+	return ProductVersion
+}
 
 func CheckHost(hostProtocol *uint16, hostVersion *string) error {
 	local := uint16(protocol.VERSION)
-	return checkCompatibility(&local, &ProductVersion, hostProtocol, hostVersion)
+	version := CurrentProductVersion()
+	return checkCompatibility(&local, &version, hostProtocol, hostVersion)
 }
 
 func checkCompatibility(controllerProtocol *uint16, controllerVersion *string, hostProtocol *uint16, hostVersion *string) error {

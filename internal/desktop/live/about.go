@@ -46,9 +46,10 @@ type updateInstall struct {
 // the bundle is swapped and quit ends the process for the relaunch.
 func NewUpdates(prefs *preferences.Store, profile string, stop func() error, quit func()) *Updates {
 	updates := &Updates{}
-	updates.channel.Store(int32(updateChannel(prefs.Data.UpdateChannel, link.ProductVersion)))
+	version := link.CurrentProductVersion()
+	updates.channel.Store(int32(updateChannel(prefs.Data.UpdateChannel, version)))
 	updates.Service = updater.New(updater.Options{
-		Version: link.ProductVersion, Directory: filepath.Join(filepath.Dir(prefs.Path), "updater"), Profile: profile,
+		Version: version, Directory: filepath.Join(filepath.Dir(prefs.Path), "updater"), Profile: profile,
 		Channel: func() updater.Channel {
 			if updates.channel.Load() == 1 {
 				return updater.Experience
@@ -90,7 +91,7 @@ func (r *Runtime) SetUpdates(updates *Updates, focused func() bool, flush ...fun
 		updates.install.windows[r] = 0
 	}
 	m := r.App.Settings
-	m.Version, m.Build = link.ProductVersion, "settings_build_debug"
+	m.Version, m.Build = link.CurrentProductVersion(), "settings_build_debug"
 	if telemetry.BuildRevision != "" {
 		m.Build = "settings_build_release"
 	}

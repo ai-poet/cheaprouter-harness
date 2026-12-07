@@ -62,3 +62,15 @@ role_avatar: Avatar
 role_avatar_seed: Avatar %{seed}
 role_avatar_shuffle: Neu mischen
 role_avatar_none: Standard
+team_from_template: "Aus Vorlage"
+team_lead_auto: "Erstes Mitglied"
+team_member_model: "Modell für %{name}"
+team_member_model_inherit: "Bot-Modell übernehmen"
+team_template_research_squad: "Recherchegruppe"
+team_template_research_squad_description: "Eine Codebasis erkunden und ergänzende Quellen untersuchen."
+team_template_delivery_squad: "Entwicklungsgruppe"
+team_template_delivery_squad_description: "Eine Änderung umsetzen, prüfen und testen."
+team_template_bugfix_squad: "Fehlerbehebungsgruppe"
+team_template_bugfix_squad_description: "Die Fehlerursache finden, den Fehler beheben und die Korrektur überprüfen."
+directory_new_chat: "Neuer Chat"
+backup_open_archived: "Öffnen"

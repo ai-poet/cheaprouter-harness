@@ -7,14 +7,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panes"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type selectionTestTransport struct {
@@ -148,22 +149,23 @@ func TestSessionDeletionReturnsToDraft(t *testing.T) {
 	snapshot.Sessions[2].Config.Assistant = &protocol.PluginConversationBinding{Package: protocol.PluginReference{Name: "fixture"}, ID: "assistant"}
 	f := selectionWindow(t, snapshot)
 	r, app := f.r, f.r.App
-	r.OpenSession(first.String())
-	f.window.Frame()
 	for _, id := range []protocol.SessionID{first, second} {
+		r.OpenSession(id.String())
+		f.window.Frame()
 		cv := app.Data.Find(id.String())
 		if cv == nil || app.FocusedConversation() != cv.ID {
-			t.Fatalf("session %s is not the current fallback: %s", id, app.FocusedConversation())
+			t.Fatalf("session %s did not open: %s", id, app.FocusedConversation())
 		}
+		drafts := r.drafts
 		r.removeSession(cv)
 		r.workers.Wait()
 		f.window.Frame()
-		if app.FocusedConversation() != cv.ID || r.drafts != 0 {
+		if app.FocusedConversation() != cv.ID || r.drafts != drafts {
 			t.Fatal("delete acknowledgement changed the view before the Client observed removal")
 		}
 		f.event(t, "sessions_removed", []protocol.SessionID{id})
-		if app.Data.Find(id.String()) != nil {
-			t.Fatalf("removed session %s remained in Desktop", id)
+		if draft := app.Data.Find(app.FocusedConversation()); app.Data.Find(id.String()) != nil || draft == nil || !unsentDraft(draft) || draft.Node != snapshot.Node.String() {
+			t.Fatalf("removing %s did not open a draft on %s", id, snapshot.Node)
 		}
 	}
 	f.source.mu.Lock()
@@ -177,7 +179,7 @@ func TestSessionDeletionReturnsToDraft(t *testing.T) {
 	if !slices.Equal(removals, []protocol.CommandRemoveSessionPayload{{Session: first, ExpectedRevision: 1}, {Session: second, ExpectedRevision: 1}}) {
 		t.Fatalf("Desktop did not send the expected removals: %+v", removals)
 	}
-	draft := app.FocusedConversation()
+	draft, drafts := app.FocusedConversation(), r.drafts
 	if cv := app.Data.Find(draft); cv == nil || !unsentDraft(cv) || len(app.Sidebar.Order()) != 0 || app.Data.Find(assistant.String()) == nil {
 		t.Fatalf("selected %q instead of a draft with only the embedded assistant left", draft)
 	}
@@ -189,7 +191,7 @@ func TestSessionDeletionReturnsToDraft(t *testing.T) {
 		t.Fatalf("typing did not reach the fallback composer: %q", got)
 	}
 	f.event(t, "cursor", nil)
-	if got := app.Composer(draft).Draft; app.FocusedConversation() != draft || got != "Local input" || r.drafts != 1 {
+	if got := app.Composer(draft).Draft; app.FocusedConversation() != draft || got != "Local input" || r.drafts != drafts {
 		t.Fatalf("unrelated update changed the local draft %q: input %q, drafts %d", draft, got, r.drafts)
 	}
 }
@@ -308,4 +310,99 @@ func TestSessionDeletionKeepsWorkspaceTerminal(t *testing.T) {
 		t.Fatal("leaving the terminal did not recover the empty conversation view")
 	}
 	f.composer(t)
+}
+
+func TestOpenConversationRestoresDraftOnRequestedNode(t *testing.T) {
+	snapshot := selectionSnapshot("Local chat")
+	f := selectionWindow(t, snapshot)
+	r, app := f.r, f.r.App
+	local := snapshot.Node.String()
+	existing := snapshot.Sessions[0].ID.String()
+	remote := (protocol.NodeID{9}).String()
+	app.OpenConversationOn(local, "")
+	localDraft := app.FocusedConversation()
+	app.Composer(localDraft).Draft = "Local input"
+
+	// The ID is valid, but it belongs to another Node.
+	r.OpenSessionOn(remote, existing)
+	f.window.Frame()
+	remoteDraft := app.FocusedConversation()
+	if cv := app.Data.Find(remoteDraft); cv == nil || !unsentDraft(cv) || cv.Node != remote || app.Composer(cv.ID).Host != remote {
+		t.Fatalf("wrong-node session selected %q instead of a draft on %s", remoteDraft, remote)
+	}
+	field := f.composer(t)
+	f.window.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
+	f.window.Type("Remote input")
+	f.window.Frame()
+	if !app.OpenConversationOn(local, existing) {
+		t.Fatal("could not open the existing session on its Node")
+	}
+	f.window.Frame()
+	for _, id := range []string{(protocol.SessionID{8}).String(), (protocol.SessionID{}).String(), ""} {
+		if app.OpenConversationOn(remote, id) {
+			t.Fatalf("opened missing session %q", id)
+		}
+		f.window.Frame()
+		if app.FocusedConversation() != remoteDraft || f.composer(t).Value != "Remote input" {
+			t.Fatalf("opening %q lost the requested Node's draft", id)
+		}
+	}
+	app.OpenConversationOn(local, "")
+	f.window.Frame()
+	if app.FocusedConversation() != localDraft || f.composer(t).Value != "Local input" {
+		t.Fatal("the remote fallback displaced the existing local draft")
+	}
+
+	missing := protocol.SessionID{8}.String()
+	app.OpenConversationOn(local, existing)
+	r.enqueue(func(c *ui.Context) {
+		if !r.openChatLink(c, existing, "sailry://session/"+missing) {
+			t.Error("the stale session link was not handled")
+		}
+	})
+	f.window.Frame()
+	if app.FocusedConversation() != localDraft || f.composer(t).Value != "Local input" {
+		t.Fatal("the stale link did not restore the draft on its source Node")
+	}
+
+	app.Data.Notices = append(app.Data.Notices, &viewmodel.Notice{ID: "old-notice", Node: remote, Session: missing})
+	r.OpenNotice("old-notice")
+	f.window.Frame()
+	if app.FocusedConversation() != remoteDraft || f.composer(t).Value != "Remote input" {
+		t.Fatal("the stale notification did not restore the draft on its recorded Node")
+	}
+}
+
+func TestOpenSessionYieldsToEditedFallbackDraft(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		name := "untouched"
+		if edited {
+			name = "edited"
+		}
+		t.Run(name, func(t *testing.T) {
+			full := selectionSnapshot("Existing chat", "Late chat")
+			initial := full
+			initial.Sessions = full.Sessions[:1:1]
+			f := selectionWindow(t, initial)
+			r, app := f.r, f.r.App
+			target := full.Sessions[1].ID.String()
+			r.OpenSessionOn(full.Node.String(), target)
+			f.window.Frame()
+			draft := app.FocusedConversation()
+			if cv := app.Data.Find(draft); cv == nil || !unsentDraft(cv) {
+				t.Fatal("opening an unprojected session did not immediately open an editable draft")
+			}
+			f.composer(t)
+			want := target
+			if edited {
+				app.Composer(draft).Draft = "Keep working here"
+				want = draft
+			}
+			full.Cursor = r.controller.Snapshot().Cursor + 1
+			f.update(t, full.Cursor, protocol.Update{Kind: "snapshot", Data: full})
+			if got := app.FocusedConversation(); got != want {
+				t.Fatalf("late projection focused %q, want %q", got, want)
+			}
+		})
+	}
 }

@@ -45,7 +45,7 @@ func (r *Runtime) finishConversationFrame() {
 			continue
 		}
 		cv.Turns, cv.Queue = nil, nil
-		cv.Session.ResolveImage, cv.Session.Embed = nil, nil
+		cv.Session.ResolveImage, cv.Session.Embed, cv.Session.OpenTurnFile = nil, nil, nil
 		cv.Waiting, cv.Animating = composer.Interactions{}, false
 		delete(r.conversationPresentations, cv)
 		if r.childConversations[cv.ID] == cv {

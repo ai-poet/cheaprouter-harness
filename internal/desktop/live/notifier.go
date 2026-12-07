@@ -272,6 +272,9 @@ func (n *Notifier) flush() {
 // noticeText is what a notice says in a language. A package's heading goes
 // above the notice's own title, which then leads the body.
 func noticeText(notice *viewmodel.Notice, language string) (title, body string) {
+	if notice.Kind == viewmodel.NoticeApproval && notice.Bot != "" {
+		return i18n.In(language, "approval_pending"), discussionApprovalSource(language, notice.Title, notice.Bot)
+	}
 	title, body = notice.Title, notice.Message
 	if heading := shell.NoticeHeading(notice, language); heading != "" {
 		parts := []string{}

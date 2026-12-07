@@ -33,6 +33,33 @@ activity_waiting: Needs attention
 notification_unread: Unread
 project_sessions_empty: No sessions
 project_archived: Archived
+project_tasks: Tasks
+project_tasks_empty: No tasks
+project_tasks_new: New task
+project_tasks_title: Title
+project_tasks_description: Description
+project_tasks_criteria: Acceptance criteria (one per line)
+project_tasks_dispatch: Dispatch
+project_tasks_recipient: Recipient
+project_tasks_select_recipient: Select a Bot or Team
+project_tasks_bot: Bot
+project_tasks_team: Team
+project_tasks_mode: Work mode
+project_tasks_worktree: Worktree
+project_tasks_default_worktree: Project default
+project_tasks_todo: To do
+project_tasks_in_progress: In progress
+project_tasks_needs_input: Needs input
+project_tasks_done: Done
+project_tasks_failed: Failed
+project_tasks_load_failed: Could not load tasks.
+project_tasks_created: Task created.
+project_tasks_started: Task started.
+project_tasks_changed: Task or dispatch settings changed. Review and try again.
+project_tasks_check: Check result
+project_tasks_uncertain: Result unconfirmed. Check the original request.
+project_tasks_unconfirmed: Result could not be confirmed. Review the board before trying again.
+project_tasks_more: Load more
 settings_group_app: Application
 settings_group_ai: AI
 settings_group_tools: Tools and connections
@@ -139,6 +166,7 @@ turn_completed: Completed
 turn_thinking: Thinking
 tool_failed: Tool execution failed
 approval_pending: Waiting for approval
+approval_discussion_source: 'Conversation: %{session} · Bot: %{bot}'
 content_copied: Copied
 tool_copy: Copy
 tool_rows_earlier: Show %{count} earlier
@@ -263,6 +291,8 @@ content_copy: Copy
 workspace_copy_title: Copy title
 session_copy_id: Copy session ID
 workspace_copy_path: Copy path
+conversation_participant_user: User
+conversation_participant_system: System
 conversation_export: Export
 conversation_export_markdown: Markdown
 conversation_export_html: HTML
@@ -682,9 +712,16 @@ composer_effort_reset: Reset to default
 composer_feature_description: May cost more
 composer_feature_off: "Off"
 composer_feature_fast: Fast
+composer_feature_ultrafast: Ultrafast
 composer_feature_fast_unsupported: Not supported by this model
-composer_execution_model: Model only
+composer_execution_model: Single model
+composer_execution_team: Team
+composer_execution_mode: Execution mode
 composer_team_lead: Lead
+composer_team_member: '%{count} member'
+composer_team_members: '%{count} members'
+composer_change_team: Change team
+composer_dispatch_bot: Send to Bot
 composer_team_manage: Manage teams
 model_score_overall: Overall
 model_score_tested: 'Tested: %{effort}'
@@ -725,7 +762,7 @@ reference_empty: No matching references
 reference_host: Host
 reference_project: Project
 reference_worktree: Worktree
-reference_one_agent: Only one subagent per message; remove the selected subagent first
+reference_one_agent: Only one agent or team per message; remove the selected recipient first
 composer_commands: Instructions
 composer_command_review: Review changes
 composer_command_test: Run tests
@@ -970,6 +1007,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: Message display
 settings_message_display_description: Compact mode hides reasoning and groups adjacent tools
 settings_message_text_size: Text size
+settings_prompt_suggestions: Follow-up suggestions
+settings_prompt_suggestions_description: Request suggested replies after a completed turn.
+settings_pinned_starters: Pinned starters
+settings_pinned_starters_description: Add one prompt per line to the conversation welcome page.
+suggestion_settings_failed: Could not save prompt settings.
+suggestion_settings_conflict: Prompt settings changed. Review and save again.
+suggestion_settings_unknown: Could not confirm whether prompt settings were saved.
+starter_template_assistant: Help me make a plan.
+starter_template_explore: Show me where to start in this codebase.
+starter_template_research: Research this topic and cite the strongest sources.
+starter_template_research_team: Map the relevant code and supporting evidence.
+starter_template_delivery_team: Plan the change and how to verify it.
+starter_template_bugfix_team: Help me reproduce and diagnose this bug.
 settings_messages: Messages
 settings_name: Name
 settings_notifications: Notifications
@@ -1338,6 +1388,16 @@ team_duplicate: Duplicate
 team_copy_name: '%{name} copy'
 team_create: Create
 team_saved: Team saved
+team_from_template: From template
+team_lead_auto: First member
+team_member_model: Model for %{name}
+team_member_model_inherit: Follow Bot model
+team_template_research_squad: Research group
+team_template_research_squad_description: Explore a codebase and investigate supporting sources.
+team_template_delivery_squad: Delivery group
+team_template_delivery_squad_description: Implement a change, review it, and test the result.
+team_template_bugfix_squad: Bug fix group
+team_template_bugfix_squad_description: Find the cause of a bug, fix it, and prove the fix.
 teams_role_edit: Edit role
 role_presets: Presets
 role_id: Identifier
@@ -1350,6 +1410,39 @@ role_avatar: Avatar
 role_avatar_seed: Avatar %{seed}
 role_avatar_shuffle: Shuffle
 role_avatar_none: Default
+settings_bots: Bots
+directory_new_chat: New chat
+backup_open_archived: Open
+bots_empty: No Bots yet
+bot_from_template: Start from a template
+bot_new: New Bot
+bot_edit: Edit Bot
+bot_delete_prompt: Delete Bot “%{name}”? It will be removed from any teams that use it.
+bot_created: Bot created
+bot_template_assistant: Assistant
+bot_template_assistant_description: Help with planning, questions, and everyday tasks
+bot_template_explore: Explore
+bot_template_explore_description: Inspect a codebase and report findings with exact paths
+bot_template_research: Research
+bot_template_research_description: Investigate public sources and cite the evidence
+bot_avatar_more: More portraits
+bot_memory: Memory
+bot_notebook: Notebook
+bot_note_revision: 'Saved revision: %{revision}'
+bot_note_empty: No saved text.
+bot_note_refresh: Refresh
+bot_note_refresh_needed: Refresh before saving or restoring.
+bot_note_restore: Restore previous version
+bot_note_restore_prompt: Restore the previous notebook version for “%{name}”? This replaces the saved text.
+bot_note_saved_text: Current saved text
+bot_note_keep_draft: Keep draft on revision %{revision}
+bot_note_check: Check original request
+bot_note_read_failed: Could not read the notebook.
+bot_note_write_failed: Could not update the notebook.
+bot_note_conflict: The notebook changed. Refresh to review the saved version.
+bot_note_unknown: Could not confirm the notebook update.
+bot_note_saved: Notebook saved.
+bot_note_restored: Previous notebook version restored.
 market_plugin_details: Plugin details
 market_skill_details: Skill details
 market_theme_details: Theme details
@@ -1386,10 +1479,12 @@ market_category_entertainment: Fun
 market_plugins: Plugins
 market_skills: Skills
 market_themes: Themes
+market_bots: Bots
 market_kind: Market type
 market_search_plugins: Search plugins
 market_search_skills: Search skills
 market_search_themes: Search themes
+market_search_bots: Search Bots
 market_all: All
 market_installed_only: Installed only
 market_theme_current: In use
@@ -1403,6 +1498,8 @@ market_skill_catalog_invalid_response: Invalid catalog response
 market_skill_catalog_timeout: Catalog request timed out
 market_theme_apply: Apply
 market_no_themes: No matching themes
+market_no_bots: No matching Bots
+market_bot_conflict: Bot changed. Review the catalog before trying again.
 market_theme_builtin: Built-in
 plugins_settings_title: Plugin configuration
 plugins_failed: Plugin operation failed

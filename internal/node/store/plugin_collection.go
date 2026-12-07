@@ -79,15 +79,24 @@ func CollectPlugins(ctx context.Context, db *sql.Conn) (map[string]struct{}, err
 		return nil, err
 	}
 	for rows.Next() {
-		var body string
+		// A holder row can carry no reference at all (for example a dispatch job
+		// queued before its package was captured), which json_extract renders as
+		// SQL NULL; such rows hold no package and are skipped.
+		var body sql.NullString
 		if err = rows.Scan(&body); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		if !body.Valid || body.String == "" || body.String == "null" {
+			continue
+		}
 		var reference protocol.PluginReference
-		if err = json.Unmarshal([]byte(body), &reference); err != nil {
+		if err = json.Unmarshal([]byte(body.String), &reference); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if reference.Digest == "" {
+			continue
 		}
 		packages[reference.Digest] = struct{}{}
 		if reference.SettingsRevision != 0 {

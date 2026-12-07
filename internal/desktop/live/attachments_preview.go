@@ -12,6 +12,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -27,7 +28,15 @@ type attachmentDocumentImage struct {
 	loading, failed bool
 }
 
-func (r *Runtime) openCapturedFilePreview(session string, file conversation.File, descriptor attachmentDescriptor) {
+func (r *Runtime) openCapturedFilePreview(session string, file conversation.File, descriptor attachmentDescriptor, sources ...*conversationResources) {
+	var source *conversationResources
+	if len(sources) != 0 {
+		source = sources[0]
+	}
+	if source != nil && (source.session != session || descriptor.session.String() != session || source.owner != r || !source.current()) {
+		r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "file preview source is unavailable"))
+		return
+	}
 	if descriptor.artifact == nil {
 		file.Kind = attachmentFileKind(file.Path, descriptor.mime)
 	}
@@ -35,18 +44,41 @@ func (r *Runtime) openCapturedFilePreview(session string, file conversation.File
 		r.openExternalAttachment(descriptor, false)
 		return
 	}
-	file.ID = "preview/" + r.controller.Target().String() + "/" + session + "/" + file.ID
+	file.ID = fmt.Sprintf("preview/%s/%s/%s/%s", r.controller.Target(), session, descriptor.worktree, file.ID)
+	// The window's panel resources are stored by tab ID, including while
+	// parked. A mirrored transcript must not overwrite another host's tab.
+	var tab panel.Tab
+	file.State = conversation.PreviewLoading
+	if file.Kind != conversation.ImageFile {
+		if source != nil {
+			file.ID = r.App.PanelResourceID(source.host, file.ID)
+			if !r.App.OpenScopedPanel(source.host, func(p *panel.State) { p.ShowArtifact(file) }) {
+				r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "file preview panel is unavailable"))
+				return
+			}
+		} else {
+			r.App.Panel.ShowArtifact(file)
+			r.App.PanelOpen = true
+		}
+		tab = panel.Tab{Kind: panel.Artifact, ID: file.ID}
+	}
 	r.attachments.previewGeneration[file.ID]++
 	generation := r.attachments.previewGeneration[file.ID]
-	file.State = conversation.PreviewLoading
 	ctx := r.attachments.ctx
 	var preview *filePreview
 	var document *documentImages
 	if file.Kind == conversation.ImageFile {
 		preview, ctx = r.beginFilePreview(file, fileview.Callbacks{Image: func(action kit.ImageAction, _ conversation.Image) {
-			r.enqueue(func(c *ui.Context) { r.attachmentImageDescriptorAction(c, action, descriptor) })
+			r.enqueue(func(c *ui.Context) {
+				if r.localRuntime().filePreview == preview && preview.open && (source == nil || source.current()) {
+					r.attachmentImageDescriptorAction(c, action, descriptor)
+				}
+			})
 		}})
 		preview.worktree = descriptor.worktree
+		if source != nil {
+			preview.current = source.current
+		}
 	} else {
 		r.attachments.previews[file.ID] = descriptor
 		if old := r.attachments.previewDocuments[file.ID]; old != nil {
@@ -66,8 +98,7 @@ func (r *Runtime) openCapturedFilePreview(session string, file conversation.File
 		document = newDocumentImages(ctx, r, descriptor, version)
 		r.attachments.previewDocuments[file.ID] = document
 		ctx = document.ctx
-		r.App.Panel.ShowArtifact(file)
-		r.App.PanelOpen = true
+		delete(r.attachments.previewHTML, file.ID)
 	}
 	r.async(func() {
 		loaded, content, err := r.readAttachmentPreview(ctx, descriptor, file)
@@ -78,7 +109,10 @@ func (r *Runtime) openCapturedFilePreview(session string, file conversation.File
 			if r.attachments.previewGeneration[file.ID] != generation || ctx.Err() != nil {
 				return
 			}
-			if preview != nil && (r.localRuntime().filePreview != preview || !preview.open) {
+			if preview != nil && (r.localRuntime().filePreview != preview || !preview.open || source != nil && !source.current()) {
+				return
+			}
+			if source != nil && tab != (panel.Tab{}) && !r.App.PanelOwnsTab(source.host, tab) {
 				return
 			}
 			if err != nil {
@@ -387,6 +421,12 @@ func (r *Runtime) renderArtifactPreview(c *ui.Context, file conversation.File) b
 	html, loaded := r.attachments.previewHTML[file.ID]
 	if !ok || !loaded || descriptor.artifact == nil {
 		return false
+	}
+	if preview := r.attachments.native.documentPreview; preview != nil {
+		return preview(c, "preview/"+file.ID, html, func() bool {
+			latest, ok := r.attachments.previewHTML[file.ID]
+			return ok && latest == html && r.App.Page == shell.ConversationPage && r.App.Panel.Active == (panel.Tab{Kind: panel.Artifact, ID: file.ID})
+		})
 	}
 	return r.attachments.native.DocumentView(c, *descriptor.artifact, html)
 }

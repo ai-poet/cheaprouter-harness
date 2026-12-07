@@ -33,6 +33,33 @@ activity_waiting: 注意が必要です
 notification_unread: 未読
 project_sessions_empty: セッションなし
 project_archived: アーカイブ済み
+project_tasks: タスク
+project_tasks_empty: タスクはありません
+project_tasks_new: 新しいタスク
+project_tasks_title: タイトル
+project_tasks_description: 説明
+project_tasks_criteria: 受け入れ基準（1 行に 1 項目）
+project_tasks_dispatch: 割り当てて開始
+project_tasks_recipient: 担当先
+project_tasks_select_recipient: ボットまたはチームを選択
+project_tasks_bot: ボット
+project_tasks_team: チーム
+project_tasks_mode: 作業モード
+project_tasks_worktree: 作業ツリー
+project_tasks_default_worktree: プロジェクトの既定値
+project_tasks_todo: 未着手
+project_tasks_in_progress: 進行中
+project_tasks_needs_input: 入力が必要
+project_tasks_done: 完了
+project_tasks_failed: 失敗
+project_tasks_load_failed: タスクを読み込めませんでした。
+project_tasks_created: タスクを作成しました。
+project_tasks_started: タスクを開始しました。
+project_tasks_changed: タスクまたは割り当て設定が変更されました。確認してから再試行してください。
+project_tasks_check: 結果を確認
+project_tasks_uncertain: 結果は未確認です。元のリクエストを確認してください。
+project_tasks_unconfirmed: 結果を確認できませんでした。再試行する前にタスクボードを確認してください。
+project_tasks_more: さらに読み込む
 settings_group_app: アプリケーション
 settings_group_ai: AI
 settings_group_tools: ツールと接続
@@ -139,6 +166,7 @@ turn_completed: 完了
 turn_thinking: 思考
 tool_failed: ツールの実行に失敗しました
 approval_pending: 承認待ち
+approval_discussion_source: 会話：%{session}・Bot：%{bot}
 content_copied: コピー
 tool_copy: コピー
 tool_rows_earlier: 前の %{count} 件を表示
@@ -263,6 +291,8 @@ content_copy: コピー
 workspace_copy_title: タイトルをコピー
 session_copy_id: セッション ID をコピー
 workspace_copy_path: パスをコピー
+conversation_participant_user: ユーザー
+conversation_participant_system: システム
 conversation_export: エクスポート
 conversation_export_markdown: Markdown
 conversation_export_html: HTML
@@ -682,9 +712,16 @@ composer_effort_reset: デフォルトに戻す
 composer_feature_description: 追加料金の可能性あり
 composer_feature_off: オフ
 composer_feature_fast: 高速
+composer_feature_ultrafast: 超高速
 composer_feature_fast_unsupported: このモデルは非対応
 composer_execution_model: 単一モデル
+composer_execution_team: Team
+composer_execution_mode: Execution mode
 composer_team_lead: リーダー
+composer_team_member: '%{count} member'
+composer_team_members: '%{count} members'
+composer_change_team: チームを切り替え
+composer_dispatch_bot: Bot に送信
 composer_team_manage: チームを管理
 model_score_overall: 総合スコア
 model_score_tested: 測定時：%{effort}
@@ -725,7 +762,7 @@ reference_empty: マッチする参照はありません
 reference_host: ホスト
 reference_project: プロジェクト
 reference_worktree: ワークツリー
-reference_one_agent: メッセージごとにサブエージェントを一つだけ削除します。選択したサブエージェントを先に削除します
+reference_one_agent: 1 つのメッセージで指定できるのは 1 人のエージェントか 1 チームです。先に選択済みの宛先を削除してください。
 composer_commands: 指示
 composer_command_review: 変更を見直す
 composer_command_test: 実行テスト
@@ -970,6 +1007,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: メッセージ表示
 settings_message_display_description: コンパクトモードは推論を隠し、隣接するツールをグループ化します
 settings_message_text_size: 文字サイズ
+settings_prompt_suggestions: フォローアップの提案
+settings_prompt_suggestions_description: ターンの完了後に次の入力候補を取得します。
+settings_pinned_starters: 固定した開始プロンプト
+settings_pinned_starters_description: 会話のようこそ画面に表示するプロンプトを1行に1つ入力します。
+suggestion_settings_failed: プロンプト設定を保存できませんでした。
+suggestion_settings_conflict: プロンプト設定が変更されました。確認して再度保存してください。
+suggestion_settings_unknown: プロンプト設定が保存されたか確認できませんでした。
+starter_template_assistant: 計画を立てるのを手伝ってください。
+starter_template_explore: このコードベースのどこから見始めればよいか教えてください。
+starter_template_research: このテーマを調べ、根拠の強い情報源を引用してください。
+starter_template_research_team: 関連コードと裏付けを整理してください。
+starter_template_delivery_team: 変更内容と検証方法を計画してください。
+starter_template_bugfix_team: この不具合の再現と原因特定を手伝ってください。
 settings_messages: メッセージ
 settings_name: 名前
 settings_notifications: 通知
@@ -1338,6 +1388,16 @@ team_duplicate: 複製
 team_copy_name: '%{name} のコピー'
 team_create: 作成
 team_saved: チームを保存しました
+team_from_template: テンプレートから作成
+team_lead_auto: 最初のメンバー
+team_member_model: '%{name} のモデル'
+team_member_model_inherit: Bot のモデルを使用
+team_template_research_squad: 調査グループ
+team_template_research_squad_description: コードベースを調べ、関連資料を確認します。
+team_template_delivery_squad: 開発グループ
+team_template_delivery_squad_description: 変更を実装してレビューし、結果をテストします。
+team_template_bugfix_squad: バグ修正グループ
+team_template_bugfix_squad_description: バグの原因を特定して修正し、結果を検証します。
 teams_role_edit: ロールを編集
 role_presets: プリセット
 role_id: 識別子
@@ -1350,6 +1410,39 @@ role_avatar: アバター
 role_avatar_seed: アバター %{seed}
 role_avatar_shuffle: シャッフル
 role_avatar_none: デフォルト
+settings_bots: ボット
+directory_new_chat: 新しいチャット
+backup_open_archived: 開く
+bots_empty: ボットがありません
+bot_from_template: テンプレートから作成
+bot_new: 新しいボット
+bot_edit: ボットを編集
+bot_delete_prompt: ボット「%{name}」を削除しますか？所属チームからも削除されます。
+bot_created: ボットを作成しました
+bot_template_assistant: アシスタント
+bot_template_assistant_description: 計画、質問、日々の作業を支援
+bot_template_explore: 探索
+bot_template_explore_description: コードベースを調べ、正確なパス付きで結果を報告
+bot_template_research: 調査
+bot_template_research_description: 公開情報を調べ、根拠を引用
+bot_avatar_more: 他のアバター
+bot_memory: Memory
+bot_notebook: Notebook
+bot_note_revision: 'Saved revision: %{revision}'
+bot_note_empty: No saved text.
+bot_note_refresh: Refresh
+bot_note_refresh_needed: Refresh before saving or restoring.
+bot_note_restore: Restore previous version
+bot_note_restore_prompt: Restore the previous notebook version for “%{name}”? This replaces the saved text.
+bot_note_saved_text: Current saved text
+bot_note_keep_draft: Keep draft on revision %{revision}
+bot_note_check: Check original request
+bot_note_read_failed: Could not read the notebook.
+bot_note_write_failed: Could not update the notebook.
+bot_note_conflict: The notebook changed. Refresh to review the saved version.
+bot_note_unknown: Could not confirm the notebook update.
+bot_note_saved: Notebook saved.
+bot_note_restored: Previous notebook version restored.
 market_plugin_details: プラグイン詳細
 market_skill_details: スキル詳細
 market_theme_details: テーマ詳細
@@ -1386,10 +1479,12 @@ market_category_entertainment: エンタメ
 market_plugins: プラグイン
 market_skills: スキル
 market_themes: テーマ
+market_bots: ボット
 market_kind: マーケットの種類
 market_search_plugins: プラグインを検索
 market_search_skills: スキルを検索
 market_search_themes: テーマを検索
+market_search_bots: ボットを検索
 market_all: すべて
 market_installed_only: インストール済みのみ
 market_theme_current: 使用中
@@ -1403,6 +1498,8 @@ market_skill_catalog_invalid_response: カタログの応答が無効です
 market_skill_catalog_timeout: カタログのリクエストがタイムアウトしました
 market_theme_apply: 適用
 market_no_themes: 一致するテーマがありません
+market_no_bots: 一致するボットがありません
+market_bot_conflict: ボットが変更されました。カタログを確認してから再試行してください。
 market_theme_builtin: 内蔵
 plugins_settings_title: プラグイン設定
 plugins_failed: プラグイン操作に失敗しました

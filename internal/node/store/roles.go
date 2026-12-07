@@ -50,11 +50,11 @@ func validRolePackage(value string) bool {
 	return true
 }
 
-// validateAvatarAppearance checks a role's or a team's appearance: its icon
-// is a project icon or a generated avatar's seed (protocol.RoleAvatarSeed),
-// which the Desktop draws.
-func validateAvatarAppearance(appearance protocol.ProjectsAppearance) error {
-	if _, ok := protocol.RoleAvatarSeed(appearance.Icon); ok {
+// Roles and teams accept project icons and historical seeded avatars. Only
+// roles also accept Bot portraits. Validate the color without rewriting the
+// stored icon.
+func validateAvatarAppearance(appearance protocol.ProjectsAppearance, bot bool) error {
+	if _, ok := protocol.RoleAvatarSeed(appearance.Icon); ok || bot && protocol.ValidBotAvatar(appearance.Icon) {
 		appearance.Icon = protocol.DefaultProjectsAppearance().Icon
 	}
 	return validateAppearance(appearance)
@@ -70,7 +70,7 @@ func ValidateRole(role protocol.RoleProfile) error {
 		return invalid("role model identifier is invalid")
 	}
 	if role.Appearance != nil {
-		if err := validateAvatarAppearance(*role.Appearance); err != nil {
+		if err := validateAvatarAppearance(*role.Appearance, true); err != nil {
 			return err
 		}
 	}
@@ -149,6 +149,10 @@ func listedRoleProvider(ctx context.Context, db *sql.Conn, id protocol.ProviderI
 	return *stored.Provider, nil
 }
 func putRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expected uint64) (protocol.RoleProfile, error) {
+	return saveRole(ctx, db, role, expected, "", nil)
+}
+
+func saveRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expected uint64, templateKey string, catalog *protocol.RoleCatalogOrigin) (protocol.RoleProfile, error) {
 	if err := ValidateRole(role); err != nil {
 		return role, err
 	}
@@ -164,8 +168,17 @@ func putRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expec
 		return role, err
 	}
 	revision := uint64(0)
+	// Install origin and private skill summaries are not editable fields.
+	role.TemplateKey = templateKey
+	role.Catalog = catalog
+	role.BotSkills = nil
 	if current != nil {
 		revision = current.Revision
+		role.TemplateKey = current.TemplateKey
+		if catalog == nil {
+			role.Catalog = current.Catalog
+		}
+		role.BotSkills = current.BotSkills
 	}
 	if err = checkRevision(revision, expected); err != nil {
 		return role, err
@@ -187,7 +200,7 @@ func putRole(ctx context.Context, db *sql.Conn, role protocol.RoleProfile, expec
 		}
 	}
 	if role.Appearance == nil {
-		role.Appearance = appearanceFor(role.Key)
+		role.Appearance = &protocol.ProjectsAppearance{Icon: protocol.BotAvatarFor(role.ID.String()), Color: "none"}
 	}
 	role.Revision, err = nextRevision(revision)
 	if err != nil {
@@ -208,23 +221,41 @@ func ValidateTeam(team protocol.TeamProfile) error {
 		return invalid("team key or name is invalid")
 	}
 	if team.Appearance != nil {
-		if err := validateAvatarAppearance(*team.Appearance); err != nil {
+		if err := validateAvatarAppearance(*team.Appearance, false); err != nil {
 			return err
 		}
 	}
-	if team.Model != nil && strings.TrimSpace(team.Model.Model) == "" {
-		return invalid("team model identifier is invalid")
+	if team.Model != nil && (team.Model.Provider == (protocol.ProviderID{}) || strings.TrimSpace(team.Model.Model) == "") {
+		return invalid("team model selection is invalid")
 	}
 	seen := map[protocol.RoleID]bool{}
 	for _, id := range team.Members {
+		if id == (protocol.RoleID{}) {
+			return invalid("team member identity is invalid")
+		}
 		if seen[id] {
 			return invalid("team members must be distinct")
 		}
 		seen[id] = true
 	}
+	if team.Lead != nil && !seen[*team.Lead] {
+		return invalid("team lead must be a member")
+	}
+	for id, selection := range team.MemberModels {
+		if !seen[id] {
+			return invalid("team model override must select a member")
+		}
+		if selection.Provider == (protocol.ProviderID{}) || strings.TrimSpace(selection.Model) == "" {
+			return invalid("team member model selection is invalid")
+		}
+	}
 	return nil
 }
 func putTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expected uint64) (protocol.TeamProfile, error) {
+	return saveTeam(ctx, db, team, expected, "")
+}
+
+func saveTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expected uint64, templateKey string) (protocol.TeamProfile, error) {
 	if err := ValidateTeam(team); err != nil {
 		return team, err
 	}
@@ -240,8 +271,10 @@ func putTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expec
 		return team, err
 	}
 	revision := uint64(0)
+	team.TemplateKey = templateKey
 	if current != nil {
 		revision = current.Revision
+		team.TemplateKey = current.TemplateKey
 	}
 	if err = checkRevision(revision, expected); err != nil {
 		return team, err
@@ -260,6 +293,15 @@ func putTeam(ctx context.Context, db *sql.Conn, team protocol.TeamProfile, expec
 		}
 		if role == nil {
 			return team, fault(protocol.ErrorCodeNotFound, "team role does not exist")
+		}
+		if selection, ok := team.MemberModels[id]; ok {
+			provider, err := listedRoleProvider(ctx, db, selection.Provider)
+			if err != nil {
+				return team, err
+			}
+			if err := validateRoleModel(provider, selection); err != nil {
+				return team, err
+			}
 		}
 	}
 	if team.Model != nil {

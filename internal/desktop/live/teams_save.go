@@ -5,11 +5,11 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func modelDraft(id, effort string, previous *protocol.RoleModel) (*protocol.RoleModel, error) {
@@ -145,6 +145,34 @@ func (r *Runtime) teamDraft(d viewmodel.Team) (protocol.TeamProfile, error) {
 		}
 		profile.Members = append(profile.Members, id)
 	}
+	profile.Lead = nil
+	if d.LeadRole != "" {
+		id, err := protocol.ParseRoleID(d.LeadRole)
+		if err != nil {
+			return profile, err
+		}
+		profile.Lead = &id
+	}
+	previousModels := profile.MemberModels
+	profile.MemberModels = nil
+	for member, override := range d.MemberModels {
+		id, err := protocol.ParseRoleID(member)
+		if err != nil {
+			return profile, err
+		}
+		previous := previousModels[id]
+		model, err := modelDraft(override.Model, override.Effort, &previous)
+		if err != nil {
+			return profile, err
+		}
+		if model != nil {
+			draftFeatures(model, override.Features)
+			if profile.MemberModels == nil {
+				profile.MemberModels = make(map[protocol.RoleID]protocol.RoleModel)
+			}
+			profile.MemberModels[id] = *model
+		}
+	}
 	return profile, nil
 }
 
@@ -186,6 +214,12 @@ func (r *Runtime) saveTeam(d viewmodel.Team, done func(kit.Outcome)) {
 		}
 		done(outcome)
 	})
+}
+
+func (r *Runtime) installTeam(key string, done func(kit.Outcome)) {
+	r.teamCommand("team-template/"+key,
+		protocol.Command{Kind: "install_team_template", Data: protocol.InstallTeamTemplate{Key: key}},
+		true, "team_saved", done)
 }
 
 func (r *Runtime) removeRole(d viewmodel.Role, done func(kit.Outcome)) {

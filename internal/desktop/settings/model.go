@@ -47,6 +47,12 @@ func (s *Stored[T]) Commit() kit.Outcome {
 // none, as the reference's switches show no success toast.
 type Messages struct{ Done, Failed, Conflict, Uncertain string }
 
+// PromptSettings holds the follow-up switch and the welcome editor's lines.
+type PromptSettings struct {
+	Enabled  bool
+	Starters string
+}
+
 // report shows a save's outcome as a toast, the only place outcomes show.
 func report(c *ui.Context, o kit.Outcome, m Messages) {
 	key := map[kit.Outcome]string{kit.Done: m.Done, kit.Failed: m.Failed, kit.Conflict: m.Conflict, kit.Uncertain: m.Uncertain}[o]
@@ -139,6 +145,7 @@ type Model struct {
 	HooksSandboxed      func() bool
 	ConcurrencyReadOnly bool
 	TeamActions         *TeamActions
+	BotMemoryActions    *BotMemoryActions
 	SaveTelemetry       func()
 	ResetTelemetry      func()
 	Trace               Stored[TraceOptions]
@@ -175,6 +182,9 @@ type Model struct {
 	Sandbox Stored[bool]
 	// CodeIndex is whether the Node indexes project code for its code tools.
 	CodeIndex      Stored[bool]
+	Prompts        *Stored[PromptSettings]
+	SavePrompts    func(enabledOnly bool)
+	RetryPrompts   func()
 	SessionOrder   int     // 0 created, 1 updated, 2 name: a sidebar.Sort
 	MessageDisplay int     // 0 detailed, 1 compact
 	TextSize       float64 // 12..18, a pixel a step; DefaultTextSize unless chosen
@@ -220,30 +230,34 @@ type Model struct {
 
 	// Teams: the teams, the roles, the child concurrency and the tab (0 teams, 1
 	// roles).
-	Teams        []preview.Team
-	Roles        []preview.Role
-	Concurrency  Stored[float64]
-	TeamTab      int
-	teamEdit     teamEditor
-	roleEdit     roleEditor
-	teamRemoving string
-	roleRemoving string
+	Teams         []preview.Team
+	Roles         []preview.Role
+	Concurrency   Stored[float64]
+	TeamTab       int
+	teamEdit      teamEditor
+	teamTemplates teamTemplateDialog
+	roleEdit      roleEditor
+	teamRemoving  string
+	roleRemoving  string
+	botTemplates  botTemplateDialog
 
 	// Plugins, Skills and Market (plugins*, skills,
 	// market*): the installed packages, the market's
 	// plugins, skills and themes, and the installed skills.
 	// models, with the pages' searches and filters.
-	Packages        []preview.Package
-	MarketPlugins   []preview.Package
-	SkillList       []preview.Skill
-	MarketSkills    []preview.Skill
-	Themes          []preview.MarketTheme
-	SkillQuery      string
-	MarketKind      int // 0 plugins, 1 skills, 2 themes
-	MarketQuery     string
-	MarketCategory  int // of marketCategories
-	MarketMode      int // 0 all, 1 dark, 2 light
-	MarketInstalled bool
+	Packages          []preview.Package
+	MarketPlugins     []preview.Package
+	SkillList         []preview.Skill
+	MarketSkills      []preview.Skill
+	Themes            []preview.MarketTheme
+	MarketBots        []MarketBot
+	MarketBotsLoading bool
+	SkillQuery        string
+	MarketKind        int // 0 plugins, 1 skills, 2 themes, 3 Bots
+	MarketQuery       string
+	MarketCategory    int // of marketCategories
+	MarketMode        int // 0 all, 1 dark, 2 light
+	MarketInstalled   bool
 	// MarketLoad is the catalog's load: the cards' skeleton shows while
 	// it runs, from the market's first frame.
 	MarketLoad  preview.Fetch
@@ -352,11 +366,11 @@ func NewModel(d *preview.Settings) *Model {
 		Media: stored([4]string{}), MediaOptions: pr.Media,
 		Services: cn.Services, ConnTypes: cn.Types, ConnAccounts: cn.Accounts,
 		Teams: td.Teams, Roles: td.Roles, Concurrency: stored(td.Concurrency),
-		Packages: ex.Packages, MarketPlugins: ex.Catalog, SkillList: ex.Skills, MarketSkills: ex.Market, Themes: ex.Themes,
+		Packages: ex.Packages, MarketPlugins: ex.Catalog, SkillList: ex.Skills, MarketSkills: ex.Market, Themes: ex.Themes, MarketBots: previewMarketBots(),
 		Notify: [4]bool{true, true, true, true}, Toast: 1,
 		Power:     stored(d.PreventSleep),
 		Telemetry: stored(Telemetry{Errors: d.Errors, Metrics: d.Metrics}),
-		Sandbox:   stored(d.Sandbox), CodeIndex: stored(true), TextSize: DefaultTextSize, SessionOrder: 1,
+		Sandbox:   stored(d.Sandbox), CodeIndex: stored(true), Prompts: new(stored(PromptSettings{Enabled: true})), TextSize: DefaultTextSize, SessionOrder: 1,
 		Keys:   NewKeys(),
 		Host:   stored(TerminalHost{Env: d.Env}),
 		Shells: d.Shells, PasteProtection: true, FontSize: 13,

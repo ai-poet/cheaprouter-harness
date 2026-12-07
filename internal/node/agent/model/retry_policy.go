@@ -26,6 +26,7 @@ type retryPolicy struct {
 	httpRetried    bool
 	originDeadline time.Time
 	retryAt        time.Time
+	watchReplay    bool
 	nativeResends  uint64
 }
 
@@ -40,8 +41,8 @@ func newRetryPolicy() retryPolicy {
 	return policy
 }
 
-// A received HTTP rejection gets one resend even when its diagnosis is not
-// transient. It shares the request's budgets, not its exponential schedule.
+// An HTTP rejection gets one resend even when its
+// diagnosis is not transient. It shares the budgets, not the backoff schedule.
 func (policy *retryPolicy) takeHTTPRetry(attempt Attempt) bool {
 	if policy.httpRetried || attempt.Index >= MainRetries || attempt.Failure.Kind == Cancelled ||
 		attempt.Status == nil || *attempt.Status < 400 || *attempt.Status >= 600 {
@@ -87,13 +88,22 @@ func (policy *retryPolicy) fits(ctx context.Context, attempt Attempt, now time.T
 	return delay < remaining && attempt.Finished.Sub(attempt.Started) < remaining-delay
 }
 
-// An admitted retry after a 524 has the remaining request window to start
-// producing output. A productive stream keeps its ordinary idle timeout.
-func (policy *retryPolicy) firstOutputTimer(start time.Time, cancel context.CancelFunc) *time.Timer {
-	if policy.originDeadline.IsZero() {
-		return nil
+// After a gateway failure, transport heartbeats alone do not prove the replay
+// is making progress. Productive streams keep their ordinary transport timer.
+func (policy *retryPolicy) firstOutputTimer(start time.Time, cancel context.CancelFunc) (*time.Timer, time.Duration) {
+	if policy.originDeadline.IsZero() && !policy.watchReplay {
+		return nil, 0
 	}
-	return time.AfterFunc(policy.originDeadline.Sub(start), cancel)
+	remaining := retryWaitBudget - policy.waited
+	if remaining <= 0 {
+		cancel()
+		return nil, 0
+	}
+	if !policy.originDeadline.IsZero() {
+		return time.AfterFunc(max(0, policy.originDeadline.Sub(start)), cancel), 0
+	}
+	idle := min(stallTimeout, remaining)
+	return time.AfterFunc(idle, cancel), idle
 }
 
 func (policy *retryPolicy) next(ctx context.Context, attempt Attempt, now time.Time) (time.Duration, bool) {
@@ -102,21 +112,32 @@ func (policy *retryPolicy) next(ctx context.Context, attempt Attempt, now time.T
 	if attempt.FirstToken == nil {
 		policy.waited += attempt.Failure.streamIdle
 	}
+	remaining := retryWaitBudget - policy.waited
+	if remaining <= 0 {
+		return 0, false
+	}
 	delay := policy.schedule.InitialInterval
 	if attempt.Failure.Retryable() {
 		// The library caps the nominal interval, before jitter. Keep our actual
 		// local wait within its cap; a provider's minimum may still exceed it.
 		delay = min(policy.schedule.NextBackOff(), policy.schedule.MaxInterval)
 	}
-	delay = max(delay, retryHint(attempt.Failure, now))
-	if !policy.originDeadline.IsZero() {
+	hint := retryHint(attempt.Failure, now)
+	delay = max(delay, hint)
+	gatewayRetry := attempt.Status != nil && *attempt.Status == http.StatusServiceUnavailable && attempt.Failure.Retryable()
+	policy.retryAt = time.Time{}
+	if !policy.originDeadline.IsZero() || hint > 0 && gatewayRetry {
 		policy.retryAt = now.Add(delay)
 	}
+	policy.watchReplay = policy.watchReplay || gatewayRetry
 	// Never shorten the provider's minimum to fit the remaining budget.
-	return delay, delay <= retryWaitBudget-policy.waited && policy.fits(ctx, attempt, now, delay)
+	return delay, delay <= remaining && policy.fits(ctx, attempt, now, delay)
 }
 
 func (policy *retryPolicy) wait(ctx context.Context, timer clock.Clock, attempt Attempt) (bool, error) {
+	if retryWaitBudget-policy.waited <= 0 {
+		return false, ctx.Err()
+	}
 	delay := *attempt.RetryDelay
 	// Persisting the retry also lets time pass toward the gateway's minimum.
 	now := timer.Now()
@@ -199,13 +220,14 @@ func (policy *retryPolicy) waitCooldown(ctx context.Context, timer clock.Clock, 
 		lastUntil = until
 		base := until.Sub(now)
 		deadline, bounded := ctx.Deadline()
-		if base > retryWaitBudget-policy.waited || bounded && base >= deadline.Sub(now) {
+		remaining := retryWaitBudget - policy.waited
+		if remaining <= 0 || base > remaining || bounded && base >= deadline.Sub(now) {
 			return false, nil
 		}
 		if !policy.originDeadline.IsZero() && base >= policy.originDeadline.Sub(now) {
 			return false, nil
 		}
-		headroom := retryWaitBudget - policy.waited - base
+		headroom := remaining - base
 		if bounded {
 			headroom = min(headroom, deadline.Sub(now)-base-time.Nanosecond)
 		}
@@ -229,8 +251,11 @@ func (policy *retryPolicy) waitConcurrencySlot(ctx context.Context, timer clock.
 	if cooldowns == nil || key == "" {
 		return func() {}, true, nil
 	}
-	started := timer.Now()
 	maxWait := retryWaitBudget - policy.waited
+	if maxWait <= 0 {
+		return nil, false, nil
+	}
+	started := timer.Now()
 	if deadline, bounded := ctx.Deadline(); bounded {
 		maxWait = min(maxWait, deadline.Sub(started))
 	}

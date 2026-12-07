@@ -790,7 +790,6 @@ func TestACPSessionContinuation(t *testing.T) {
 			t.Fatalf("reply elsewhere = %#v", result)
 		}
 		third := strings.TrimSuffix(second, "]") + `,{"role":"assistant","parts":[{"kind":"text","text":"two"}]},{"role":"user","parts":[{"kind":"text","text":"again"}]}]`
-		// Each program counts the scripted replies from its own start.
 		if result := fixture.run(t.Context(), acpRequest(t, "", third), nil); result.failure != nil {
 			t.Fatalf("reply = %#v", result)
 		}
@@ -800,6 +799,59 @@ func TestACPSessionContinuation(t *testing.T) {
 			t.Fatalf("sessions = %d, closed = %d, prompt = %q", len(fixture.received("session/new")), len(closed), fixture.prompt(2))
 		}
 	})
+
+	for _, test := range []struct {
+		name, scenario                   string
+		programs, opens, closes, resumes int
+		thirdPrompt                      string
+		thirdReply, fourthReply          string
+	}{
+		{
+			name: "avoids the program without close", scenario: "meta,resume,load",
+			programs: 3, opens: 1, closes: 0, resumes: 2, thirdPrompt: "again",
+			thirdReply: "three", fourthReply: "four",
+		},
+		{
+			name: "replays when close fails", scenario: "meta,resume,load,close,close-error",
+			programs: 2, opens: 2, closes: 1, resumes: 1,
+			thirdPrompt: "[USER]\nhi\n\n[ASSISTANT]\none\n\n[USER]\nmore\n\n[ASSISTANT]\ntwo\n\nagain",
+			// The fixture selects replies using each process's own prompt
+			// count, initialized from the log when that process starts.
+			thirdReply: "two", fourthReply: "three",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := acpFixtureModel(t, test.scenario, []acpFixtureReply{
+				{Chunks: []string{"one"}}, {Chunks: []string{"two"}}, {Chunks: []string{"three"}}, {Chunks: []string{"four"}},
+			}, nil)
+			if result := fixture.run(t.Context(), acpRequest(t, "", acpUser), nil); result.failure != nil || result.text != "one" {
+				t.Fatalf("first reply = %#v", result)
+			}
+			if result := elsewhere(t, fixture).run(t.Context(), acpRequest(t, "", second), nil); result.failure != nil || result.text != "two" {
+				t.Fatalf("reply elsewhere = %#v", result)
+			}
+			third := strings.TrimSuffix(second, "]") + `,{"role":"assistant","parts":[{"kind":"text","text":"two"}]},{"role":"user","parts":[{"kind":"text","text":"again"}]}]`
+			fourth := strings.TrimSuffix(third, "]") + `,{"role":"assistant","parts":[{"kind":"text","text":"` + test.thirdReply + `"}]},{"role":"user","parts":[{"kind":"text","text":"last"}]}]`
+			for _, step := range []struct{ history, reply string }{{third, test.thirdReply}, {fourth, test.fourthReply}} {
+				if result := fixture.run(t.Context(), acpRequest(t, "", step.history), nil); result.failure != nil || result.text != step.reply {
+					t.Fatalf("continuation = %#v, want %q", result, step.reply)
+				}
+			}
+			for method, want := range map[string]int{"initialize": test.programs, "session/new": test.opens,
+				"session/close": test.closes, "session/resume": test.resumes, "session/load": 0} {
+				if got := len(fixture.received(method)); got != want {
+					t.Errorf("%s requests = %d, want %d", method, got, want)
+				}
+			}
+			if got := fixture.prompt(2); got != test.thirdPrompt {
+				t.Errorf("third prompt = %q, want %q", got, test.thirdPrompt)
+			}
+			prompts := fixture.received("session/prompt")
+			if got := fixture.prompt(3); got != "last" || sessionOf(prompts[3]) != sessionOf(prompts[2]) {
+				t.Fatalf("the next step did not reuse the current slot: prompt = %q", got)
+			}
+		})
+	}
 
 	t.Run("closes its session when it resumes another program's", func(t *testing.T) {
 		fixture := acpFixtureModel(t, "meta,resume,close", []acpFixtureReply{{Chunks: []string{"one"}}, {Chunks: []string{"two"}}, {Chunks: []string{"three"}}}, nil)
@@ -841,6 +893,26 @@ func TestACPSessionContinuation(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestACPDiscardRemembersUnclosedSessionAfterEviction(t *testing.T) {
+	t.Parallel()
+	owner := protocol.NewSessionID()
+	const session = "agent-session"
+	agent := &acpAgent{commands: map[string]map[string]bool{session: {"compact": true}}}
+	kept := &acpKeptSession{Session: session, Seen: []string{"one"}}
+	// The slot has already been evicted. Discard forgets the commands but
+	// must retain that the process may still hold the session in memory.
+	(&acpModel{}).discard(t.Context(), agent, session, true)
+	if !agent.isStale(session) || agent.commands[session] != nil {
+		t.Fatal("discard did not mark the unclosed session stale and forget its commands")
+	}
+	if fresh, poisoned := agent.holdsStatus(owner, kept); fresh || !poisoned {
+		t.Fatalf("evicted session status = (%v, %v), want (false, true)", fresh, poisoned)
+	}
+	if fresh, poisoned := agent.holdsStatus(owner, &acpKeptSession{Session: "different"}); fresh || poisoned {
+		t.Fatalf("unrelated session status = (%v, %v), want (false, false)", fresh, poisoned)
+	}
 }
 
 // A second vendor shape: no session metadata for the system text, the model

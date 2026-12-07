@@ -85,6 +85,37 @@ func TestHTTPRejectionRetriesCurrentStepWithoutReplayingTool(t *testing.T) {
 	}
 }
 
+func TestMalformedResponseDoesNotUseEmptyResponseRetry(t *testing.T) {
+	bad := response(fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "Malformed gateway response"}})
+	empty := response(finish())
+	answer := response(text("Recovered"), finish())
+	for _, row := range []struct {
+		name   string
+		first  script
+		second script
+		calls  int
+		status protocol.ConversationStatus
+	}{
+		{"malformed then valid", bad, answer, 1, protocol.ConversationStatusFailed},
+		{"empty then malformed", empty, bad, 2, protocol.ConversationStatusFailed},
+		{"empty then valid", empty, answer, 2, protocol.ConversationStatusCompleted},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			m := &scriptedModel{scripts: []script{row.first, row.second, answer}}
+			f := newFixture(t, m)
+			f.start()
+			turn := f.submit("Task")
+			run := f.waitRun(turn, row.status)
+			if m.count() != row.calls {
+				t.Fatalf("model called %d times, want %d", m.count(), row.calls)
+			}
+			if row.status == protocol.ConversationStatusFailed && (run.Error == nil || run.Error.Message != "Malformed gateway response") {
+				t.Fatalf("lost malformed response diagnosis: %+v", run.Error)
+			}
+		})
+	}
+}
+
 func TestRetryExhaustionKeepsProviderCause(t *testing.T) {
 	for _, summary := range []bool{false, true} {
 		name := "main"

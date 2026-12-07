@@ -312,6 +312,34 @@ func TestSDKTruncatedStreamsRetryTheSameRequestAndResetOutput(t *testing.T) {
 	}
 }
 
+func TestSDKMalformedHTTP200DoesNotRetry(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		requests.Add(1)
+		_, _ = io.WriteString(w, "data: {broken\n\n")
+	}))
+	t.Cleanup(server.Close)
+	language, err := newSDK(t.Context(), transportConfig{Kind: "responses", Model: "fixture", Endpoint: server.URL, Key: "fixture-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts []Attempt
+	err = Run(t.Context(), language, requestCall(t, "responses"), Main, &policyClock{}, func(attempt Attempt) error {
+		attempts = append(attempts, attempt)
+		return nil
+	}, nil, nil)
+	if err == nil || requests.Load() != 1 || len(attempts) != 1 {
+		t.Fatalf("malformed HTTP 200: requests=%d attempts=%d error=%v", requests.Load(), len(attempts), err)
+	}
+	first := attempts[0]
+	if first.Status == nil || *first.Status != http.StatusOK || first.Failure == nil || first.Failure.Kind != InvalidResponse ||
+		first.Failure.Retryable() || first.RetryDelay != nil {
+		t.Fatalf("malformed HTTP 200 lost its classification or scheduled a resend: %+v", first)
+	}
+}
+
 func TestSDKTerminalEventsDoNotWaitForHTTPStreamClosure(t *testing.T) {
 	for _, kind := range []string{"responses", "anthropic"} {
 		for _, content := range []string{"text", "tool"} {

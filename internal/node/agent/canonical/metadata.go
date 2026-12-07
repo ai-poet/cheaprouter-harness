@@ -32,6 +32,7 @@ type InputSource string
 
 const (
 	InputUser   InputSource = "user"
+	InputSystem InputSource = "system"
 	InputParent InputSource = "parent"
 	InputPlugin InputSource = "plugin"
 	InputNotice InputSource = "notice"
@@ -122,6 +123,7 @@ func DefaultRuntime() Runtime { return Runtime{UserVisible: true, AgentVisible: 
 
 type OperationNotes struct {
 	EmptyResponse      bool           `json:"empty_response,omitempty"`
+	TurnLimit          bool           `json:"turn_limit,omitempty"`
 	DeliveredSubagent  *string        `json:"delivered_subagent,omitempty"`
 	CancelledSubagents []string       `json:"cancelled_subagents,omitempty"`
 	Context            *PromptContext `json:"context,omitempty"`

@@ -470,6 +470,12 @@ func (node *Node) reconcileConfigurationHost(ctx context.Context, address link.E
 				_ = node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
 					return store.CompleteConfigurationFollowDelivery(ctx, db, address.ID, category, request.ID)
 				})
+				// Older hosts can read manifests but reject the new category
+				// at snapshot validation. Keep unrelated settings in sync.
+				if category == store.SuggestionConfigurationCategory && definitive.Code == protocol.ErrorCodeInvalidRequest &&
+					definitive.Message == "configuration snapshot header is invalid" {
+					continue
+				}
 			}
 			fail(err)
 			return

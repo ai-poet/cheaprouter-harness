@@ -168,8 +168,21 @@ func BrowserTargets(action protocol.FileBrowserAction) ([]BrowserTarget, error) 
 	return out, nil
 }
 func Manage(ctx context.Context, action protocol.FileBrowserAction) ([]protocol.FileBrowserOutcome, error) {
-	if _, err := BrowserTargets(action); err != nil {
+	return ManageChecked(ctx, action, nil)
+}
+
+// ManageChecked also checks each resolved target immediately before opening it.
+func ManageChecked(ctx context.Context, action protocol.FileBrowserAction, check func(BrowserTarget) error) ([]protocol.FileBrowserOutcome, error) {
+	targets, err := BrowserTargets(action)
+	if err != nil {
 		return nil, err
+	}
+	if check != nil {
+		for _, target := range targets {
+			if err := check(target); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var paths []string
 	switch action.Kind {
@@ -188,7 +201,7 @@ func Manage(ctx context.Context, action protocol.FileBrowserAction) ([]protocol.
 	}
 	out := []protocol.FileBrowserOutcome{}
 	for _, path := range paths {
-		destination, err := browserApply(ctx, action, path)
+		destination, err := browserApply(ctx, action, path, check)
 		item := protocol.FileBrowserOutcome{Path: path, Destination: destination}
 		if err != nil {
 			item.Error = fault(err)
@@ -200,10 +213,15 @@ func Manage(ctx context.Context, action protocol.FileBrowserAction) ([]protocol.
 	}
 	return out, nil
 }
-func browserApply(ctx context.Context, action protocol.FileBrowserAction, path string) (*string, error) {
+func browserApply(ctx context.Context, action protocol.FileBrowserAction, path string, check func(BrowserTarget) error) (*string, error) {
 	source, err := browserSplit(path)
 	if err != nil {
 		return nil, err
+	}
+	if check != nil {
+		if err := check(source); err != nil {
+			return nil, err
+		}
 	}
 	fs, err := core.OpenFiles(source.Root, core.ManualFiles)
 	if err != nil {
@@ -223,6 +241,11 @@ func browserApply(ctx context.Context, action protocol.FileBrowserAction, path s
 		if err != nil {
 			return nil, err
 		}
+		if check != nil {
+			if err := check(target); err != nil {
+				return nil, err
+			}
+		}
 		destination, err := core.OpenFiles(target.Root, core.ManualFiles)
 		if err != nil {
 			return nil, err
@@ -236,6 +259,11 @@ func browserApply(ctx context.Context, action protocol.FileBrowserAction, path s
 		target, err := filepath.EvalSymlinks(v.Destination)
 		if err != nil {
 			return nil, err
+		}
+		if check != nil {
+			if err := check(BrowserTarget{Root: target, Name: source.Name}); err != nil {
+				return nil, err
+			}
 		}
 		destination, err := core.OpenFiles(target, core.ManualFiles)
 		if err != nil {

@@ -37,6 +37,7 @@ type RoleSnapshot struct {
 	Profiles     []RoleProfile          `json:"profiles"`
 	Providers    []ConversationProvider `json:"providers"`
 	Team         *TeamReference         `json:"team,omitempty"`
+	Lead         *RoleID                `json:"lead,omitempty"`
 	Instructions string                 `json:"instructions,omitempty"`
 	Models       map[RoleID]RoleModel   `json:"models,omitempty"`
 }
@@ -137,9 +138,11 @@ func (value RoleModel) MarshalJSON() ([]byte, error) {
 
 type RoleProfile struct {
 	Source       *ConfigurationOrigin      `json:"source,omitempty"`
+	Catalog      *RoleCatalogOrigin        `json:"catalog,omitempty"`
 	ID           RoleID                    `json:"id"`
 	Revision     uint64                    `json:"revision"`
 	Key          string                    `json:"key"`
+	TemplateKey  string                    `json:"template_key,omitempty"` // Set by Node when creating a Bot from a built-in template.
 	Name         string                    `json:"name"`
 	Appearance   *ProjectsAppearance       `json:"appearance"`
 	Description  string                    `json:"description"`
@@ -147,6 +150,7 @@ type RoleProfile struct {
 	Model        *RoleModel                `json:"model"`
 	MaxTurns     *uint32                   `json:"max_turns"`
 	Skills       []string                  `json:"skills"`
+	BotSkills    []RoleSkillSummary        `json:"bot_skills,omitempty"`
 	Tools        *[]PluginConversationTool `json:"tools,omitempty"`
 	Instructions string                    `json:"instructions"`
 }

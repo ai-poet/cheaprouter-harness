@@ -1,9 +1,9 @@
 package settings
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/egoist/mygo/ui"
 )
 
 var sandboxMessages = Messages{"sandbox_settings_saved", "sandbox_settings_failed", "sandbox_settings_conflict", "sandbox_settings_unknown"}
@@ -42,6 +42,44 @@ func conversation(c *ui.Context, m *Model) {
 				// One tick a pixel, 12 to 18.
 				ui.StepSlider(c.Key("slider"), &m.TextSize, 12, 18, 1).Label(title).Grow(1).Shrink(1).MinWidth(0)
 			})
+			promptSettings(c, m)
+		})
+	})
+}
+
+func promptSettings(c *ui.Context, m *Model) {
+	if m.Prompts == nil || m.Live && m.SavePrompts == nil && m.RetryPrompts == nil {
+		return
+	}
+	s := m.Prompts
+	locked := s.Pending || m.RetryPrompts != nil
+	save := func(enabledOnly bool) {
+		if m.Live {
+			m.SavePrompts(enabledOnly)
+		} else if enabledOnly {
+			s.Saved.Enabled = s.Draft.Enabled
+		} else {
+			s.Commit()
+		}
+	}
+	if settingSwitch(c, "suggestions", i18n.T(c, "settings_prompt_suggestions"),
+		i18n.T(c, "settings_prompt_suggestions_description"), &s.Draft.Enabled, locked) {
+		save(true)
+	}
+	c = c.Key("pinned-starters")
+	title := i18n.T(c, "settings_pinned_starters")
+	kit.WideRow(c, "editor", title, i18n.T(c, "settings_pinned_starters_description"), func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(8).AlignItems(ui.End).Children(func() {
+			ui.TextArea(c.Key("input"), &s.Draft.Starters).Label(title).FillWidth().MinWidth(0).Lines(3, 6).Disabled(locked)
+			if retry := m.RetryPrompts; retry != nil {
+				kit.Secondary(c.Key("retry"), i18n.T(c, "settings_retry")).Disabled(s.Pending).OnClick(retry)
+			} else {
+				kit.Primary(c.Key("save"), i18n.T(c, "settings_save"), locked || s.Draft == s.Saved).OnClick(func() {
+					if !locked && s.Draft != s.Saved {
+						save(false)
+					}
+				})
+			}
 		})
 	})
 }

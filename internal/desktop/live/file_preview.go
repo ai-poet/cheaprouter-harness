@@ -6,10 +6,10 @@ import (
 	"errors"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/fileview"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // filePreview is the window's file or image preview, read by the captured
@@ -22,6 +22,7 @@ type filePreview struct {
 	view      fileview.View
 	callbacks fileview.Callbacks
 	cancel    context.CancelFunc
+	current   func() bool
 }
 
 func (r *Runtime) beginFilePreview(file conversation.File, callbacks fileview.Callbacks) (*filePreview, context.Context) {
@@ -123,6 +124,9 @@ func (r *Runtime) renderFilePreview(c *ui.Context) {
 	preview := r.localRuntime().filePreview
 	if preview == nil {
 		return
+	}
+	if preview.current != nil && !preview.current() {
+		preview.open = false
 	}
 	if preview.open {
 		fileview.Dialog(c, "file-preview", &preview.view, preview.file, &preview.open, preview.callbacks)

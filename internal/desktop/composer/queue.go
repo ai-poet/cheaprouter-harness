@@ -5,11 +5,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // The queue strip over the input surface: the messages sent while a reply
@@ -78,7 +78,7 @@ func queueLabel(c *ui.Context, q Queued) string {
 func (s *State) queueTray(c *ui.Context, ctx *Context, actions Actions) {
 	q := &s.queue
 	if q.editing != "" && !queued(ctx, q.editing) {
-		q.editing = "" // sent or removed meanwhile
+		q.editing = "" // sent, removed or no longer editable
 	}
 	ui.Column(c.Key("queue-slot")).FillWidth().Children(func() {
 		if len(ctx.Queue) == 0 && q.editing == "" && ctx.Outgoing == nil {
@@ -189,7 +189,7 @@ func promotable(ctx *Context) string {
 func queued(ctx *Context, id string) bool {
 	for _, q := range ctx.Queue {
 		if q.ID == id {
-			return true
+			return !q.NoEdit
 		}
 	}
 	return false
@@ -257,7 +257,7 @@ func (s *State) queueRow(c *ui.Context, ctx *Context, actions Actions, item Queu
 		if len(item.Attachments) > 0 {
 			ui.Icon(c, icons.File).FontSize(16).Shrink(0)
 		}
-		if !item.Notice && !item.Compaction {
+		if !item.Notice && !item.Compaction && !item.NoEdit {
 			icon, tip := icons.Replace, "queue_edit"
 			if ctx.Child {
 				icon, tip = icons.FileText, "queue_read"

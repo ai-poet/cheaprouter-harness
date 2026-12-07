@@ -39,7 +39,7 @@ func SupportsTeamRead(kind string) bool {
 	return kind == "list_roles" || kind == "list_teams" || kind == "read_team_settings"
 }
 func SupportsTeamCommand(kind string) bool {
-	return kind == "put_role" || kind == "remove_role" || kind == "put_team" || kind == "remove_team" || kind == "save_team_settings"
+	return kind == "put_role" || kind == "remove_role" || kind == "install_bot_template" || kind == "put_team" || kind == "remove_team" || kind == "install_team_template" || kind == "save_team_settings"
 }
 func ReadTeamCommand(ctx context.Context, db *sql.Conn, command protocol.Command) (protocol.Output, error) {
 	switch command.Kind {
@@ -57,6 +57,11 @@ func ReadTeamCommand(ctx context.Context, db *sql.Conn, command protocol.Command
 }
 func ExecuteTeamCommand(ctx context.Context, db *sql.Conn, command protocol.Command) (protocol.Output, []protocol.Event, error) {
 	switch v := command.Data.(type) {
+	case *protocol.InstallBotTemplate:
+		value, err := installBotTemplate(ctx, db, v.Key)
+		return protocol.Output{Kind: "role", Data: value}, []protocol.Event{{Kind: "role_changed", Data: value}}, err
+	case *protocol.InstallTeamTemplate:
+		return installTeamTemplate(ctx, db, v.Key)
 	case *protocol.CommandPutRolePayload:
 		value, err := putRole(ctx, db, v.Role, v.ExpectedRevision)
 		return protocol.Output{Kind: "role", Data: value}, []protocol.Event{{Kind: "role_changed", Data: value}}, err
@@ -96,6 +101,10 @@ func ExecuteTeamCommand(ctx context.Context, db *sql.Conn, command protocol.Comm
 				continue
 			}
 			team.Members = members
+			if team.Lead != nil && *team.Lead == v.Role {
+				team.Lead = nil
+			}
+			delete(team.MemberModels, v.Role)
 			team.Revision, err = nextRevision(team.Revision)
 			if err != nil {
 				return protocol.Output{}, nil, err

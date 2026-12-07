@@ -114,10 +114,7 @@ func failureKey(fault protocol.Fault) string {
 	case "context summary was not completed", "context summary stream ended before completion":
 		return "chat_compact_incomplete"
 	}
-	if fault.Code == protocol.ErrorCodeUnavailable {
-		return "turn_failed"
-	}
-	return "chat_action_failed"
+	return "turn_failed"
 }
 
 // A rejected compact_context never creates a turn to hold its error block.

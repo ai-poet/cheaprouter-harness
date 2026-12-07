@@ -172,6 +172,8 @@ func TestAgentRoundTrip(t *testing.T) {
 		}
 		return out
 	}
+	// This fixture counts the turn requests, not auxiliary suggestions.
+	do(protocol.Command{Kind: "save_suggestion_settings", Data: protocol.ConversationSuggestionSettings{Enabled: false}})
 	provider := protocol.DefaultConversationProvider()
 	provider.ID = protocol.NewProviderID()
 	provider.Name, provider.Api = "Fixture", protocol.ConversationModelApiChatCompletions

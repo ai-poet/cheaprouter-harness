@@ -1,0 +1,3 @@
+conversation_participant_user: "Пользователь"
+conversation_participant_system: "Система"
+approval_discussion_source: "Беседа: %{session} · Бот: %{bot}"

@@ -44,6 +44,7 @@ type Permission struct {
 type Archived struct {
 	ID, Title string
 	At        time.Time
+	Directory bool
 	// Private is a session without a project: deleting it deletes the
 	// private workspace its files are in.
 	Private bool

@@ -74,15 +74,21 @@ func (value ConversationInput) MarshalJSON() ([]byte, error) {
 }
 
 type ConversationStart struct {
-	Project     *ProjectID               `json:"project"`
-	Worktree    *WorktreeID              `json:"worktree"`
-	Config      *SessionConfig           `json:"config"`
-	Title       string                   `json:"title"`
-	Message     ConversationInput        `json:"message"`
-	Execution   ConversationExecution    `json:"execution"`
-	Association *ConversationAssociation `json:"association,omitempty"`
-	Team        *TeamSelection           `json:"team,omitempty"`
-	Models      map[RoleID]RoleModel     `json:"models,omitempty"`
+	Project       *ProjectID               `json:"project"`
+	Worktree      *WorktreeID              `json:"worktree"`
+	Config        *SessionConfig           `json:"config"`
+	Title         string                   `json:"title"`
+	Message       ConversationInput        `json:"message"`
+	Execution     ConversationExecution    `json:"execution"`
+	Association   *ConversationAssociation `json:"association,omitempty"`
+	ReuseExisting bool                     `json:"reuse_existing,omitempty"`
+	Team          *TeamSelection           `json:"team,omitempty"`
+	Role          *RoleReference           `json:"role,omitempty"`
+	Models        map[RoleID]RoleModel     `json:"models,omitempty"`
+	// Model selects a provider and model for model execution.
+	Model *RoleModel `json:"model,omitempty"`
+	// UseExplicitConfig keeps Config instead of applying the team or role model.
+	UseExplicitConfig bool `json:"use_explicit_config,omitempty"`
 }
 
 func DefaultConversationStart() ConversationStart {
@@ -420,8 +426,13 @@ type ConversationRun struct {
 	Guidance     *TurnID                        `json:"guidance,omitempty"`
 	Joined       *TurnID                        `json:"joined,omitempty"`
 	Notice       bool                           `json:"notice"`
+	Module       string                         `json:"module,omitempty"`
+	Speaker      *ConversationSpeaker           `json:"speaker,omitempty"`
+	InputSpeaker *ConversationSpeaker           `json:"input_speaker,omitempty"`
+	Silent       bool                           `json:"silent,omitempty"`
 	Notices      []ConversationBackgroundNotice `json:"notices"`
 	Input        *ConversationSentInput         `json:"input,omitempty"`
+	Suggestions  []string                       `json:"suggestions,omitempty"`
 	Waiting      *ConversationRunWaiting        `json:"waiting,omitempty"`
 }
 
@@ -708,17 +719,18 @@ func (value ConversationQueue) MarshalJSON() ([]byte, error) {
 }
 
 type ConversationPending struct {
-	Turn           TurnID              `json:"turn"`
-	Notice         bool                `json:"notice"`
-	Request        *RequestID          `json:"request,omitempty"`
-	Kind           ConversationRunKind `json:"kind"`
-	Revision       uint64              `json:"revision"`
-	ConfigRevision uint64              `json:"config_revision"`
-	Ready          bool                `json:"ready"`
-	Guidance       *TurnID             `json:"guidance"`
-	Preview        string              `json:"preview"`
-	Truncated      bool                `json:"truncated"`
-	Attachments    []Attachment        `json:"attachments"`
+	Turn           TurnID               `json:"turn"`
+	Notice         bool                 `json:"notice"`
+	InputSpeaker   *ConversationSpeaker `json:"input_speaker,omitempty"`
+	Request        *RequestID           `json:"request,omitempty"`
+	Kind           ConversationRunKind  `json:"kind"`
+	Revision       uint64               `json:"revision"`
+	ConfigRevision uint64               `json:"config_revision"`
+	Ready          bool                 `json:"ready"`
+	Guidance       *TurnID              `json:"guidance"`
+	Preview        string               `json:"preview"`
+	Truncated      bool                 `json:"truncated"`
+	Attachments    []Attachment         `json:"attachments"`
 }
 
 func DefaultConversationPending() ConversationPending {

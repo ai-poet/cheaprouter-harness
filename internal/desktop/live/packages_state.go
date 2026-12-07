@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -20,6 +19,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/transfers"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type packageState struct {
@@ -30,12 +30,13 @@ type packageState struct {
 	failures           map[string]string
 	settings           map[string]protocol.PluginSettingsState
 	updates            map[string]protocol.PluginUpdatesReport
-	directories        map[string]*localPackage // the updates read from a local directory
+	directories        map[string]*localPackage               // the updates read from a local directory
 	catalog            map[string]protocol.PluginCatalogEntry // official plugin catalog
 	catalogInfos       map[string]protocol.PluginInfo
 	catalogWaiters     map[string][]func()
 	skillCatalog       map[string]protocol.PluginSkillcatalogEntry
 	skillMarket        *skillMarketSearch
+	botMarket          botMarketState
 	updateChecks       map[string]string
 	documents          map[string]string
 	marketKey          string
@@ -91,6 +92,7 @@ func (r *Runtime) initB8Packages() {
 	unsubscribeThemes := r.packages.profile.OnChange(r.readInstalledThemes)
 	context.AfterFunc(r.ctx, unsubscribeThemes)
 	m := r.App.Settings.Model
+	m.MarketBots = nil // The live catalog is read from the local Node.
 	m.Indexes = []string{"pypi.org", "mirrors.aliyun.com", "mirrors.tencent.com", "pypi.tuna.tsinghua.edu.cn", "custom"}
 	m.PackageActions = &settings.PackageActions{
 		CheckUpdates: func(kind viewmodel.PackageKind) {
@@ -201,6 +203,7 @@ func (r *Runtime) initB8Packages() {
 				owner.installMarketSkill(id)
 			}
 		},
+		MarketBot:   r.installMarketBot,
 		Theme:       r.installMarketTheme,
 		ChooseSkill: r.chooseSkillSource,
 		InstallSkill: func(draft settings.SkillSourceDraft, done func(bool)) {
@@ -275,6 +278,7 @@ func (r *Runtime) packagesFrame(c *ui.Context) {
 	if !owner.packages.pythonRead {
 		owner.readPython()
 	}
+	owner.marketBotsFrame()
 	if r.App.Page == shell.MarketPage {
 		m := r.App.Settings.Model
 		r.searchPackageMarket(m.MarketKind, m.MarketQuery)

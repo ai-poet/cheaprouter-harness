@@ -83,6 +83,11 @@ func (a *App) OpenKnowledge(c *ui.Context, session, link string) {
 	if cv := a.Data.Find(session); cv != nil {
 		node = cv.Node
 	}
+	a.OpenKnowledgeOn(c, node, link)
+}
+
+// OpenKnowledgeOn opens a knowledge link from an explicitly captured Node.
+func (a *App) OpenKnowledgeOn(c *ui.Context, node, link string) {
 	a.openKnowledge(c, node, link)
 }
 

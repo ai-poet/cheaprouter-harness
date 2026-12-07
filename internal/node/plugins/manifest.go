@@ -391,7 +391,7 @@ func Compatibility(required *string) protocol.PluginCompatibility {
 		return result
 	}
 	minimum, minimumErr := semver.StrictNewVersion(*required)
-	current, currentErr := semver.StrictNewVersion(link.ProductVersion)
+	current, currentErr := semver.StrictNewVersion(link.CurrentProductVersion())
 	if minimumErr != nil {
 		return unsupportedCompatibility("invalid minimum Sailry version")
 	}

@@ -30,11 +30,37 @@ func (r *Runtime) captureResources(x *execution) error {
 	if mode != nil && x.inv.Session.Delegation == nil {
 		x.modeContext = mode.Declaration.Instructions
 	}
+	a := x.inv.Session.Association
+	if a.IsDirectoryDiscussion() {
+		id := ""
+		if x.inv.Run.Speaker != nil && x.inv.Run.Speaker.Kind == protocol.ConversationSpeakerBot {
+			id = x.inv.Run.Speaker.ID
+		} else if a.Directory == protocol.DirectoryBot && a.Bot != nil {
+			// Pre-speaker Bot directory turns still use their verified actor.
+			id = a.Bot.String()
+		}
+		for i := range x.inv.Turn.Roles.Profiles {
+			role := &x.inv.Turn.Roles.Profiles[i]
+			if role.ID.String() == id {
+				x.directoryBot = role
+				break
+			}
+		}
+	}
 	err = r.db.Read(x.ctx, func(db *sql.Conn) error {
 		var err error
 		x.childRole, err = store.ReadChildRole(x.ctx, db, x.inv.Run.Turn)
 		if err != nil {
 			return err
+		}
+		if x.actingBot() != nil {
+			x.botMemoryScoped = x.inv.Turn.Config.Assistant != nil
+			if !x.botMemoryScoped {
+				x.botMemoryScoped, err = store.BotMemoryTurnScoped(x.ctx, db, x.inv.Run.Turn)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		settings, err := store.ReadTeamSettings(x.ctx, db)
 		x.childBudget = settings.ChildConcurrency
@@ -43,9 +69,9 @@ func (r *Runtime) captureResources(x *execution) error {
 	if err != nil {
 		return err
 	}
-	if x.childRole != nil {
-		x.rolePolicy = x.childRole.Instructions
-		for _, key := range x.childRole.Skills {
+	if role := x.actingBot(); role != nil {
+		x.rolePolicy = role.Instructions
+		for _, key := range role.Skills {
 			text, err := x.resources.Read(x.ctx, key, "SKILL.md")
 			if err != nil {
 				return err
@@ -161,7 +187,8 @@ func roleAllowsTool(role *protocol.RoleProfile, tool Tool) bool {
 		return slices.ContainsFunc(*role.Tools, func(selection protocol.PluginConversationTool) bool { return roleToolMatches(selection, tool) })
 	}
 	if tool.Binding == nil {
-		return slices.Contains([]string{"list_sessions", "read_session", "search_session", "load_skill", "read_skill_resource"}, tool.Definition.Name)
+		return isBotMemoryTool(tool.Definition.Name) ||
+			slices.Contains([]string{"list_sessions", "read_session", "search_session", "load_skill", "read_skill_resource"}, tool.Definition.Name)
 	}
 	declared := declaredOperations(tool)
 	if tool.Definition.Name == operations.Alias("progress", "update_plan") || slices.Contains(declared, protocol.ToolOperationProgress) {

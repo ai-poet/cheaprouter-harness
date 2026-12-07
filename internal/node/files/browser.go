@@ -15,20 +15,41 @@ import (
 )
 
 func Browse(ctx context.Context, directory *string, after *protocol.DirectoryCursor) (protocol.FileBrowserListing, error) {
+	return browse(ctx, directory, after, nil)
+}
+
+// BrowseWithin resolves the selected directory with check before opening it;
+// it exposes neither machine-wide locations nor a parent outside the boundary.
+func BrowseWithin(ctx context.Context, directory string, after *protocol.DirectoryCursor, check func(string) (string, error)) (protocol.FileBrowserListing, error) {
+	return browse(ctx, &directory, after, check)
+}
+
+func browse(ctx context.Context, directory *string, after *protocol.DirectoryCursor, check func(string) (string, error)) (protocol.FileBrowserListing, error) {
 	out := protocol.DefaultFileBrowserListing()
 	out.Separator = protocol.Char(string(filepath.Separator))
-	home, e := browserHome(os.UserHomeDir, user.Current)
-	if e != nil && directory == nil {
-		return out, e
+	var home, path string
+	var e error
+	if check == nil {
+		home, e = browserHome(os.UserHomeDir, user.Current)
+		if e != nil && directory == nil {
+			return out, e
+		}
+		path = home
 	}
-	path := home
 	if directory != nil {
 		path = *directory
 	}
 	if !filepath.IsAbs(path) || !utf8.ValidString(path) {
 		return out, invalid("an absolute UTF-8 path is required")
 	}
-	path, e = filepath.EvalSymlinks(path)
+	if check != nil {
+		path, e = check(path)
+		if e != nil {
+			return out, e
+		}
+	} else {
+		path, e = filepath.EvalSymlinks(path)
+	}
 	// A directory that is not there, or that the Node may not reach, is told
 	// from a Node that cannot answer.
 	switch {
@@ -51,7 +72,14 @@ func Browse(ctx context.Context, directory *string, after *protocol.DirectoryCur
 	out.Directory.Path = path
 	parent := filepath.Dir(path)
 	if parent != path {
-		out.Parent = &parent
+		if check == nil {
+			out.Parent = &parent
+		} else if bounded, err := check(parent); err == nil {
+			out.Parent = &bounded
+		}
+	}
+	if check != nil {
+		return out, nil
 	}
 	// The places and devices go with a directory's first page.
 	if after != nil {

@@ -10,10 +10,124 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/git"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
+
+func TestNativeCommandBinding(t *testing.T) {
+	for _, access := range []protocol.ProcessAccess{protocol.ProcessAccessUnrestricted, protocol.ProcessAccessWorkspace} {
+		t.Run(string(access), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			persisted := make(chan Finished, 1)
+			service, err := New(Options{Profile: t.TempDir(),
+				Environment:    NewEnvironment([]string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir()}),
+				CaptureManaged: git.New(git.Options{}).CaptureManaged,
+				Finished:       func(_ context.Context, result Finished) error { persisted <- result; return nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer service.Close()
+			pids, closed := make(chan int, 1), make(chan struct{}, 1)
+			const displayCommand = "exit 88"
+			binding := &CommandBinding{
+				Argv: []string{"/bin/sh", "-c", `
+printf 'out:%s' "$LEFT"
+printf 'err:%s' "$LEFT" >&2
+read -r suffix || exit 1
+printf '%s:done' "$suffix"
+printf '%s:done' "$suffix" >&2`},
+				Environment: func(values map[string]string) { values["LEFT"] = "fixture-" },
+				Started:     func(pid int) { pids <- pid },
+				Close:       func() { closed <- struct{}{} },
+				Redactions:  [][]byte{[]byte("fixture-token")},
+			}
+			launch := Launch{ID: protocol.NewRequestID(), Session: protocol.NewSessionID(), Turn: protocol.NewTurnID(),
+				Root: t.TempDir(), Command: displayCommand, Binding: binding, Access: access, TimeoutMs: 10000}
+			info, err := service.Start(launch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				live, err := service.Read(info.Session, info.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if live.Info.Status.Kind != "running" {
+					t.Fatalf("command stopped before the suffix was sent: %+v", live)
+				}
+				if !strings.HasPrefix("out:", live.Stdout.Text) || !strings.HasPrefix("err:", live.Stderr.Text) {
+					t.Fatalf("unexpected live output before the suffix: %+v", live)
+				}
+				if live.Stdout.Text == "out:" && live.Stderr.Text == "err:" {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("command did not publish both stream markers")
+				case <-ticker.C:
+				}
+			}
+			select {
+			case pid := <-pids:
+				if pid <= 1 || pid == os.Getpid() {
+					t.Fatalf("invalid child PID %d", pid)
+				}
+			default:
+				t.Fatal("missing Started callback")
+			}
+			select {
+			case <-closed:
+				t.Fatal("binding closed while the command was running")
+			default:
+			}
+			if _, err := service.Write(info.Session, info.ID, "token\n", nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case result := <-persisted:
+				got := result.Snapshot
+				outcome, ok := got.Info.Status.Data.(protocol.ProcessOutcome)
+				if got.Info.Command != displayCommand || got.Info.Status.Kind != "finished" ||
+					!ok || outcome.Kind != "exited" || outcome.Data != int32(0) ||
+					got.Stdout.Text != "out:<redacted>:done" || got.Stderr.Text != "err:<redacted>:done" {
+					t.Fatalf("unexpected retained command: %+v", got)
+				}
+			case <-ctx.Done():
+				t.Fatal("command completion was not persisted")
+			}
+			select {
+			case <-closed:
+			default:
+				t.Fatal("binding did not close before persistence")
+			}
+		})
+	}
+}
+
+func TestNativeCommandBindingClosesOnLaunchFailure(t *testing.T) {
+	service, err := New(Options{Profile: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	closed, started := false, false
+	const name = "private-binding-executable"
+	launch := Launch{ID: protocol.NewRequestID(), Root: t.TempDir(), Command: "fixture", TimeoutMs: 1000, Access: protocol.ProcessAccessUnrestricted,
+		Binding: &CommandBinding{Argv: []string{filepath.Join(t.TempDir(), name)}, Close: func() { closed = true }, Started: func(int) { started = true }},
+	}
+	if _, err := service.Execute(t.Context(), launch); err == nil || strings.Contains(err.Error(), name) {
+		t.Fatalf("expected a launch failure without the binding executable: %v", err)
+	}
+	if !closed || started {
+		t.Fatalf("failed launch callbacks: closed=%t started=%t", closed, started)
+	}
+}
 
 func TestNativeCommandLifecycle(t *testing.T) {
 	ctx := context.Background()

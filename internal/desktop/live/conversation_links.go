@@ -1,18 +1,21 @@
 package live
 
 import (
+	"mime"
 	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // Links and file paths of a conversation's content: one normalization and
@@ -143,28 +146,55 @@ func resolveFileLink(link, root string) (fileTarget, bool) {
 // openChatLink opens a link of a reply: every link the application routes
 // itself; false leaves a heading anchor to the transcript.
 func (r *Runtime) openChatLink(c *ui.Context, session, link string) bool {
+	return r.openChatLinkFrom(c, session, link, nil)
+}
+
+func (r *Runtime) openChatLinkFrom(c *ui.Context, session, link string, source *conversationResources) bool {
 	if strings.HasPrefix(strings.TrimSpace(link), "#") {
 		return false
 	}
 	link = normalizeLink(link)
 	external := conversation.External(c)
+	root := r.localRuntime()
 	owner := r
-	cv := r.App.Data.Find(session)
-	if cv != nil {
-		if bound := r.conversationRuntime(cv, nil); bound != nil {
-			owner = bound
+	var cv *viewmodel.Conversation
+	var listed bool
+	if source != nil {
+		if source.session != session || !source.current() {
+			kit.Toast(c, kit.Failed, i18n.T(c, "unavailable"))
+			return true
+		}
+		owner, cv = source.owner, source.view
+		listed = source.visible == nil && source.child == (panel.Tab{})
+	} else {
+		cv = root.App.Data.Find(session)
+		listed = cv != nil
+		if cv == nil {
+			cv = r.childConversations[session]
+		}
+		if cv != nil {
+			owner = root.runtimeFor(cv.Node)
 		}
 	}
 	if target := client.SessionLink(link); target != nil {
 		id := target.String()
-		switch {
-		case r.App.Data.Find(id) != nil:
-			r.OpenSession(id)
-		case cv != nil:
-			owner.openLiveChild(cv, id)
-		default:
-			kit.Toast(c, kit.Failed, i18n.T(c, "unavailable"))
+		node := r.controller.Target().String()
+		if cv != nil {
+			node = cv.Node
+			if target := root.App.Data.Find(id); target == nil || target.Node != node {
+				if parent, err := protocol.ParseSessionID(cv.ID); owner != nil && err == nil {
+					if _, _, ok := owner.childSession(parent, id); ok {
+						owner.openLiveChild(cv, id, source)
+						return true
+					}
+				}
+				if _, known := root.directorySessions[directorySessionKey{node, id}]; !known && cv.Directory != nil {
+					root.openDirectoryDraft(*cv.Directory, false)
+					return true
+				}
+			}
 		}
+		root.App.OpenConversationOn(node, id)
 		return true
 	}
 	if parsed, err := url.Parse(link); err == nil {
@@ -174,43 +204,52 @@ func (r *Runtime) openChatLink(c *ui.Context, session, link string) bool {
 			if !browserAddress(link) {
 				return true
 			}
-			if external || r.browser == nil || !r.browser.available {
+			if external || root.browser == nil || !root.browser.available {
 				c.OpenURL(link)
-			} else {
-				r.browserNavigate(r.App.Panel.AddBrowser(true).ID, link)
-				r.App.PanelOpen = true
+				return true
+			}
+			if source == nil && owner != nil && cv != nil {
+				source = owner.captureConversationResources(cv, nil)
+			}
+			if source == nil || !source.current() || !root.App.OpenScopedPanel(source.host, func(p *panel.State) {
+				open := p.AddBrowser(true)
+				if tab := root.browserTabFor(open.ID); tab != nil {
+					tab.node, tab.conversation = source.owner.controller.Target(), source.session
+					root.browserNavigate(open.ID, link)
+				}
+			}) {
+				kit.Toast(c, kit.Failed, i18n.T(c, "unavailable"))
 			}
 			return true
 		case "mailto", "tel":
 			c.OpenURL(link)
 			return true
 		case "sailry-knowledge":
-			r.App.OpenKnowledge(c, session, link)
+			if owner != nil {
+				owner.App.OpenKnowledgeOn(c, owner.controller.Target().String(), link)
+			}
 			return true
 		}
 	}
-	owner.openFileLink(c, session, link, external, cv != nil)
+	if source == nil && owner != nil && cv != nil {
+		source = owner.captureConversationResources(cv, nil)
+	}
+	if source != nil && source.current() {
+		source.owner.openFileLink(c, source, link, external, listed)
+	} else {
+		kit.Toast(c, kit.Failed, i18n.T(c, "files_open_failed"))
+	}
 	return true
 }
 
 // openFileLink opens a path of a reply resolved against its session's
 // worktree: a folder in the file manager, a file in the right panel at its
 // line, or, with the platform modifier on this device, in its own app.
-func (r *Runtime) openFileLink(c *ui.Context, session, link string, external, listed bool) {
+func (r *Runtime) openFileLink(c *ui.Context, source *conversationResources, link string, external, listed bool) {
 	failed := func(key string) { kit.Toast(c, kit.Failed, i18n.T(c, key)) }
-	current, ok := r.session(session)
-	if !ok {
-		failed("files_open_failed")
-		return
-	}
-	var worktree protocol.Worktree
-	for _, candidate := range r.snapshot().Worktrees {
-		if candidate.ID == current.Worktree {
-			worktree = candidate
-		}
-	}
-	target, ok := resolveFileLink(link, worktree.Path)
-	if !ok || worktree.Path == "" {
+	root := r.replyWorktreeRoot(source.worktree)
+	target, ok := resolveFileLink(link, root)
+	if !ok || root == "" {
 		failed("files_open_failed")
 		return
 	}
@@ -221,30 +260,33 @@ func (r *Runtime) openFileLink(c *ui.Context, session, link string, external, li
 			failed("files_remote_path")
 			return
 		}
-		r.attachments.native.RevealLocal(filepath.Join(worktree.Path, filepath.FromSlash(target.path)))
+		r.attachments.native.RevealLocal(filepath.Join(root, filepath.FromSlash(target.path)))
 	case target.workspace && local && external:
-		r.OpenWorkspaceExternal(worktree.ID, target.path, nil)
+		r.OpenWorkspaceExternal(source.worktree, target.path, nil)
 	case target.workspace:
 		if !validWorkspaceRelative(target.path) {
 			failed("files_open_failed")
 			return
 		}
-		// A listed session shows its own workspace; a child panel's link
-		// opens in the workspace already shown.
 		if listed {
-			r.App.Sidebar.Selected = session
-			r.workspaceFrame(nil)
+			if !r.openConversationWorkspaceFile(source, target.path, target.line) {
+				failed("files_open_failed")
+			}
+			return
 		}
-		var project *workspaceProject
-		if r.workspace != nil {
-			project = r.workspace.projects[worktree.ID]
-		}
-		if project == nil {
+		session, err := protocol.ParseSessionID(source.session)
+		if err != nil {
 			failed("files_open_failed")
 			return
 		}
-		if !project.openFileKind(target.path) {
-			project.openFileAt(target.path, target.line)
+		descriptor := attachmentDescriptor{
+			session: session, worktree: source.worktree, path: target.path,
+			name: path.Base(target.path), mime: mime.TypeByExtension(strings.ToLower(path.Ext(target.path))),
+		}
+		if external {
+			r.openExternalAttachment(descriptor, false)
+		} else {
+			r.openCapturedFilePreview(source.session, conversation.File{ID: replyFileID(source.worktree, target.path), Path: target.path}, descriptor, source)
 		}
 	case local && r.attachments.native.OpenLocal != nil:
 		// resolveFileLink keeps a Windows drive path as "/C:/…".
@@ -256,4 +298,21 @@ func (r *Runtime) openFileLink(c *ui.Context, session, link string, external, li
 	default:
 		failed("files_remote_path")
 	}
+}
+
+// openConversationWorkspaceFile uses the existing editor only after mounting
+// the transcript's own panel and verifying its workspace binding.
+func (r *Runtime) openConversationWorkspaceFile(source *conversationResources, relative string, line int) bool {
+	if !source.current() || !validWorkspaceRelative(relative) || !r.App.MountPanelHost(source.host) {
+		return false
+	}
+	r.workspaceFrame(nil)
+	project := r.workspace.projects[source.worktree]
+	if r.workspace.selected != source.worktree || project == nil || project.panel.Actions != r.App.Panel.Actions {
+		return false
+	}
+	if !project.openFileKindFrom(relative, source) {
+		project.openFileAt(relative, line)
+	}
+	return true
 }

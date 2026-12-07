@@ -98,8 +98,8 @@ func TestProductIdentityAlignedWithMain(t *testing.T) {
 	if config.Windows.DisplayName != core.AppName || config.Windows.InstallDirName != core.WindowsInstallDirName {
 		t.Fatalf("mygo.json windows identity = %+v", config.Windows)
 	}
-	if config.Version != link.ProductVersion {
-		t.Fatalf("mygo.json version %q != link.ProductVersion %q", config.Version, link.ProductVersion)
+	if version := link.CurrentProductVersion(); config.Version != version {
+		t.Fatalf("mygo.json version %q != Link version %q", config.Version, version)
 	}
 	current := semver.MustParse(config.Version)
 	mainRelease := semver.MustParse("0.3.8")

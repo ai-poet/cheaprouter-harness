@@ -34,6 +34,33 @@ func TestCommandAuthorizationCoverage(t *testing.T) {
 	}
 }
 
+func TestPersonalRoleCommandsRefusePlugin(t *testing.T) {
+	node := nodeFixture(t)
+	for _, kind := range []string{
+		"read_bot_memory", "save_bot_memory", "undo_bot_memory",
+		"read_role_skills", "put_role_skill", "remove_role_skill",
+		"install_team_template", "install_bot_template", "read_bot_catalog", "install_market_bot",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			if got := commandPolicies[kind]; got != accessPersonal {
+				t.Fatalf("authorization policy = %v, want %v", got, accessPersonal)
+			}
+			// Exercise authorization directly: wire decoding and plugin
+			// validation must not supply the denial for these commands.
+			req := protocol.NewRequest(node.ID(), protocol.Command{Kind: kind})
+			if _, err := node.authorizeCommand(t.Context(), node.ID(), req); err != nil {
+				t.Fatalf("direct authorization: %v", err)
+			}
+			scope := protocol.DefaultPluginContext()
+			req.Plugin = &scope
+			var fault *protocol.Fault
+			if _, err := node.authorizeCommand(t.Context(), node.ID(), req); !errors.As(err, &fault) || fault.Code != protocol.ErrorCodePermissionDenied {
+				t.Fatalf("scoped authorization = %v, want %s", err, protocol.ErrorCodePermissionDenied)
+			}
+		})
+	}
+}
+
 func TestUsageV2RefusesPlugin(t *testing.T) {
 	node := nodeFixture(t)
 	query := protocol.DefaultUsageQuery()

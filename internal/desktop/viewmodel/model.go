@@ -28,6 +28,10 @@ type Conversation struct {
 	AttentionRevision uint64
 	ID                string
 	Title             string
+	Bot               *conversation.Bot
+	Directory         *DirectoryContact // a verified discussion or a contact-bound draft
+	FreshDirectory    bool              // a draft that must start a new discussion
+	OwnerReview       bool              // available by explicit link, not an ordinary chat
 	Status            Status
 	Pinned            bool
 	// PinOrder is where a pin goes among the pinned: nil for a pin made before
@@ -70,10 +74,22 @@ type Project struct {
 	Conversations []*Conversation
 }
 
+// DirectoryContact identifies a Bot or Team on its owning Node.
+type DirectoryContact struct {
+	Node, Kind, ID string
+	Name, Avatar   string
+}
+
+// Matches compares identity independently of the current display name or avatar.
+func (c *DirectoryContact) Matches(other *DirectoryContact) bool {
+	return c != nil && other != nil && c.Node == other.Node && c.Kind == other.Kind && c.ID == other.ID
+}
+
 // Data is the whole dataset.
 type Data struct {
 	Projects   []*Project
 	Unassigned []*Conversation // chats without a project
+	Directory  []DirectoryContact
 	Models     []Model
 	Providers  []Provider
 	Plugins    []Plugin
@@ -134,6 +150,7 @@ type Notice struct {
 	Host       string
 	Time       time.Time
 	Read       bool
+	Bot        string // captured speaker for a pending discussion approval
 
 	// Presentation is the publishing package's own heading and persistence.
 	Presentation *protocol.NotificationPresentation

@@ -114,7 +114,7 @@ func New(options Options) *Control {
 	} else {
 		c.channel = "beta"
 	}
-	c.release = "sailry@" + link.ProductVersion + "+" + revision
+	c.release = "sailry@" + link.CurrentProductVersion() + "+" + revision
 	c.identityScope, c.cancelIdentity = context.WithCancel(context.Background())
 	c.errorScope, c.cancelErrors = context.WithCancel(c.identityScope)
 	c.metricsScope, c.cancelMetrics = context.WithCancel(c.identityScope)

@@ -1663,6 +1663,32 @@ func TestConnectors(t *testing.T) {
 		if save := button(t, tt, en("settings_save")); save.Disabled {
 			t.Error("Save is held with the token typed")
 		}
+		// A saved token is masked until the owner explicitly reveals it.
+		keyed := preview.Service{ID: "key/key", Type: "key/key", Method: "connector_token", Fields: map[string]string{"token": "saved-fixture"}}
+		m.editService(&keyed)
+		settle()
+		checkToken := func(revealed bool) {
+			t.Helper()
+			field, ok := tt.AccessByRole(ui.RoleTextField, "Token")
+			want := ""
+			if revealed {
+				want = "saved-fixture"
+			}
+			if !ok || field.Password == revealed || field.Value != want {
+				t.Fatalf("token field did not match reveal state %v", revealed)
+			}
+		}
+		checkToken(false)
+		press(tt, button(t, tt, en("mcp_show_secret")))
+		settle()
+		checkToken(true)
+		press(tt, button(t, tt, en("mcp_hide_secret")))
+		settle()
+		checkToken(false)
+		press(tt, button(t, tt, en("mcp_show_secret")))
+		m.editService(&keyed)
+		settle()
+		checkToken(false)
 		// No local account: nothing to bind until Retry finds one.
 		m.connector = connectorEditor{open: true, kind: &m.ConnTypes[1], fields: map[string]string{}, direct: true}
 		settle()
@@ -1762,7 +1788,7 @@ func TestTeams(t *testing.T) {
 		model, effort := ch.ID+"/"+ch.Models[0].ID, ""
 		var features map[string]string
 		tt := ui.NewTesterWith(func(c *ui.Context) {
-			modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features)
+			modelField(c, m, "model", "Model", "role_inherit", &model, &effort, &features, nil)
 		}, 900, 600, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
 		tt.SetLocale("en")
 		choose := func(option string) {

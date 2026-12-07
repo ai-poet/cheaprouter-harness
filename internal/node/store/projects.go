@@ -55,21 +55,30 @@ func PreparePaths(command protocol.Command) (PreparedPaths, error) {
 	default:
 		return PreparedPaths{}, nil
 	}
+	canonical, err := WorkspaceDirectory(path)
+	return PreparedPaths{Path: canonical}, err
+}
+
+// WorkspaceDirectory resolves an existing absolute directory for project use.
+func WorkspaceDirectory(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", invalid("an absolute project directory is required")
+	}
 	canonical, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return PreparedPaths{}, invalid("project directory is not accessible on this Node")
+		return "", invalid("project directory is not accessible on this Node")
 	}
 	info, err := os.Stat(canonical)
 	if err != nil {
-		return PreparedPaths{}, invalid("project directory is not accessible on this Node")
+		return "", invalid("project directory is not accessible on this Node")
 	}
 	if !info.IsDir() {
-		return PreparedPaths{}, invalid("project path is not a directory")
+		return "", invalid("project path is not a directory")
 	}
 	if !utf8.ValidString(canonical) {
-		return PreparedPaths{}, invalid("project path is not UTF-8")
+		return "", invalid("project path is not UTF-8")
 	}
-	return PreparedPaths{Path: canonical}, nil
+	return canonical, nil
 }
 
 func validateProject(name, path string, appearance protocol.ProjectsAppearance) error {

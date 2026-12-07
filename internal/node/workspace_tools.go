@@ -27,6 +27,7 @@ const planRunCommandDescription = "Run a foreground workspace command in an enab
 
 type workspaceToolCall struct {
 	request               protocol.Request
+	args                  json.RawMessage
 	prepared              *files.Prepared
 	approval              protocol.ApprovalID
 	commandControl        *process.ControlTarget
@@ -55,295 +56,9 @@ func (node *Node) workspaceTools(ctx context.Context, inv *store.AgentInvocation
 		if declaration.Operation == protocol.ToolOperationWriteArtifact && inv.Session.Delegation != nil {
 			continue
 		}
-		var schema map[string]any
-		if err = json.Unmarshal(declaration.Parameters, &schema); err != nil {
+		tool, err := node.buildWorkspaceTool(declaration, inv, nativeToolConfig{})
+		if err != nil {
 			return nil, err
-		}
-		planning := inv.Turn.Config.Mode == protocol.WorkModePlan
-		if planning && declaration.Operation == protocol.ToolOperationRunCommand {
-			declaration.Description = planRunCommandDescription
-		}
-		var mu sync.Mutex
-		calls := map[string]*workspaceToolCall{}
-		tool := engine.Tool{Definition: fantasy.FunctionTool{Name: declaration.Name, Description: declaration.Description, InputSchema: schema}, SchemaJSON: declaration.Parameters, ReadOnly: declaration.ReadOnly, Concurrent: declaration.Concurrent, Deferred: !declaration.Initial, Approval: !declaration.ReadOnly, Binding: &store.ApprovalBinding{Owner: declaration.Owner, Tool: declaration.Name, Operation: &declaration.Operation}}
-
-		tool.ReleasePrepared = func(call canonical.ToolRequest) { mu.Lock(); delete(calls, call.ID); mu.Unlock() }
-		switch declaration.Operation {
-		case protocol.ToolOperationReadFile, protocol.ToolOperationReadFileLines, protocol.ToolOperationReadNotebook, protocol.ToolOperationWriteFile, protocol.ToolOperationEditFile, protocol.ToolOperationApplyChanges,
-			protocol.ToolOperationDeleteFile, protocol.ToolOperationMoveFile, protocol.ToolOperationEditNotebook:
-			tool.NativeQueue = true
-			tool.FilePaths = func(call canonical.ToolRequest) []string {
-				paths := collectFileArgPaths(declaration.Operation, call.Arguments)
-				for i, path := range paths {
-					paths[i] = workspaceFileKey(inv.Worktree.Path, path)
-				}
-				return paths
-			}
-		case protocol.ToolOperationFindFiles, protocol.ToolOperationListDirectory, protocol.ToolOperationSearchFiles, protocol.ToolOperationRunCommand:
-			tool.NativeQueue = true
-		}
-		observed := workspaceRevisions{worktreeID: inv.Run.Worktree, worktree: inv.Worktree.Path}
-		fullFiles := inv.Turn.Config.Permission == protocol.PermissionFull && externalFileOperation(declaration.Operation)
-		if observesRevisions(declaration.Operation) {
-			tool.ObserveHistory = observed.update
-		}
-		tool.Prepare = func(ctx context.Context, call canonical.ToolRequest) error {
-			if planning {
-				// Worktree status and diffs can execute repository-configured
-				// filters in native Git, outside the command sandbox.
-				switch declaration.Operation {
-				case protocol.ToolOperationInspectGit, protocol.ToolOperationReadGitDiff, protocol.ToolOperationListGitChanges, protocol.ToolOperationReadGitChange:
-					return &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "native Git worktree inspection can run external filters; use a read-only sandbox command"}
-				}
-				if !declaration.ReadOnly && declaration.Operation != protocol.ToolOperationRunCommand && declaration.Operation != protocol.ToolOperationWriteArtifact {
-					return &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "planning mode permits read-only tools"}
-				}
-			}
-			args := call.Arguments
-			worktree := filepath.Clean(inv.Worktree.Path)
-			var scope externalFileScope
-			if fullFiles {
-				worktree = resolvedPath(worktree)
-				canonical := func(path string) (string, error) { return localPath(worktree, canonicalPath(path)), nil }
-				var err error
-				if args, err = fileArgPaths(declaration.Operation, args, canonical); err != nil {
-					return err
-				}
-				paths := collectFileArgPaths(declaration.Operation, args)
-				scope.root = externalRoot(worktree, paths)
-				if scope.root != "" {
-					for _, path := range paths {
-						if !filepath.IsAbs(path) {
-							scope.worktree = worktree
-							break
-						}
-					}
-				}
-			}
-			arguments, err := observed.resolve(declaration.Operation, args)
-			if err != nil {
-				return err
-			}
-			root := worktree
-			if scope.root != "" {
-				root = scope.root
-				if arguments, err = fileArgPaths(declaration.Operation, arguments, func(path string) (string, error) { return rootPath(worktree, root, path) }); err != nil {
-					return err
-				}
-			}
-			sandbox := protocol.DefaultSandboxSettings()
-			if declaration.Operation == protocol.ToolOperationRunCommand {
-				// Each command follows the setting as it is now, not as it
-				// was when the turn started.
-				if err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
-					var err error
-					sandbox, err = store.ReadSandboxSettings(ctx, db)
-					return err
-				}); err != nil {
-					return err
-				}
-			}
-			command, err := operations.Command(declaration.Operation, arguments, inv.Run.Worktree, inv.Session.ID, inv.Run.Turn, inv.Worktree.Project, planning || sandbox.Enabled && inv.Turn.Config.Permission != protocol.PermissionFull)
-			if err == nil && planning && declaration.Operation == protocol.ToolOperationRunCommand {
-				err = store.CheckPlanRunCommand(*command.Data.(*protocol.CommandRunCommandPayload), process.SandboxSupported(), sandbox.Enabled)
-			}
-			var patchChanges *files.Prepared
-			var patchInput string
-			if !declaration.ReadOnly && tool.FilePaths != nil {
-				if err := node.locks.waitFiles(ctx, tool.FilePaths(call)); err != nil {
-					return err
-				}
-			}
-			if declaration.Operation == protocol.ToolOperationApplyChanges {
-				var patch struct {
-					Input string `json:"input"`
-				}
-				if err = json.Unmarshal(arguments, &patch); err != nil {
-					return err
-				}
-				patchInput = patch.Input
-				revisions := rootRevisions(root, collectFileArgPaths(declaration.Operation, arguments), observed.paths)
-				patchChanges, err = files.PreparePatch(ctx, root, patch.Input, inv.Run.Worktree, core.RestrictedFiles, func(path string) string { return workspaceFileKey(root, path) }, revisions)
-				if err != nil {
-					return err
-				}
-				command = patchChanges.Command
-			}
-			if err != nil {
-				return err
-			}
-			if target, ok := commandWorktree(command); ok && target != inv.Run.Worktree {
-				allowed := false
-				if inv.Worktree.Project != nil {
-					err = node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
-						capture, e := store.ReadWorkspaceGitCapture(ctx, db, target)
-						if e != nil {
-							return e
-						}
-						allowed = capture.Project.ID == *inv.Worktree.Project
-						return nil
-					})
-					if err != nil {
-						return err
-					}
-				}
-				if !allowed {
-					return &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "tool worktree is outside the captured project"}
-				}
-			}
-			request := protocol.NewRequest(node.ID(), command)
-			request.Plugin = &protocol.PluginContext{Turn: &inv.Run.Turn, Package: declaration.Owner, Worktree: &inv.Run.Worktree, Session: &inv.Session.ID, Surface: protocol.PluginDesktopSurface{Kind: "workspace"}}
-			current := &workspaceToolCall{request: request, fileScope: scope, prepared: patchChanges, patchInput: patchInput, patchRoot: root}
-			if current.prepared == nil && fileTextMutation(command.Kind) {
-				current.prepared, err = files.Prepare(ctx, root, command, core.RestrictedFiles)
-				if err != nil {
-					return err
-				}
-			}
-			if files.SupportsMutation(command.Kind) {
-				target := root
-				if scope.worktree != "" {
-					target = inv.Worktree.Path
-				}
-				if err = node.protectWorkspaceMutation(target, target, command, current.prepared, scope); err != nil {
-					return err
-				}
-			}
-			mu.Lock()
-			calls[call.ID] = current
-			mu.Unlock()
-			return nil
-		}
-		tool.ConfigureApproval = func(ctx context.Context, db *sql.Conn, call canonical.ToolRequest, value protocol.ConversationApproval) (protocol.ConversationApproval, error) {
-			mu.Lock()
-			current := calls[call.ID]
-			mu.Unlock()
-			var changes *protocol.ChangePreview
-			if current.prepared != nil {
-				changes = &current.prepared.Preview
-			}
-			switch input := current.request.Command.Data.(type) {
-			case *protocol.CommandStopCommandPayload:
-				if input.Session == inv.Session.ID {
-					current.commandControl = node.processes.SandboxedControl(input.Session, input.ID)
-				}
-			case *protocol.CommandWriteCommandPayload:
-				if input.Session == inv.Session.ID {
-					current.commandControl = node.processes.SandboxedControl(input.Session, input.ID)
-				}
-			}
-			if current.commandControl != nil {
-				value.Access = new(protocol.ProcessAccessWorkspace)
-			}
-			return store.ConfigureWorkspaceApproval(ctx, db, inv.Run.Turn, value, declaration.Operation, current.request.Command, changes)
-		}
-		tool.Approved = func(call canonical.ToolRequest, approval protocol.ApprovalID, request protocol.RequestID) {
-			mu.Lock()
-			defer mu.Unlock()
-			current := calls[call.ID]
-			current.approval = approval
-			current.request.ID = request
-		}
-		tool.Execute = func(ctx context.Context, call canonical.ToolRequest) engine.ToolResult {
-			mu.Lock()
-			current := calls[call.ID]
-			delete(calls, call.ID)
-			mu.Unlock()
-			if current == nil {
-				return workspaceToolFault(errors.New("native tool was not prepared"))
-			}
-			if current.patchInput != "" && inv.Turn.Config.Permission == protocol.PermissionFull && current.prepared != nil && current.prepared.Rejected == nil {
-				if err := node.locks.waitFiles(ctx, preparedFileKeys(current.patchRoot, current.prepared)); err != nil {
-					return workspaceToolFault(err)
-				}
-				fresh, err := files.RepreparePatch(ctx, current.patchRoot, current.patchInput, current.prepared)
-				if err != nil {
-					return workspaceToolFault(err)
-				}
-				target := current.patchRoot
-				if current.fileScope.worktree != "" {
-					target = inv.Worktree.Path
-				}
-				if err := node.protectWorkspaceMutation(target, target, fresh.Command, fresh, current.fileScope); err != nil {
-					return workspaceToolFault(err)
-				}
-				current.prepared, current.request.Command = fresh, fresh.Command
-			}
-			request := current.request
-			scope := current.fileScope
-			if scope.root != "" && scope.worktree == "" {
-				output, err := node.externalFileIO(ctx, inv.Caller, request, current.prepared, scope.root)
-				if err != nil {
-					return workspaceToolFault(err)
-				}
-				value := node.workspaceToolValue(ctx, request, scope.result(output), false, planning)
-				return engine.ToolResult{Value: value, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
-			}
-			if !declaration.ReadOnly {
-				body, err := json.Marshal(request)
-				if err != nil {
-					return workspaceToolFault(err)
-				}
-				unlock := node.agent.LockPublication()
-				err = node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
-					if err := store.ApprovedWorkspaceRequest(ctx, db, inv.Run.Turn, current.approval, request); err != nil {
-						return err
-					}
-					previous, err := admission.Admit(ctx, db, inv.Caller, request, body)
-					if err != nil {
-						return err
-					}
-					if previous != nil {
-						return &protocol.Fault{Code: protocol.ErrorCodeOutcomeUnknown, Message: "tool effect was already admitted and will not replay"}
-					}
-					if current.prepared != nil && current.prepared.Rejected == nil {
-						return store.CaptureFileCheckpointsRequest(ctx, db, inv.Run.Turn, current.approval, request, scope.checkpoints(current.prepared))
-					}
-					return nil
-				})
-				unlock()
-				if err != nil {
-					return workspaceToolFault(err)
-				}
-			}
-			effect := &workspaceCompletion{commandControl: current.commandControl, fileScope: scope}
-			defer effect.close()
-			output, effectErr := node.workspaceIO(ctx, inv.Caller, request, current.prepared, effect)
-			if !declaration.ReadOnly {
-				output, effectErr = node.recordWorkspaceEffect(context.WithoutCancel(ctx), inv.Caller, request, output, effectErr, effect)
-			}
-			if effectErr != nil {
-				return workspaceToolFault(effectErr)
-			}
-			if declaration.Operation == protocol.ToolOperationReadCommand {
-				if snapshot, ok := output.Data.(protocol.ProcessSnapshot); ok {
-					unlock := node.agent.LockPublication()
-					err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
-						events, err := store.ConsumeCommandBackground(ctx, db, inv.Run.Turn, snapshot, time.Now())
-						if err != nil {
-							return err
-						}
-						_, err = store.RecordEvents(ctx, db, node.ID(), events)
-						return err
-					})
-					if err == nil {
-						node.publish()
-						node.agent.RefreshCommitted(inv.Session.ID)
-					}
-					unlock()
-					if err != nil {
-						return workspaceToolFault(err)
-					}
-					node.agent.Committed()
-				}
-			}
-			value := node.workspaceToolValue(ctx, request, output, effect.timedOut, planning)
-			var readMeta *map[string]json.RawMessage
-			if page, ok := output.Data.(protocol.FileLines); ok && len(page.Lines) > 0 && page.Revision != "" {
-				raw, _ := json.Marshal(map[string]string{page.Path: page.Revision})
-				readMeta = &map[string]json.RawMessage{canonical.FileReadsKey(inv.Run.Worktree): raw}
-			}
-			return engine.ToolResult{Value: value, Meta: readMeta, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
 		}
 		tools = append(tools, tool)
 	}
@@ -378,9 +93,370 @@ func (node *Node) workspaceTools(ctx context.Context, inv *store.AgentInvocation
 	if err != nil {
 		return nil, err
 	}
-	bound, err := node.pluginTools(ctx, inv, append(append(tools, browsers...), managedBrowsers...))
-	return append(append(bound, media...), managed...), err
+	native := append(append(tools, browsers...), managedBrowsers...)
+	if len(node.registeredModules) == 0 {
+		bound, err := node.pluginTools(ctx, inv, nil, native)
+		return append(append(bound, media...), managed...), err
+	}
+	claimed := map[string]struct{}{"tool_search": {}}
+	bound, err := node.pluginTools(ctx, inv, claimed, native)
+	if err != nil {
+		return nil, err
+	}
+	tools = append(append(bound, media...), managed...)
+	for _, tool := range tools {
+		claimed[tool.Definition.Name] = struct{}{}
+		if tool.Exposed != "" {
+			claimed[tool.Exposed] = struct{}{}
+		}
+	}
+	modules, err := node.moduleTools(ctx, inv, claimed)
+	if err != nil {
+		return nil, closeModuleTools(err, tools)
+	}
+	return append(tools, modules...), nil
 }
+
+func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *store.AgentInvocation, cfg nativeToolConfig) (engine.Tool, error) {
+	var schema map[string]any
+	if err := json.Unmarshal(declaration.Parameters, &schema); err != nil {
+		return engine.Tool{}, err
+	}
+	planning := inv.Turn.Config.Mode == protocol.WorkModePlan
+	if planning && declaration.Operation == protocol.ToolOperationRunCommand {
+		declaration.Description = planRunCommandDescription
+	}
+	var mu sync.Mutex
+	calls := map[string]*workspaceToolCall{}
+	tool := engine.Tool{Definition: fantasy.FunctionTool{Name: declaration.Name, Description: declaration.Description, InputSchema: schema}, SchemaJSON: declaration.Parameters, ReadOnly: declaration.ReadOnly, Concurrent: declaration.Concurrent, Deferred: !declaration.Initial, Approval: !declaration.ReadOnly, Binding: &store.ApprovalBinding{Owner: declaration.Owner, Tool: declaration.Name, Operation: &declaration.Operation}}
+	if cfg.moduleID != "" {
+		tool.Binding.Module = cfg.moduleID
+	}
+
+	tool.ReleasePrepared = func(call canonical.ToolRequest) { mu.Lock(); delete(calls, call.ID); mu.Unlock() }
+	switch declaration.Operation {
+	case protocol.ToolOperationReadFile, protocol.ToolOperationReadFileLines, protocol.ToolOperationReadNotebook, protocol.ToolOperationWriteFile, protocol.ToolOperationEditFile, protocol.ToolOperationApplyChanges,
+		protocol.ToolOperationDeleteFile, protocol.ToolOperationMoveFile, protocol.ToolOperationEditNotebook:
+		tool.NativeQueue = true
+		tool.FilePaths = func(call canonical.ToolRequest) []string {
+			paths := collectFileArgPaths(declaration.Operation, call.Arguments)
+			for i, path := range paths {
+				paths[i] = workspaceFileKey(inv.Worktree.Path, path)
+			}
+			return paths
+		}
+	case protocol.ToolOperationFindFiles, protocol.ToolOperationListDirectory, protocol.ToolOperationSearchFiles, protocol.ToolOperationRunCommand:
+		tool.NativeQueue = true
+	}
+	observed := workspaceRevisions{worktreeID: inv.Run.Worktree, worktree: inv.Worktree.Path}
+	fullFiles := inv.Turn.Config.Permission == protocol.PermissionFull && externalFileOperation(declaration.Operation)
+	if observesRevisions(declaration.Operation) {
+		tool.ObserveHistory = observed.update
+	}
+	prepare := func(ctx context.Context, call canonical.ToolRequest) error {
+		if planning {
+			// Worktree status and diffs can execute repository-configured
+			// filters in native Git, outside the command sandbox.
+			switch declaration.Operation {
+			case protocol.ToolOperationInspectGit, protocol.ToolOperationReadGitDiff, protocol.ToolOperationListGitChanges, protocol.ToolOperationReadGitChange:
+				return &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "native Git worktree inspection can run external filters; use a read-only sandbox command"}
+			}
+			if !declaration.ReadOnly && declaration.Operation != protocol.ToolOperationRunCommand && declaration.Operation != protocol.ToolOperationWriteArtifact {
+				return &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "planning mode permits read-only tools"}
+			}
+		}
+		args := call.Arguments
+		worktree := filepath.Clean(inv.Worktree.Path)
+		if node.projectRoot != "" {
+			var err error
+			worktree, err = node.workspaceRoot(ctx, inv.Run.Worktree, true)
+			if err != nil {
+				return err
+			}
+		}
+		var scope externalFileScope
+		if fullFiles {
+			worktree = resolvedPath(worktree)
+			canonical := func(path string) (string, error) { return node.externalFilePath(worktree, path) }
+			var err error
+			if args, err = fileArgPaths(declaration.Operation, args, canonical); err != nil {
+				return err
+			}
+			paths := collectFileArgPaths(declaration.Operation, args)
+			scope.root = externalRoot(worktree, paths)
+			if scope.root != "" {
+				if node.projectRoot != "" {
+					scope.root = node.projectRoot
+				}
+				for _, path := range paths {
+					if !filepath.IsAbs(path) {
+						scope.worktree = worktree
+						break
+					}
+				}
+			}
+		}
+		arguments, err := observed.resolve(declaration.Operation, args)
+		if err != nil {
+			return err
+		}
+		root := worktree
+		if scope.root != "" {
+			root = scope.root
+			if arguments, err = fileArgPaths(declaration.Operation, arguments, func(path string) (string, error) { return rootPath(worktree, root, path) }); err != nil {
+				return err
+			}
+		}
+		sandbox := protocol.DefaultSandboxSettings()
+		if declaration.Operation == protocol.ToolOperationRunCommand {
+			// Each command follows the setting as it is now, not as it
+			// was when the turn started.
+			if err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
+				var err error
+				sandbox, err = store.ReadSandboxSettings(ctx, db)
+				return err
+			}); err != nil {
+				return err
+			}
+		}
+		command, err := operations.Command(declaration.Operation, arguments, inv.Run.Worktree, inv.Session.ID, inv.Run.Turn, inv.Worktree.Project, planning || sandbox.Enabled && inv.Turn.Config.Permission != protocol.PermissionFull)
+		if err == nil && planning && declaration.Operation == protocol.ToolOperationRunCommand {
+			err = store.CheckPlanRunCommand(*command.Data.(*protocol.CommandRunCommandPayload), process.SandboxSupported(), sandbox.Enabled)
+		}
+		var patchChanges *files.Prepared
+		var patchInput string
+		if !declaration.ReadOnly && tool.FilePaths != nil {
+			if err := node.locks.waitFiles(ctx, tool.FilePaths(call)); err != nil {
+				return err
+			}
+		}
+		if declaration.Operation == protocol.ToolOperationApplyChanges {
+			var patch struct {
+				Input string `json:"input"`
+			}
+			if err = json.Unmarshal(arguments, &patch); err != nil {
+				return err
+			}
+			patchInput = patch.Input
+			revisions := rootRevisions(root, collectFileArgPaths(declaration.Operation, arguments), observed.paths)
+			patchChanges, err = files.PreparePatch(ctx, root, patch.Input, inv.Run.Worktree, core.RestrictedFiles, func(path string) string { return workspaceFileKey(root, path) }, revisions)
+			if err != nil {
+				return err
+			}
+			command = patchChanges.Command
+		}
+		if err != nil {
+			return err
+		}
+		if target, ok := commandWorktree(command); ok && target != inv.Run.Worktree {
+			allowed := false
+			if inv.Worktree.Project != nil {
+				err = node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
+					capture, e := store.ReadWorkspaceGitCapture(ctx, db, target)
+					if e != nil {
+						return e
+					}
+					allowed = capture.Project.ID == *inv.Worktree.Project
+					return nil
+				})
+				if err != nil {
+					return err
+				}
+			}
+			if !allowed {
+				return &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "tool worktree is outside the captured project"}
+			}
+		}
+		request := protocol.NewRequest(node.ID(), command)
+		if cfg.moduleID == "" || declaration.Owner.Name != "" {
+			request.Plugin = &protocol.PluginContext{Turn: &inv.Run.Turn, Package: declaration.Owner, Worktree: &inv.Run.Worktree, Session: &inv.Session.ID, Surface: protocol.PluginDesktopSurface{Kind: "workspace"}}
+		}
+		current := &workspaceToolCall{request: request, fileScope: scope, prepared: patchChanges, patchInput: patchInput, patchRoot: root}
+		if cfg.formatResult != nil {
+			current.args = call.Arguments
+		}
+		if current.prepared == nil && fileTextMutation(command.Kind) {
+			current.prepared, err = files.Prepare(ctx, root, command, core.RestrictedFiles)
+			if err != nil {
+				return err
+			}
+		}
+		if files.SupportsMutation(command.Kind) {
+			target := root
+			if scope.worktree != "" {
+				target = inv.Worktree.Path
+			}
+			if err = node.protectWorkspaceMutation(target, target, command, current.prepared, scope); err != nil {
+				return err
+			}
+		}
+		mu.Lock()
+		calls[call.ID] = current
+		mu.Unlock()
+		return nil
+	}
+	tool.Prepare = prepare
+	if cfg.prepareArgs != nil {
+		// Resolve the same arguments for queue locks and command preparation.
+		tool.QueueArguments = func(ctx context.Context, call canonical.ToolRequest) (canonical.ToolRequest, error) {
+			args, err := cfg.prepareArgs(ctx, call.Arguments)
+			call.Arguments = args
+			return call, err
+		}
+		tool.PrepareQueued = prepare
+		tool.Prepare = func(ctx context.Context, call canonical.ToolRequest) error {
+			prepared, err := tool.QueueArguments(ctx, call)
+			if err != nil {
+				return err
+			}
+			return prepare(ctx, prepared)
+		}
+	}
+	tool.ConfigureApproval = func(ctx context.Context, db *sql.Conn, call canonical.ToolRequest, value protocol.ConversationApproval) (protocol.ConversationApproval, error) {
+		mu.Lock()
+		current := calls[call.ID]
+		mu.Unlock()
+		var changes *protocol.ChangePreview
+		if current.prepared != nil {
+			changes = &current.prepared.Preview
+		}
+		switch input := current.request.Command.Data.(type) {
+		case *protocol.CommandStopCommandPayload:
+			if input.Session == inv.Session.ID {
+				current.commandControl = node.processes.SandboxedControl(input.Session, input.ID)
+			}
+		case *protocol.CommandWriteCommandPayload:
+			if input.Session == inv.Session.ID {
+				current.commandControl = node.processes.SandboxedControl(input.Session, input.ID)
+			}
+		}
+		if current.commandControl != nil {
+			value.Access = new(protocol.ProcessAccessWorkspace)
+		}
+		return store.ConfigureWorkspaceApproval(ctx, db, inv.Run.Turn, value, declaration.Operation, current.request.Command, changes)
+	}
+	tool.Approved = func(call canonical.ToolRequest, approval protocol.ApprovalID, request protocol.RequestID) {
+		mu.Lock()
+		defer mu.Unlock()
+		current := calls[call.ID]
+		current.approval = approval
+		current.request.ID = request
+	}
+	tool.Execute = func(ctx context.Context, call canonical.ToolRequest) engine.ToolResult {
+		mu.Lock()
+		current := calls[call.ID]
+		delete(calls, call.ID)
+		mu.Unlock()
+		if current == nil {
+			return workspaceToolFault(errors.New("native tool was not prepared"))
+		}
+		if cfg.moduleID != "" {
+			ctx = moduleToolContext(ctx, inv)
+		}
+		if current.patchInput != "" && inv.Turn.Config.Permission == protocol.PermissionFull && current.prepared != nil && current.prepared.Rejected == nil {
+			if err := node.locks.waitFiles(ctx, preparedFileKeys(current.patchRoot, current.prepared)); err != nil {
+				return workspaceToolFault(err)
+			}
+			fresh, err := files.RepreparePatch(ctx, current.patchRoot, current.patchInput, current.prepared)
+			if err != nil {
+				return workspaceToolFault(err)
+			}
+			target := current.patchRoot
+			if current.fileScope.worktree != "" {
+				target = inv.Worktree.Path
+			}
+			if err := node.protectWorkspaceMutation(target, target, fresh.Command, fresh, current.fileScope); err != nil {
+				return workspaceToolFault(err)
+			}
+			current.prepared, current.request.Command = fresh, fresh.Command
+		}
+		request := current.request
+		scope := current.fileScope
+		if scope.root != "" && scope.worktree == "" {
+			output, err := node.externalFileIO(ctx, inv.Caller, request, current.prepared, scope.root, cfg.moduleID != "")
+			if err != nil {
+				return workspaceToolFault(err)
+			}
+			value := node.workspaceToolValue(ctx, request, scope.result(output), false, planning)
+			result := engine.ToolResult{Value: value, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
+			if cfg.formatResult != nil {
+				return cfg.formatResult(ctx, current.args, result)
+			}
+			return result
+		}
+		if !declaration.ReadOnly {
+			body, err := json.Marshal(request)
+			if err != nil {
+				return workspaceToolFault(err)
+			}
+			unlock := node.agent.LockPublication()
+			err = node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+				if err := store.ApprovedWorkspaceRequest(ctx, db, inv.Run.Turn, current.approval, request); err != nil {
+					return err
+				}
+				previous, err := admission.Admit(ctx, db, inv.Caller, request, body)
+				if err != nil {
+					return err
+				}
+				if previous != nil {
+					return &protocol.Fault{Code: protocol.ErrorCodeOutcomeUnknown, Message: "tool effect was already admitted and will not replay"}
+				}
+				if current.prepared != nil && current.prepared.Rejected == nil {
+					return store.CaptureFileCheckpointsRequest(ctx, db, inv.Run.Turn, current.approval, request, scope.checkpoints(current.prepared))
+				}
+				return nil
+			})
+			unlock()
+			if err != nil {
+				return workspaceToolFault(err)
+			}
+		}
+		effect := &workspaceCompletion{commandControl: current.commandControl, fileScope: scope, moduleTool: cfg.moduleID != ""}
+		defer effect.close()
+		output, effectErr := node.workspaceIO(ctx, inv.Caller, request, current.prepared, effect)
+		if !declaration.ReadOnly {
+			output, effectErr = node.recordWorkspaceEffect(context.WithoutCancel(ctx), inv.Caller, request, output, effectErr, effect)
+		}
+		if effectErr != nil {
+			return workspaceToolFault(effectErr)
+		}
+		if declaration.Operation == protocol.ToolOperationReadCommand {
+			if snapshot, ok := output.Data.(protocol.ProcessSnapshot); ok {
+				unlock := node.agent.LockPublication()
+				err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+					events, err := store.ConsumeCommandBackground(ctx, db, inv.Run.Turn, snapshot, time.Now())
+					if err != nil {
+						return err
+					}
+					_, err = store.RecordEvents(ctx, db, node.ID(), events)
+					return err
+				})
+				if err == nil {
+					node.publish()
+					node.agent.RefreshCommitted(inv.Session.ID)
+				}
+				unlock()
+				if err != nil {
+					return workspaceToolFault(err)
+				}
+				node.agent.Committed()
+			}
+		}
+		value := node.workspaceToolValue(ctx, request, output, effect.timedOut, planning)
+		var readMeta *map[string]json.RawMessage
+		if page, ok := output.Data.(protocol.FileLines); ok && len(page.Lines) > 0 && page.Revision != "" {
+			raw, _ := json.Marshal(map[string]string{page.Path: page.Revision})
+			readMeta = &map[string]json.RawMessage{canonical.FileReadsKey(inv.Run.Worktree): raw}
+		}
+		result := engine.ToolResult{Value: value, Meta: readMeta, ReturnedError: workspaceOutputFailed(output), ReturnedFailure: workspaceOutputFailure(output)}
+		if cfg.formatResult != nil {
+			return cfg.formatResult(ctx, current.args, result)
+		}
+		return result
+	}
+	return tool, nil
+}
+
 func workspaceToolFault(err error) engine.ToolResult {
 	return engine.ToolResult{Failure: nodeFault(err).(*protocol.Fault)}
 }

@@ -3,19 +3,19 @@ package settings
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
-// The Market page (settings/market*, market/*): Plugins, Skills and
-// Themes as segments, a search, the filters
+// The Market page (settings/market*, market/*): Plugins, Skills,
+// Themes and Bots as segments, a search, the filters
 // (categories, theme modes, installed only) and the cards, each with
-// Install, Installed or Update; a card opens its details.
+// Install, Installed or Update. Cards with details can be opened.
 
 // marketCategories are the plugins' category filters.
 var marketCategories = []string{"", "market_category_development", "market_category_automation", "market_category_data",
@@ -68,12 +68,12 @@ func MarketPage(c *ui.Context, s *State) {
 		ui.Column(c).FillWidth().MaxWidth(kit.PageWidth).Margin(0, ui.Auto).Padding(24).Gap(20).Children(func() {
 			ui.Row(c.Key("heading")).Gap(12).Children(func() {
 				ui.Text(c, t("market_title")).FontSize(20).FontWeight(600).Grow(1)
-				kit.Segmented(c, "kind", &m.MarketKind, []string{t("market_plugins"), t("market_skills"), t("market_themes")}, kit.SegmentedProps{}).Label(t("market_kind"))
+				kit.Segmented(c, "kind", &m.MarketKind, []string{t("market_plugins"), t("market_skills"), t("market_themes"), t("market_bots")}, kit.SegmentedProps{}).Label(t("market_kind"))
 			})
-			search := []string{"market_search_plugins", "market_search_skills", "market_search_themes"}[m.MarketKind]
+			search := []string{"market_search_plugins", "market_search_skills", "market_search_themes", "market_search_bots"}[m.MarketKind]
 			ui.Row(c.Key("search")).Gap(12).Children(func() {
 				ui.SearchField(c.Key("query"), &m.MarketQuery).Placeholder(t(search)).Label(t(search)).Grow(1).OnSubmit(func() {
-					if m.PackageActions != nil && m.PackageActions.RetryMarket != nil {
+					if m.MarketKind != MarketKindBots && m.PackageActions != nil && m.PackageActions.RetryMarket != nil {
 						m.PackageActions.RetryMarket()
 					}
 				})
@@ -83,6 +83,8 @@ func MarketPage(c *ui.Context, s *State) {
 			})
 			marketFilters(c, m)
 			switch {
+			case m.MarketKind == MarketKindBots:
+				marketBots(c, m)
 			case m.Live && m.MarketKind == 1:
 				marketSkills(c, s)
 			case m.MarketLoad.Loading:
@@ -142,14 +144,19 @@ func marketCard(c *ui.Context, key, title, desc string, tile func(), action stri
 		card.Background(p.Hover)
 	}
 	card.Children(func() {
-		b := ui.ButtonBase(c.Key("open")).Label(title).Grow(1).Shrink(1).MinWidth(0).Gap(12).Justify(ui.Start).Cursor(ui.CursorPointer).OnClick(open)
-		b.Children(func() {
+		summary := func() {
 			ui.Row(c).Shrink(0).Children(tile)
 			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Text(c, title).FontSize(14).FontWeight(500).SingleLine()
 				ui.Text(c, desc).FontSize(14).SingleLine().TextColor(p.MutedForeground)
 			})
-		})
+		}
+		if open == nil {
+			ui.Row(c.Key("summary")).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(summary)
+		} else {
+			ui.ButtonBase(c.Key("open")).Label(title).Grow(1).Shrink(1).MinWidth(0).Gap(12).Justify(ui.Start).
+				Cursor(ui.CursorPointer).OnClick(open).Children(summary)
+		}
 		// The action is an icon: install or update, the spinner while it
 		// runs, and a check that takes no press once installed.
 		label := i18n.T(c, action)

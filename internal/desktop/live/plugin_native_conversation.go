@@ -140,7 +140,9 @@ func (state *pluginNativeState) renderConversation(view *ui.Context, element plu
 			if mounted.draft != nil && mounted.session == (protocol.SessionID{}) {
 				state.initializeAssistantComposer(comp, *mounted.draft)
 			}
-			mounted.context, mounted.actions = state.runtime.conversation(view, target, comp)
+			mounted.context, mounted.actions = state.runtime.conversationWithResources(view, target, comp, func() bool {
+				return !state.native.Suspended() && state.conversations[identity] == mounted && mounted.view == target
+			})
 			if request.Assistant != nil {
 				mounted.context.LocationLocked, mounted.context.Docked = true, true
 				if actions, valid := mounted.actions.(*conversationActions); valid {

@@ -5,13 +5,13 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // interactionFlow keeps a decision and the attempts for individual questions.
@@ -220,6 +220,14 @@ func (r *Runtime) waitingQuestion(conversation, id string) (protocol.Conversatio
 // way, and the receipt of a decision whose outcome is unknown. What the Node
 // already accepted is hidden.
 func (r *Runtime) projectInteractionStates(cv *viewmodel.Conversation, ctx *composer.Context, locale string) {
+	cross := make(map[string]discussionApprovalCard)
+	for _, card := range r.discussionApprovalCards(cv, true) {
+		view := projectApproval(card.approval, callAt(card.page, card.approval.Entry, card.approval.Index), locale)
+		view.Child = discussionApprovalSource(locale, card.source.Title, card.source.Bot)
+		view.Remember, view.Prefix = false, ""
+		cross[view.ID] = card
+		ctx.Interactions.Approvals = append(ctx.Interactions.Approvals, view)
+	}
 	f := r.interactionFlows[cv.ID]
 	if f == nil {
 		if len(ctx.Interactions.Approvals) == 0 && ctx.Interactions.Question == nil {
@@ -239,15 +247,22 @@ func (r *Runtime) projectInteractionStates(cv *viewmodel.Conversation, ctx *comp
 		}
 	}
 	listed := map[string]bool{}
-	f.listed = ctx.Interactions.Approvals
 	approvals := make([]composer.Approval, 0, len(ctx.Interactions.Approvals))
 	for _, view := range ctx.Interactions.Approvals {
 		listed[view.ID] = true
 		if f.settled[view.ID] {
 			continue
 		}
-		if approval, page, ok := r.waitingApproval(cv.ID, view.ID); ok {
+		card, across := cross[view.ID]
+		approval, page, ok := card.approval, card.page, across
+		if !across {
+			approval, page, ok = r.waitingApproval(cv.ID, view.ID)
+		}
+		if ok {
 			view = r.approvalDetails(f, view, approval, page, locale)
+			if across {
+				view.Remember, view.Prefix = false, ""
+			}
 			view.Disabled = !connected || f.approval != nil || !slices.ContainsFunc(page.Runs, func(run protocol.ConversationRun) bool {
 				return run.Turn == approval.Turn && run.Status == "running"
 			})
@@ -257,6 +272,7 @@ func (r *Runtime) projectInteractionStates(cv *viewmodel.Conversation, ctx *comp
 		}
 		approvals = append(approvals, view)
 	}
+	f.listed = approvals
 	if a := f.approval; a != nil && !listed[a.id] && a.retained {
 		receipt := a.receipt
 		receipt.Receipt, receipt.Busy, receipt.Again = true, a.busy, again(a)

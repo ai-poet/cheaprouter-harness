@@ -15,6 +15,7 @@ import (
 
 type ApprovalBinding struct {
 	Owner     protocol.PluginReference `json:"owner"`
+	Module    string                   `json:"module,omitempty"`
 	Tool      string                   `json:"tool"`
 	Operation *protocol.ToolOperation  `json:"operation"`
 }
@@ -203,6 +204,17 @@ func containsPlugin(values []protocol.PluginReference, want protocol.PluginRefer
 	}
 	return false
 }
+
+// ResolveApproval applies the ordinary approval decision inside the caller's
+// write transaction. The caller is responsible for session authorization.
+func ResolveApproval(ctx context.Context, db *sql.Conn, input protocol.CommandResolveApprovalPayload) (protocol.ConversationApproval, []protocol.Event, error) {
+	output, events, err := resolveApproval(ctx, db, input)
+	if err != nil {
+		return protocol.ConversationApproval{}, nil, err
+	}
+	return output.Data.(protocol.ConversationApproval), events, nil
+}
+
 func resolveApproval(ctx context.Context, db *sql.Conn, input protocol.CommandResolveApprovalPayload) (protocol.Output, []protocol.Event, error) {
 	value, err := ReadApproval(ctx, db, input.Approval)
 	if err != nil {
@@ -210,6 +222,11 @@ func resolveApproval(ctx context.Context, db *sql.Conn, input protocol.CommandRe
 	}
 	if value.Session != input.Session {
 		return protocol.Output{}, nil, fault(protocol.ErrorCodeWrongTarget, "approval belongs to another session")
+	}
+	if input.FromSession != nil {
+		if err := checkCrossSessionApproval(ctx, db, input, value); err != nil {
+			return protocol.Output{}, nil, err
+		}
 	}
 	state := protocol.ConversationApprovalStateApproved
 	var choice *protocol.ConversationApprovalChoice

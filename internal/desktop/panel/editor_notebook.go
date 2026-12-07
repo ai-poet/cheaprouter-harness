@@ -3,13 +3,13 @@ package panel
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func (pr *Project) notebookEditorPreview(c *ui.Context, path string, own bool) {
@@ -81,9 +81,7 @@ func notebookEditorCode(c *ui.Context, source, language string, code bool) {
 	if code {
 		syntax = editor.LanguageNamed(language)
 	}
-	kit.Code(c, ui.Column(c).Height(height).Clip(), source, kit.CodeOptions{Language: syntax, Numbers: true, Bind: func(native *editor.State) {
-		native.ReadOnly, native.FitContent, native.NoScrollbars = true, false, false
-	}})
+	kit.CodePane(c, source, height, kit.CodeOptions{Language: syntax, Numbers: true})
 }
 
 // A failed draft preview keeps its bytes and returns to their source editor.

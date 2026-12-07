@@ -33,6 +33,33 @@ activity_waiting: Besoin d'attention
 notification_unread: Non lues
 project_sessions_empty: Aucune session
 project_archived: Archivé
+project_tasks: Tâches
+project_tasks_empty: Aucune tâche
+project_tasks_new: Nouvelle tâche
+project_tasks_title: Titre
+project_tasks_description: Description
+project_tasks_criteria: Critères d’acceptation (un par ligne)
+project_tasks_dispatch: Attribuer et lancer
+project_tasks_recipient: Destinataire
+project_tasks_select_recipient: Sélectionner un bot ou une équipe
+project_tasks_bot: Bot
+project_tasks_team: Équipe
+project_tasks_mode: Mode de travail
+project_tasks_worktree: Arbre de travail
+project_tasks_default_worktree: Par défaut du projet
+project_tasks_todo: À faire
+project_tasks_in_progress: En cours
+project_tasks_needs_input: Intervention requise
+project_tasks_done: Terminée
+project_tasks_failed: En échec
+project_tasks_load_failed: Impossible de charger les tâches.
+project_tasks_created: Tâche créée.
+project_tasks_started: Tâche lancée.
+project_tasks_changed: La tâche ou les paramètres ont changé. Vérifiez-les et réessayez.
+project_tasks_check: Vérifier le résultat
+project_tasks_uncertain: Résultat non confirmé. Vérifiez la demande initiale.
+project_tasks_unconfirmed: Impossible de confirmer le résultat. Consultez le tableau avant de réessayer.
+project_tasks_more: Afficher plus
 settings_group_app: Application
 settings_group_ai: AI
 settings_group_tools: Outils et connexions
@@ -139,6 +166,7 @@ turn_completed: Achevée
 turn_thinking: Penser
 tool_failed: L'exécution de l'outil a échoué
 approval_pending: En attente d'approbation
+approval_discussion_source: 'Conversation : %{session} · Bot : %{bot}'
 content_copied: Copié
 tool_copy: Copier
 tool_rows_earlier: Afficher les %{count} éléments précédents
@@ -263,6 +291,8 @@ content_copy: Copier
 workspace_copy_title: Copier le titre
 session_copy_id: Copier l'ID de session
 workspace_copy_path: Copier le chemin
+conversation_participant_user: Utilisateur
+conversation_participant_system: Système
 conversation_export: Exporter
 conversation_export_markdown: Markdown
 conversation_export_html: HTML
@@ -682,9 +712,16 @@ composer_effort_reset: Réinitialiser
 composer_feature_description: Peut coûter plus
 composer_feature_off: Désactivé
 composer_feature_fast: Rapide
+composer_feature_ultrafast: Ultra-rapide
 composer_feature_fast_unsupported: Non pris en charge par ce modèle
 composer_execution_model: Modèle seul
+composer_execution_team: Team
+composer_execution_mode: Execution mode
 composer_team_lead: Responsable
+composer_team_member: '%{count} member'
+composer_team_members: '%{count} members'
+composer_change_team: Changer d’équipe
+composer_dispatch_bot: Envoyer au bot
 composer_team_manage: Gérer les équipes
 model_score_overall: Score global
 model_score_tested: 'Évalué : %{effort}'
@@ -725,7 +762,7 @@ reference_empty: Aucune référence correspondante
 reference_host: Hôte
 reference_project: Projet
 reference_worktree: Arbre de travail
-reference_one_agent: Un seul sous-agent par message ; supprimer d'abord le sous-agent sélectionné
+reference_one_agent: Un seul agent ou une seule équipe par message. Retirez d’abord le destinataire sélectionné.
 composer_commands: Instructions
 composer_command_review: Examen des changements
 composer_command_test: Exécuter des tests
@@ -970,6 +1007,19 @@ settings_language_traditional_chinese: 繁體中文
 settings_message_display: Affichage de message
 settings_message_display_description: Le mode compact cache le raisonnement et regroupe les outils adjacents
 settings_message_text_size: Taille du texte
+settings_prompt_suggestions: Suggestions de suivi
+settings_prompt_suggestions_description: Demander des suggestions pour poursuivre après un tour terminé.
+settings_pinned_starters: Invites de départ épinglées
+settings_pinned_starters_description: Ajoutez une invite par ligne sur la page d’accueil de la conversation.
+suggestion_settings_failed: Impossible d’enregistrer les paramètres des invites.
+suggestion_settings_conflict: Les paramètres des invites ont changé. Vérifiez-les et enregistrez à nouveau.
+suggestion_settings_unknown: Impossible de confirmer l’enregistrement des paramètres des invites.
+starter_template_assistant: Aide-moi à établir un plan.
+starter_template_explore: Montre-moi par où commencer dans ce code.
+starter_template_research: Étudie ce sujet et cite les sources les plus solides.
+starter_template_research_team: Repère le code pertinent et les éléments qui l’étayent.
+starter_template_delivery_team: Planifie la modification et sa vérification.
+starter_template_bugfix_team: Aide-moi à reproduire et à diagnostiquer ce problème.
 settings_messages: Messages
 settings_name: Nom
 settings_notifications: Notifications
@@ -1338,6 +1388,16 @@ team_duplicate: Dupliquer
 team_copy_name: '%{name} (copie)'
 team_create: Créer
 team_saved: Équipe enregistrée
+team_from_template: À partir d’un modèle
+team_lead_auto: Premier membre
+team_member_model: Modèle pour %{name}
+team_member_model_inherit: Suivre le modèle du bot
+team_template_research_squad: Groupe de recherche
+team_template_research_squad_description: Explorer le code et consulter les sources pertinentes.
+team_template_delivery_squad: Groupe de livraison
+team_template_delivery_squad_description: Mettre en œuvre une modification, la relire et tester le résultat.
+team_template_bugfix_squad: Groupe de correction
+team_template_bugfix_squad_description: Trouver la cause d’un bogue, le corriger et vérifier le correctif.
 teams_role_edit: Modifier le rôle
 role_presets: Préréglages
 role_id: Identifiant
@@ -1350,6 +1410,39 @@ role_avatar: Avatar
 role_avatar_seed: Avatar %{seed}
 role_avatar_shuffle: Mélanger
 role_avatar_none: Par défaut
+settings_bots: Bots
+directory_new_chat: Nouvelle discussion
+backup_open_archived: Ouvrir
+bots_empty: Aucun bot pour le moment
+bot_from_template: Partir d’un modèle
+bot_new: Nouveau bot
+bot_edit: Modifier le bot
+bot_delete_prompt: Supprimer le bot « %{name} » ? Il sera retiré des équipes qui l’utilisent.
+bot_created: Bot créé
+bot_template_assistant: Assistant
+bot_template_assistant_description: Aide à planifier, répond aux questions et traite les tâches courantes
+bot_template_explore: Exploration
+bot_template_explore_description: Examine le code et indique les chemins exacts
+bot_template_research: Recherche
+bot_template_research_description: Consulte des sources publiques et cite les preuves
+bot_avatar_more: Plus de portraits
+bot_memory: Memory
+bot_notebook: Notebook
+bot_note_revision: 'Saved revision: %{revision}'
+bot_note_empty: No saved text.
+bot_note_refresh: Refresh
+bot_note_refresh_needed: Refresh before saving or restoring.
+bot_note_restore: Restore previous version
+bot_note_restore_prompt: Restore the previous notebook version for “%{name}”? This replaces the saved text.
+bot_note_saved_text: Current saved text
+bot_note_keep_draft: Keep draft on revision %{revision}
+bot_note_check: Check original request
+bot_note_read_failed: Could not read the notebook.
+bot_note_write_failed: Could not update the notebook.
+bot_note_conflict: The notebook changed. Refresh to review the saved version.
+bot_note_unknown: Could not confirm the notebook update.
+bot_note_saved: Notebook saved.
+bot_note_restored: Previous notebook version restored.
 market_plugin_details: Détails du plugin
 market_skill_details: Détails du skill
 market_theme_details: Détails du thème
@@ -1386,10 +1479,12 @@ market_category_entertainment: Loisirs
 market_plugins: Plugins
 market_skills: Compétences
 market_themes: Thèmes
+market_bots: Bots
 market_kind: Type de marché
 market_search_plugins: Rechercher des plugins
 market_search_skills: Rechercher des compétences
 market_search_themes: Rechercher des thèmes
+market_search_bots: Rechercher des bots
 market_all: Tous
 market_installed_only: Installés uniquement
 market_theme_current: Actif
@@ -1403,6 +1498,8 @@ market_skill_catalog_invalid_response: Réponse du catalogue invalide
 market_skill_catalog_timeout: Délai de réponse du catalogue dépassé
 market_theme_apply: Appliquer
 market_no_themes: Aucun thème correspondant
+market_no_bots: Aucun bot correspondant
+market_bot_conflict: Le bot a changé. Consultez le catalogue avant de réessayer.
 market_theme_builtin: Intégré
 plugins_settings_title: Configuration du plugin
 plugins_failed: L’opération du plugin a échoué

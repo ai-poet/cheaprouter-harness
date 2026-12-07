@@ -47,6 +47,7 @@ type stream struct {
 func Send(c *Conversation, text string, now time.Time) {
 	id := fmt.Sprintf("%s/sent-%d", c.ID, len(c.Turns))
 	c.Turns = append(c.Turns, cv.Turn{ID: id, User: text, Reply: cv.Reply{Status: cv.Queued}})
+	c.FreshDirectory = false
 	c.Animating = true
 	simulation(c).stream = &stream{start: now, turn: len(c.Turns) - 1}
 	c.Status, c.Updated = Running, Now

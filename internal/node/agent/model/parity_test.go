@@ -688,7 +688,7 @@ func checkRequest(t *testing.T, config transportConfig, captured []capturedReque
 			t.Error("signed or redacted Anthropic reasoning replay changed")
 		}
 	case "google":
-		declarationPath, golden, systemPath = "tools.functionDeclarations.0", "google-tool.json", "systemInstruction"
+		declarationPath, golden, systemPath = "tools.0.functionDeclarations.0", "google-tool.json", "systemInstruction"
 		checkValue(t, first.Body, "generationConfig.thinkingConfig.thinkingBudget", float64(0))
 		if first.Headers.Get("x-goog-api-key") != config.Key || first.Headers.Get("authorization") != "" {
 			t.Error("Gemini authentication headers changed")

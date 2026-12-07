@@ -12,8 +12,16 @@ import (
 )
 
 func TestRetryWaitBudgetProjectsItsOwnTerminalReason(t *testing.T) {
-	for _, hadRetry := range []bool{false, true} {
-		t.Run(map[bool]string{false: "before_first_retry", true: "after_retry"}[hadRetry], func(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		hasRetry bool
+		older    bool
+	}{
+		{name: "before_first_retry"},
+		{name: "after_retry", hasRetry: true},
+		{name: "after_completed_tool", hasRetry: true, older: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
 			code := string(model.Unavailable)
 			encoded, err := json.Marshal(canonical.ResponseError{Code: &code, Message: "provider busy", RetryWaitExhausted: true})
 			if err != nil {
@@ -33,11 +41,18 @@ func TestRetryWaitBudgetProjectsItsOwnTerminalReason(t *testing.T) {
 			run.Sequence, run.Revision, run.Kind = 1, 1, protocol.ConversationRunKindTask
 			run.Status, run.Error = protocol.ConversationStatusFailed, fault
 			snapshot.Page.Runs = []protocol.ConversationRun{run}
-			if hadRetry {
+			appendEntry := func(id, author string, part protocol.ConversationPart) {
 				entry := protocol.DefaultConversationEntry()
-				entry.ID, entry.Sequence, entry.Turn, entry.Author = "retry", 1, run.Turn, "assistant"
-				entry.Parts = []protocol.ConversationPart{{Kind: "resource", Data: json.RawMessage(`{"type":"model_retry","attempt":2,"limit":9,"delay_ms":1000,"error":"provider busy"}`)}}
-				snapshot.Page.Entries = []protocol.ConversationEntry{entry}
+				entry.ID, entry.Sequence, entry.Turn, entry.Author = id, uint64(len(snapshot.Page.Entries)+1), run.Turn, author
+				entry.Parts = []protocol.ConversationPart{part}
+				snapshot.Page.Entries = append(snapshot.Page.Entries, entry)
+			}
+			if row.hasRetry {
+				appendEntry("retry", "assistant", protocol.ConversationPart{Kind: "resource", Data: json.RawMessage(`{"type":"model_retry","id":"request-a","attempt":2,"limit":9,"delay_ms":1000,"error":"provider busy"}`)})
+			}
+			if row.older {
+				appendEntry("call", "assistant", transcriptTool("read", "read_file"))
+				appendEntry("result", "tool", transcriptResult("read", "read_file"))
 			}
 			// Exercise the public wire decoder before the projection, as a
 			// reconnecting controller receiving this stored turn does.
@@ -69,13 +84,17 @@ func TestRetryWaitBudgetProjectsItsOwnTerminalReason(t *testing.T) {
 			if title != "chat_model_retry_wait_exhausted" {
 				t.Fatalf("waiting budget was shown as another failure: %q", title)
 			}
-			if !hadRetry {
+			if !row.hasRetry {
 				if retry != nil {
 					t.Fatal("a wait refused before the first retry invented a retry row")
 				}
 				return
 			}
-			if retry == nil || retry.Exhausted || !retry.Stopped || retry.Reason != title || retry.Attempt != 2 || retry.Limit != 9 {
+			wantReason := title
+			if row.older {
+				wantReason = ""
+			}
+			if retry == nil || retry.Exhausted || retry.Stopped != !row.older || retry.Reason != wantReason || retry.Attempt != 2 || retry.Limit != 9 {
 				t.Fatalf("waiting budget changed the attempts or lost its reason: %+v", retry)
 			}
 		})

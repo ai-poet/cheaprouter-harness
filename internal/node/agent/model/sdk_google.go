@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,9 +16,42 @@ import (
 	"charm.land/fantasy"
 	"github.com/MoeForge/moego/base64"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model/google"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/providers"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/google/uuid"
 	"google.golang.org/genai"
 )
+
+func boundGoogleOutput(config transportConfig, body map[string]any) {
+	generation := wireObject(body["generationConfig"])
+	value := generation["maxOutputTokens"]
+	limit := int64(64 * 1024)
+	api := protocol.ConversationModelApiGemini
+	if config.Cloud == protocol.ConversationModelApiVertexAi {
+		api = config.Cloud
+	}
+	// Gateway declarations sometimes describe the context budget, not the
+	// generation limit. Preserve smaller requests, including policy overrides.
+	if catalog := providers.CatalogModelLimits(api, config.Model).Output; catalog > 0 {
+		limit = min(limit, int64(catalog))
+	}
+	var requested int64
+	switch value := value.(type) {
+	case int64:
+		requested = value
+	case int:
+		requested = int64(value)
+	default:
+		if parsed := wireInt(value); parsed != nil {
+			requested = *parsed
+		}
+	}
+	if requested > limit {
+		generation = maps.Clone(generation)
+		generation["maxOutputTokens"] = limit
+		body["generationConfig"] = generation
+	}
+}
 
 func (model *sdkModel) streamGoogle(ctx context.Context, raw []byte, call fantasy.Call, emitter *sdkEmitter) {
 	name := model.config.Model

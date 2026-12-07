@@ -58,6 +58,7 @@ func TestPairingTicketMatchesRustAndBounds(t *testing.T) {
 		{"short_token", "token", make([]uint16, 31)},
 		{"long_token", "token", make([]uint16, 33)},
 		{"null_token", "token", nil},
+		{"unsupported_host_role", "role", "host"},
 		{"negative_token", "token", append([]int{-1}, make([]int, 31)...)},
 		{"oversized_token_byte", "token", append([]int{256}, make([]int, 31)...)},
 		{"unknown_field", "unexpected", true},
@@ -299,5 +300,37 @@ func TestPairingKeepsClaimAvailableUntilConfirmed(t *testing.T) {
 	link.confirmPairing(offer)
 	if !channelClosed(offer.paired) {
 		t.Fatal("acknowledged pairing did not finish")
+	}
+}
+
+func TestPairingConfirmationKeepsAuthenticatedClaimKindAndDirection(t *testing.T) {
+	t.Parallel()
+	for _, hasNode := range []bool{false, true} {
+		name := "controller"
+		if hasNode {
+			name = "executor"
+		}
+		t.Run(name, func(t *testing.T) {
+			endpoint := newFixtureLink(t)
+			offer := &pairingOffer{scope: InvitationScope{Kind: protocol.InvitationOtherUser}, token: pairingToken{7},
+				deadline: endpoint.now().Add(invitationLifetime), stop: make(chan struct{}), paired: make(chan struct{})}
+			endpoint.offer = offer
+			peer := EndpointAddress{ID: protocol.NodeID{3}}
+			_, saved, err := endpoint.acceptPairingIdentity(t.Context(), offer.token, peer.ID, peer, &hasNode)
+			if err != nil || saved != offer || channelClosed(offer.paired) {
+				t.Fatalf("initial claim = %p, %v; want pending offer", saved, err)
+			}
+			wrongKind := !hasNode
+			if _, _, err := endpoint.acceptPairingIdentity(t.Context(), offer.token, peer.ID, peer, &wrongKind); err == nil {
+				t.Fatal("claimant switched its authenticated device kind")
+			}
+			if channelClosed(offer.paired) {
+				t.Fatal("mismatched claim confirmed the pairing")
+			}
+			endpoint.confirmPairing(saved)
+			if dir := endpoint.Direction(peer.ID); !channelClosed(offer.paired) || dir != DirectionController || dir.AllowsOutbound() {
+				t.Fatalf("confirmed pairing direction = %q; want controller only", dir)
+			}
+		})
 	}
 }

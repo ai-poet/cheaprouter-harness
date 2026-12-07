@@ -26,6 +26,7 @@ import (
 const settlementRetry = time.Second
 
 var errSettleStoppedChildren = errors.New("settle children before finishing a stopped turn")
+var errChildHandedOff = errors.New("partial child handoff recorded")
 
 // stoppedStatus names the end of a turn whose context was cancelled. Only a
 // Node that is shutting down interrupts; every deliberate stop, of the turn
@@ -239,10 +240,16 @@ func (r *Runtime) execute(x *execution) {
 			r.RefreshCommitted(parent, run.Turn)
 		}
 	}
-	// Packages observe every ended main task turn, whatever its status, once
-	// its end is stored and published. A stopping Node calls none.
 	unlock()
 	unlock = nil
+	if mainTask && run.Status == protocol.ConversationStatusCompleted && run.Error == nil &&
+		r.ctx.Err() == nil && x.suggestion.reply != "" {
+		candidate, user, storageUser := x.suggestion, x.inv.User, x.inv.StorageUser
+		input := clipSuggestionText(strings.TrimSpace(x.inv.Message.Text), suggestionUserBytes)
+		r.workers.Go(func() { r.suggestFollowUps(user, storageUser, run, candidate, input) })
+	}
+	// Packages observe every ended main task turn, whatever its status, once
+	// its end is stored and published. A stopping Node calls none.
 	if mainTask && r.ctx.Err() == nil && (completion.Settle != nil || completion.Observe != nil || r.afterTurn != nil) {
 		x.observedMu.Lock()
 		observed := x.observed
@@ -339,7 +346,7 @@ func (r *Runtime) turn(x *execution) error {
 	if err != nil {
 		return err
 	}
-	languageModel, err := r.model(x.ctx, binding)
+	languageModel, err := r.model(x.botModelContext(x.ctx), binding)
 	if err != nil {
 		return err
 	}
@@ -431,6 +438,9 @@ func (r *Runtime) turn(x *execution) error {
 			if inv.Session.Delegation != nil {
 				source := canonical.InputParent
 				record.Metadata.Input.Source = &source
+			} else if inv.Run.InputSpeaker != nil && inv.Run.InputSpeaker.Kind == protocol.ConversationSpeakerSystem {
+				source := canonical.InputSystem
+				record.Metadata.Input.Source = &source
 			}
 			initial = append(initial, record)
 		}
@@ -493,8 +503,8 @@ func (r *Runtime) turn(x *execution) error {
 		// Every input waiting for this turn joins here as one batch: after tool
 		// results or a finished reply, before the next model step. A failed step
 		// takes none; the turn ends and its guidance returns to the queue.
-		childLimited := childTurnBudgetExhausted(x, state)
-		if failed := lastMessage(state.Records); !childLimited && (failed == nil || failed.Error == nil) {
+		budget := childBudgetFor(x, state)
+		if failed := lastMessage(state.Records); !budget.exhausted() && (failed == nil || failed.Error == nil) {
 			joined, err := r.guidance(x)
 			if err != nil {
 				return err
@@ -567,8 +577,8 @@ func (r *Runtime) turn(x *execution) error {
 		if !x.callbackPending && last != nil && last.Role == canonical.Assistant {
 			return nil
 		}
-		if childLimited {
-			return r.recordChildTurnLimit(x)
+		if budget.exhausted() {
+			return r.save(x.ctx, x.inv.Session.ID, r.childTurnLimitNote(x, ""))
 		}
 		observed := map[string]bool{}
 		for _, tool := range x.tools {
@@ -584,7 +594,10 @@ func (r *Runtime) turn(x *execution) error {
 				return nil
 			}
 		}
-		if err = r.infer(x, binding, languageModel, state); err != nil {
+		if err = r.infer(x, binding, languageModel, state, budget); err != nil {
+			if err == errChildHandedOff {
+				return nil
+			}
 			return err
 		}
 		compacted = false

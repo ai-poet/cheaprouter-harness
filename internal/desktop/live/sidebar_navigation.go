@@ -3,16 +3,23 @@ package live
 import (
 	"os"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (r *Runtime) initSidebarNavigation() {
 	r.App.Sidebar.Actions.Overview = r.openProjectOverview
+	r.App.Sidebar.Actions.OpenDirectory = r.openDirectory
+	r.App.Sidebar.Actions.DirectoryOf = func(id string) *viewmodel.DirectoryContact {
+		if cv := r.App.Data.Find(id); cv != nil {
+			return cv.Directory
+		}
+		return nil
+	}
 	r.App.Sidebar.Actions.ProjectMenu = r.projectPluginMenu
 	r.App.Sidebar.Actions.OpenWorkspace = func(project *viewmodel.Project, session *viewmodel.Conversation) {
 		owner := session.Node
@@ -159,35 +166,52 @@ func (r *Runtime) openProjectOverviewAt(project *viewmodel.Project, selectedPath
 			done(ok)
 		})
 	}
+	actions.Tasks = root.projectTaskActions(project, selectedPath)
 	currentWorkspace()
 	root.App.OpenProject(project, actions)
 }
 
 func (r *Runtime) openProjectSession(project *viewmodel.Project, cv *viewmodel.Conversation, done func(bool)) {
+	if project == nil {
+		r.openDraftOn("")
+		done(true)
+		return
+	}
+	openDraft := func() {
+		r.openDraft(project, project.Host).Focus()
+		done(true)
+	}
 	owner := r.projectOverviewRuntime(project)
 	if owner == nil || cv == nil || cv.Node != project.Host {
-		r.enqueue(func(c *ui.Context) { kit.Toast(c, kit.Failed, i18n.T(c, "unavailable")); done(false) })
+		openDraft()
 		return
 	}
 	session, ok := owner.session(cv.ID)
 	if !ok || session.Project == nil || session.Project.String() != project.ID ||
 		session.Config.Assistant != nil || session.Config.Resource != nil || session.Delegation != nil {
-		r.enqueue(func(c *ui.Context) { kit.Toast(c, kit.Failed, i18n.T(c, "unavailable")); done(false) })
+		openDraft()
 		return
 	}
 	if !session.Archived {
-		owner.OpenSession(cv.ID)
+		owner.App.OpenConversationOn(project.Host, cv.ID)
 		done(true)
 		return
 	}
-	owner.command(protocol.Command{Kind: "set_session_archived", Data: protocol.CommandSetSessionArchivedPayload{
+	owner.execute(protocol.Command{Kind: "set_session_archived", Data: protocol.CommandSetSessionArchivedPayload{
 		Session: session.ID, ExpectedRevision: session.Revision, Archived: false,
-	}}, "session_changed", func(_ protocol.Output, ok bool) {
-		ok = ok && r.projectOverviewRuntime(project) == owner
-		if ok {
+	}}, func(c *ui.Context, _ protocol.Output, err error) {
+		node, id, shown := owner.App.ProjectOwner()
+		current := shown && node == project.Host && id == project.ID && r.projectOverviewRuntime(project) == owner
+		if err != nil {
+			if current && faultCode(err) == protocol.ErrorCodeNotFound {
+				openDraft()
+				return
+			}
+			owner.report(c, err, "session_changed")
+		} else if current {
 			owner.project()
-			owner.OpenSession(cv.ID)
+			owner.App.OpenConversationOn(project.Host, cv.ID)
 		}
-		done(ok)
+		done(current && err == nil)
 	})
 }

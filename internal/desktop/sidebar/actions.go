@@ -29,11 +29,13 @@ type Actions struct {
 	Files         func(host string) (picker.Source, bool)
 	Worktrees     func(*viewmodel.Project, string, string)
 	ForkWorktree  func(*viewmodel.Conversation)
-	OpenWindow    func(session string)
+	OpenWindow    func(node, session string)
 	ForkHere      func(*viewmodel.Conversation)
 	Export        func(*viewmodel.Conversation, conversation.ExportFormat)
 	OpenWorkspace func(*viewmodel.Project, *viewmodel.Conversation)
 	OpenHost      func(string)
+	OpenDirectory func(viewmodel.DirectoryContact, bool)
+	DirectoryOf   func(id string) *viewmodel.DirectoryContact
 	Overview      func(*viewmodel.Project)
 	NewTerminal   func(*viewmodel.Project)
 	// Terminals lists a project's running Node terminals, whichever
@@ -51,9 +53,10 @@ type Actions struct {
 // Sample is what the window does for a sample dataset's navigation and menus.
 // Nothing reaches a Node.
 type Sample struct {
-	Overview    func(*viewmodel.Project)
-	OpenHost    func(string)
-	NewTerminal func(*viewmodel.Project)
+	Overview      func(*viewmodel.Project)
+	OpenHost      func(string)
+	NewTerminal   func(*viewmodel.Project)
+	OpenDirectory func(viewmodel.DirectoryContact, bool)
 }
 
 // removeLabel is the removal's confirming action: the preview names its

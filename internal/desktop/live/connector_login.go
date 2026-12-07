@@ -2,13 +2,12 @@ package live
 
 import (
 	"context"
-	"maps"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func connectorPresentation(declaration protocol.PluginConnectorDeclaration, method protocol.PluginConnectorKind, registration bool) *protocol.PluginModelAuthPresentation {
@@ -82,7 +81,6 @@ func (r *Runtime) saveConnector(draft settings.ConnectorDraft, done func(bool)) 
 				return
 			}
 			if saved, ok := detail[protocol.PluginConnectorConnection](output.Data); ok {
-				r.authorizations.connections[draft.Service] = saved
 				if saved.State == protocol.PluginConnectorStateNotConnected {
 					draft.ExpectedRevision = saved.Revision
 					r.beginConnectorAuthorization(draft, kind, method, input, done)
@@ -116,8 +114,8 @@ func (r *Runtime) beginConnectorAuthorization(draft settings.ConnectorDraft, kin
 		return
 	}
 	input.Redirect = redirect
-	attempt := &liveAuthorization{ctx: ctx, cancel: cancel, connector: draft, title: kind.Declaration.Display.Label}
-	attempt.connector.Fields = maps.Clone(draft.Fields)
+	attempt := &liveAuthorization{ctx: ctx, cancel: cancel, title: kind.Declaration.Display.Label,
+		connector: settings.ConnectorDraft{Service: draft.Service, Method: draft.Method}}
 	r.authorizations.connector = attempt
 	actions := r.App.Settings.ConnectorActions
 	actions.Authorization = settings.Authorization{Open: true, Title: attempt.title, Flow: settings.FlowStarting, Callback: manual, Cancel: r.cancelConnectorLogin,
@@ -217,11 +215,6 @@ func (r *Runtime) watchConnectorLogin(ctx context.Context, attempt *liveAuthoriz
 						key = "connector_bound"
 					}
 					kit.Toast(c, kit.Done, i18n.T(c, key))
-					if connection, ok := detail[protocol.PluginConnectorConnection](value.State.Data); ok {
-						r.authorizations.connections[connectorTypeID(connection.Package, connection.Connector)] = connection
-						r.projectConnectors()
-						r.readConnectorPackages()
-					}
 				}
 				if expiry != 0 {
 					r.authorizationCountdown(attempt, view, expiry, false)

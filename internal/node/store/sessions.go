@@ -52,10 +52,9 @@ func ReadSession(ctx context.Context, db *sql.Conn, id protocol.SessionID) (prot
 			return value, err
 		}
 	}
-	association := protocol.ConversationAssociation{}
-	err = db.QueryRowContext(ctx, "SELECT namespace,kind,identity FROM session_associations WHERE session=?1", id.String()).Scan(&association.Namespace, &association.Kind, &association.ID)
+	association, err := scanSessionAssociation(db.QueryRowContext(ctx, "SELECT "+sessionAssociationColumns+" FROM session_associations WHERE session=?1", id.String()))
 	if err == nil {
-		value.Association = &association
+		value.Association = association
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return value, err
 	}
@@ -233,19 +232,19 @@ func ReadSessions(ctx context.Context, db *sql.Conn) ([]protocol.Session, error)
 			return nil, err
 		}
 		allowedArg := string(allowedJSON)
-		assocRows, err := db.QueryContext(ctx, "SELECT session,namespace,kind,identity FROM session_associations WHERE session IN (SELECT value FROM json_each(?1))", allowedArg)
+		assocRows, err := db.QueryContext(ctx, "SELECT session,"+sessionAssociationColumns+" FROM session_associations WHERE session IN (SELECT value FROM json_each(?1))", allowedArg)
 		if err != nil {
 			return nil, err
 		}
 		for assocRows.Next() {
 			var sessionText string
-			assoc := protocol.ConversationAssociation{}
-			if err = assocRows.Scan(&sessionText, &assoc.Namespace, &assoc.Kind, &assoc.ID); err != nil {
+			assoc, err := scanSessionAssociation(assocRows, &sessionText)
+			if err != nil {
 				_ = assocRows.Close()
 				return nil, err
 			}
 			session := sessionsByID[sessionText]
-			session.Association = &assoc
+			session.Association = assoc
 			sessionsByID[sessionText] = session
 		}
 		if err = errors.Join(assocRows.Err(), assocRows.Close()); err != nil {
@@ -386,6 +385,9 @@ func reviseSession(ctx context.Context, db *sql.Conn, value protocol.Session) (p
 }
 
 func createSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, input protocol.CommandCreateSessionPayload, capturedRoles ...protocol.RoleSnapshot) (protocol.Output, []protocol.Event, error) {
+	if input.Association != nil || input.ReuseExisting {
+		return createDirectorySession(ctx, db, node, profile, input, nil)
+	}
 	if len(capturedRoles) > 0 {
 		return createProfiledSession(ctx, db, node, profile, input, nil, &capturedRoles[0])
 	}
@@ -667,10 +669,13 @@ func removeSessionTrees(ctx context.Context, db *sql.Conn, ids []protocol.Sessio
 	if len(active) > 0 {
 		return protocol.Output{}, nil, errors.Join(fault(protocol.ErrorCodeBusy, "stop the session before deleting it"), ErrSessionRemovalActive)
 	}
+	var events []protocol.Event
 	for _, id := range ids {
-		if err := discardQueuedRuns(ctx, db, id, now); err != nil {
+		changed, err := discardQueuedRuns(ctx, db, id, now)
+		if err != nil {
 			return protocol.Output{}, nil, err
 		}
+		events = append(events, changed...)
 		if err := dismissSessionBackground(ctx, db, id); err != nil {
 			return protocol.Output{}, nil, err
 		}
@@ -685,7 +690,7 @@ func removeSessionTrees(ctx context.Context, db *sql.Conn, ids []protocol.Sessio
 	if err := pruneRemovedSessions(ctx, db); err != nil {
 		return protocol.Output{}, nil, err
 	}
-	return protocol.Output{Kind: "sessions_removed", Data: ids}, []protocol.Event{{Kind: "sessions_removed", Data: ids}}, nil
+	return protocol.Output{Kind: "sessions_removed", Data: ids}, append(events, protocol.Event{Kind: "sessions_removed", Data: ids}), nil
 }
 
 func batchSessions(ctx context.Context, db *sql.Conn, expected []protocol.SessionRevision, removing bool) (protocol.Output, []protocol.Event, error) {

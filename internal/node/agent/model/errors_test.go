@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -115,20 +116,78 @@ func TestClassifyBalanceAndPermissionByAnyCode(t *testing.T) {
 	}
 }
 
-func TestContextOverflowWithoutPrimaryErrorCode(t *testing.T) {
+func TestClassifyContextOverflowWithoutPrimaryErrorCode(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		body string
 		kind FailureKind
 	}{
 		{"message", `{"error":{"message":"Your input exceeds the context window of this model. Please adjust your input and try again."}}`, ContextOverflow},
+		{"detail", `{"detail":"This model's maximum context length is 8192 tokens."}`, ContextOverflow},
+		{"string error", `{"error":"context window exhausted"}`, ContextOverflow},
+		{"JSON string", `"Context window exhausted\u002e"`, ContextOverflow},
+		{"plain text", `This model's maximum context length is 8192 tokens.`, ContextOverflow},
 		{"nested type", `{"response":{"error":{"code":"invalid_request","type":"context_window_exceeded"}}}`, ContextOverflow},
+		{"echoed request", `{"error":{"message":"Invalid options"},"request":{"input":"What is the maximum context length?"}}`, InvalidRequest},
+		{"echoed array", `[{"input":"maximum context length exceeded"}]`, InvalidRequest},
 		{"generic bad request", `{"error":{"message":"The request could not be processed. Please check the request parameters."}}`, InvalidRequest},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			failure := Classify(&fantasy.ProviderError{StatusCode: 400, ResponseBody: []byte(test.body)})
 			if failure.Kind != test.kind || failure.Retryable() {
 				t.Fatalf("classification: kind=%s retryable=%t", failure.Kind, failure.Retryable())
+			}
+		})
+	}
+}
+
+func TestClassifyHTTPRetryUsesOnlyTheDiagnostic(t *testing.T) {
+	for _, test := range []struct {
+		name, body string
+		kind       FailureKind
+	}{
+		{"echoed concurrency", `{"error":{"message":"Invalid options"},"request":{"input":"Too many concurrent requests"}}`, InvalidRequest},
+		{"echoed quota", `{"error":{"message":"Invalid options"},"request":{"input":"All available accounts exhausted"}}`, InvalidRequest},
+		{"echoed array", `[{"input":"Too many concurrent requests"}]`, InvalidRequest},
+		{"plain concurrency", `Too many concurrent requests`, RateLimited},
+		{"plain quota", `All available accounts exhausted`, Quota},
+		{"JSON string", `"Too many \u0063oncurrent requests"`, RateLimited},
+		{"nested string error", `{"response":{"error":"All available accounts exhausted"}}`, Quota},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			failure := Classify(&fantasy.ProviderError{StatusCode: http.StatusBadRequest, ResponseBody: []byte(test.body)})
+			throttled := test.kind == RateLimited
+			if failure.Kind != test.kind || failure.Retryable() != throttled || failure.ConcurrencyLimited() != throttled {
+				t.Fatalf("kind=%s retryable=%t concurrency limited=%t", failure.Kind, failure.Retryable(), failure.ConcurrencyLimited())
+			}
+		})
+	}
+}
+
+func TestHTTP503UpstreamRateLimitClassification(t *testing.T) {
+	for _, test := range []struct {
+		name, body, message string
+		status              int
+		kind                FailureKind
+	}{
+		{"structured", `{"error":{"message":"Gateway: Upstream rate limit exceeded, please retry later"}}`, "", 503, RateLimited},
+		{"JSON string", `"Upstream rate limit exceeded"`, "", 503, RateLimited},
+		{"plain text", `UPSTREAM RATE LIMIT EXCEEDED`, "", 503, RateLimited},
+		{"provider message", "", "Upstream rate limit exceeded", 503, RateLimited},
+		{"other status", `{"error":{"message":"Upstream rate limit exceeded"}}`, "", 502, Unavailable},
+		{"generic 503", `{"error":{"message":"Service unavailable"}}`, "", 503, Unavailable},
+		{"echoed request", `{"error":{"message":"Service unavailable"},"request":{"input":"Upstream rate limit exceeded"}}`, "", 503, Unavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			failure := Classify(&fantasy.ProviderError{
+				StatusCode: test.status, ResponseBody: []byte(test.body), Message: test.message,
+				ResponseHeaders: map[string]string{"Retry-After": "45"},
+			})
+			if failure.Kind != test.kind || !failure.Retryable() || failure.ConcurrencyLimited() {
+				t.Fatalf("kind=%s retryable=%t concurrency limited=%t", failure.Kind, failure.Retryable(), failure.ConcurrencyLimited())
+			}
+			if got := retryHint(failure, time.Time{}); got != 45*time.Second {
+				t.Fatalf("retry hint = %s, want 45s", got)
 			}
 		})
 	}
@@ -210,6 +269,85 @@ func TestResponsesStreamFailureKeepsProviderMessage(t *testing.T) {
 		}
 		if failure.Message != message {
 			t.Errorf("message = %q, want %q", failure.Message, message)
+		}
+	}
+}
+
+const sseForbiddenError = `{"type":"error","error":{"type":"upstream_error","message":"Upstream access forbidden, please contact administrator"}}`
+
+func anthropicErrorSSE(payload string) string {
+	return "event: ping\ndata: {\"type\":\"ping\"}\n\n" + "event: error\ndata: " + payload + "\n\n"
+}
+
+func TestClassifySSEError(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, payload        string
+		kind                 FailureKind
+		forbidden, retryable bool
+	}{
+		{"captured forbidden", sseForbiddenError, Authentication, true, true},
+		{"upstream code only", `{"type":"error","error":{"type":"upstream_error"}}`, Authentication, true, true},
+		{"top level permission", `{"type":"permission_denied","message":"The account was refused"}`, Authentication, true, true},
+		{"forbidden message", `{"type":"error","error":{"message":"Upstream account is blocked."}}`, Authentication, true, true},
+		{"unauthorized message overrides generic code", `{"type":"error","error":{"type":"upstream_error","message":"Invalid API key."}}`, Authentication, false, false},
+		{"authentication code", `{"type":"error","error":{"type":"authentication_error","message":"Credential rejected."}}`, Authentication, false, false},
+		{"balance code overrides permission", `{"type":"error","error":{"code":"insufficient_balance","type":"permission_denied","message":"Forbidden"}}`, Quota, false, false},
+		{"quota message", `{"type":"error","error":{"type":"upstream_error","message":"Quota exceeded."}}`, Quota, false, false},
+		{"pool exhausted keeps quota", `{"type":"error","error":{"type":"upstream_error","message":"All available accounts exhausted"}}`, Quota, false, false},
+		{"rate limit message", `{"type":"error","error":{"type":"upstream_error","message":"Upstream: too many requests."}}`, RateLimited, false, true},
+		{"bad request", `{"type":"error","error":{"code":400,"type":"invalid_request_error","message":"Forbidden field in request."}}`, InvalidRequest, false, false},
+		{"unknown with echoed request", `{"type":"error","error":{"type":"other_error","message":"Unexpected event."},"request":{"input":"Forbidden, invalid API key"}}`, InvalidResponse, false, false},
+		{"content block is not an account block", `{"type":"error","error":{"type":"other_error","message":"Blocked by moderation."}}`, InvalidResponse, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := serverFixture(t, anthropicErrorSSE(test.payload))
+			language, err := newSDK(t.Context(), transportConfig{Kind: "anthropic", Model: "fixture", Endpoint: server.URL, Key: "fixture-key"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = language.Generate(t.Context(), requestCall(t, "anthropic"))
+			failure := Classify(err)
+			if failure == nil || failure.status == nil || *failure.status != http.StatusOK {
+				t.Fatalf("expected a stream error with HTTP 200, got %+v", failure)
+			}
+			if failure.Kind != test.kind || failure.forbidden != test.forbidden || failure.Retryable() != test.retryable {
+				t.Fatalf("kind=%s forbidden=%t retryable=%t; want %s/%t/%t", failure.Kind, failure.forbidden, failure.Retryable(), test.kind, test.forbidden, test.retryable)
+			}
+		})
+	}
+}
+
+func TestSSEForbiddenUsesSharedRetry(t *testing.T) {
+	t.Parallel()
+	refused := anthropicErrorSSE(sseForbiddenError)
+	server := serverFixture(t, refused, refused, string(fixture(t, "anthropic-text.sse")))
+	language, err := newSDK(t.Context(), transportConfig{Kind: "anthropic", Model: "fixture", Endpoint: server.URL, Key: "fixture-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts []Attempt
+	err = Run(t.Context(), language, requestCall(t, "anthropic"), Main, &policyClock{}, func(attempt Attempt) error {
+		attempts = append(attempts, attempt)
+		return nil
+	}, func(fantasy.StreamPart) bool { return true }, nil)
+	requests := server.captured()
+	if err != nil || len(requests) != 3 || len(attempts) != 3 || attempts[2].Failure != nil {
+		t.Fatalf("expected recovery after two refusals: requests=%d attempts=%d err=%v", len(requests), len(attempts), err)
+	}
+	for _, attempt := range attempts[:2] {
+		if attempt.Failure == nil || !attempt.Failure.forbidden || attempt.RetryDelay == nil ||
+			attempt.Verdict == nil || attempt.Verdict.Code != "authentication" ||
+			!slices.Contains(attempt.Verdict.Actions, "diagnosis_action_route") ||
+			!slices.Contains(attempt.Verdict.Actions, "diagnosis_action_account") ||
+			attempt.Status == nil || *attempt.Status != http.StatusOK ||
+			attempt.EndKind == nil || *attempt.EndKind != protocol.ConversationObservationEndKindStreamError {
+			t.Fatalf("retry lost its classification or wire facts: %+v", attempt)
+		}
+	}
+	for _, request := range requests[1:] {
+		if string(request.Raw) != string(requests[0].Raw) {
+			t.Fatal("retry changed the captured request body")
 		}
 	}
 }

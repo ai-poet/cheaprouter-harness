@@ -3,12 +3,12 @@ package settings
 import (
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // The avatar picker's grid: every picture avatarCell across, avatarGap
@@ -20,19 +20,26 @@ const (
 	avatarRows    = 4
 )
 
+// roleAvatarTile distinguishes a saved portrait from the roster's initial
+// when no portrait was chosen or the saved ID cannot be resolved.
+func roleAvatarTile(c *ui.Context, name, avatar string) {
+	if _, drawn := kit.Avatar(c, avatar, kit.TileSize); !drawn {
+		kit.Tile(c, name, nil)
+	}
+}
+
 // avatarKind is what an avatar picker chooses for: a role's faces or a
-// team's pictures. owner is the role's or team's ID, which picks the
-// default; draw draws an avatar, or the default for ""; known reports
+// team's pictures. draw draws an avatar, or the default for ""; known reports
 // whether an identifier has a picture of this kind.
 type avatarKind struct {
-	owner string
-	draw  func(c *ui.Context, avatar string, size float32) ui.Element
-	known func(avatar string) bool
+	draw    func(c *ui.Context, avatar string, size float32) ui.Element
+	known   func(avatar string) bool
+	gallery []string
 }
 
 // roleAvatars chooses a role's face (kit.RoleAvatar).
 func roleAvatars(id string) avatarKind {
-	return avatarKind{owner: id, known: func(avatar string) bool { return icons.Avatar(avatar) != nil },
+	return avatarKind{known: func(avatar string) bool { return protocol.ValidBotAvatar(avatar) || icons.Avatar(avatar) != nil },
 		draw: func(c *ui.Context, avatar string, size float32) ui.Element {
 			return kit.RoleAvatar(c, id, avatar, size)
 		}}
@@ -40,7 +47,7 @@ func roleAvatars(id string) avatarKind {
 
 // teamAvatars chooses a team's picture (kit.TeamAvatar).
 func teamAvatars(id string) avatarKind {
-	return avatarKind{owner: id, known: func(avatar string) bool { return icons.TeamAvatar(avatar) != nil },
+	return avatarKind{known: func(avatar string) bool { return icons.TeamAvatar(avatar) != nil },
 		draw: func(c *ui.Context, avatar string, size float32) ui.Element {
 			return kit.TeamAvatar(c, id, avatar, size)
 		}}
@@ -52,14 +59,25 @@ func teamAvatars(id string) avatarKind {
 type avatarPicker struct {
 	open, enter bool
 	choices     []string
+	offset      int
 }
 
 // deal fills the grid with new random avatars after the chosen one, which
 // stays first so the grid always shows it.
 func (st *avatarPicker) deal(kind avatarKind, chosen string) {
 	st.choices = st.choices[:0]
+	st.offset = 0
 	if kind.known(chosen) {
 		st.choices = append(st.choices, chosen)
+	}
+	if len(kind.gallery) > 0 {
+		resolved := protocol.ResolveBotAvatar(chosen)
+		for _, avatar := range kind.gallery {
+			if avatar != resolved {
+				st.choices = append(st.choices, avatar)
+			}
+		}
+		return
 	}
 	for len(st.choices) < avatarColumns*avatarRows {
 		if avatar := icons.RandomAvatar(); !slices.Contains(st.choices, avatar) {
@@ -74,6 +92,9 @@ func avatarName(c *ui.Context, avatar string) string {
 	if seed, ok := protocol.RoleAvatarSeed(avatar); ok {
 		return i18n.T(c, "role_avatar_seed", "seed", seed)
 	}
+	if protocol.ValidBotAvatar(avatar) {
+		return i18n.T(c, "role_avatar_seed", "seed", avatar)
+	}
 	return i18n.T(c, "role_avatar_none")
 }
 
@@ -87,13 +108,17 @@ const avatarTrigger = 48
 func avatarField(c *ui.Context, kind avatarKind, avatar *string, disabled bool) {
 	p := theme.Of(c)
 	label := i18n.T(c, "role_avatar")
+	radius := float32(avatarTrigger / 4)
+	if len(kind.gallery) > 0 {
+		radius = avatarTrigger / 2
+	}
 	kit.Field(c, "avatar", label, "", func() {
 		// Room for the badge, which reaches past the picture's corner.
 		holder := ui.Row(c.Key("holder")).Padding(0, 4, 4, 0)
 		st := ui.Local(holder, "picker", func() avatarPicker { return avatarPicker{} })
 		holder.Children(func() {
 			b := ui.ButtonBase(c.Key("trigger")).Label(label).Disabled(disabled).HasPopup(ui.PopupDialog).Expanded(st.open)
-			b.Size(avatarTrigger, avatarTrigger).Radius(avatarTrigger / 4).Cursor(ui.CursorPointer)
+			b.Size(avatarTrigger, avatarTrigger).Radius(radius).Cursor(ui.CursorPointer)
 			if b.IsDisabled() {
 				b.Opacity(0.5)
 			}
@@ -102,7 +127,7 @@ func avatarField(c *ui.Context, kind avatarKind, avatar *string, disabled bool) 
 				if ring := avatarRing(c, b, st.open); ring != (ui.Color{}) {
 					// Inside the picture's edge: the editor's scroll area
 					// clips anything past the field's start.
-					ui.Box(c).Absolute().Top(0).Left(0).Size(avatarTrigger, avatarTrigger).Radius(avatarTrigger/4).Border(2, ring)
+					ui.Box(c).Absolute().Top(0).Left(0).Size(avatarTrigger, avatarTrigger).Radius(radius).Border(2, ring)
 				}
 				// The badge says the picture changes; it sits on the
 				// corner, ringed in the dialog's color.
@@ -137,8 +162,7 @@ func avatarRing(c *ui.Context, b ui.Element, chosen bool) ui.Color {
 }
 
 // avatarChoices is the popover's content: Default, which gives the role
-// or team its default again, and Shuffle, which deals new random pictures, over the
-// pictures in rows of avatarColumns. The chosen
+// or team its default again, over a page of the gallery or shuffled seeds. The chosen
 // picture has a ring in the emphasis color around it, since a fill would
 // be under the picture; the one under the pointer has a faint one. Left
 // and Right move through the choices, Up and Down by a row, with No avatar
@@ -146,8 +170,17 @@ func avatarRing(c *ui.Context, b ui.Element, chosen bool) ui.Color {
 func avatarChoices(c *ui.Context, st *avatarPicker, kind avatarKind, current *string) {
 	p := theme.Of(c)
 	choose := func(avatar string) { *current, st.open = avatar, false }
+	columns := avatarColumns
+	radius := float32(avatarCell / 4)
+	if len(kind.gallery) > 0 {
+		columns = min(avatarColumns, max(1, int(width(c)-64+avatarGap)/(avatarCell+avatarGap)))
+		radius = avatarCell / 2
+	}
+	size := columns * avatarRows
+	st.offset = min(st.offset, max(0, len(st.choices)-1))
+	choices := st.choices[st.offset:min(len(st.choices), st.offset+size)]
 	// The choices in the keys' order: No avatar, then the pictures.
-	cells := make([]ui.Element, 0, 1+len(st.choices))
+	cells := make([]ui.Element, 0, 1+len(choices))
 	chosen := 0
 	body := ui.Column(c.Key("avatars")).Gap(avatarGap).FocusGroup(ui.Horizontal)
 	body.Children(func() {
@@ -163,25 +196,35 @@ func avatarChoices(c *ui.Context, st *avatarPicker, kind avatarKind, current *st
 				ui.Text(c, name).FontSize(14).SingleLine()
 			}).OnClick(func() { choose("") })
 			cells = append(cells, none)
-			kit.IconButton(c.Key("shuffle"), icons.Shuffle, i18n.T(c, "role_avatar_shuffle"), 32, false).
-				OnClick(func() { st.deal(kind, *current) })
+			if len(kind.gallery) == 0 {
+				kit.IconButton(c.Key("shuffle"), icons.Shuffle, i18n.T(c, "role_avatar_shuffle"), 32, false).
+					OnClick(func() { st.deal(kind, *current) })
+			} else {
+				kit.IconButton(c.Key("more"), icons.ArrowRight, i18n.T(c, "bot_avatar_more"), 32, false).
+					Disabled(len(st.choices) <= size).OnClick(func() {
+					st.offset += size
+					if st.offset >= len(st.choices) {
+						st.offset = 0
+					}
+				})
+			}
 		})
-		width := float32(avatarColumns*avatarCell + (avatarColumns-1)*avatarGap)
-		ui.Grid(c.Key("grid")).Columns(avatarColumns).Gap(avatarGap).Width(width).Children(func() {
-			for i, avatar := range st.choices {
+		gridWidth := float32(columns*avatarCell + (columns-1)*avatarGap)
+		ui.Grid(c.Key("grid")).Columns(columns).Gap(avatarGap).Width(gridWidth).Children(func() {
+			for i, avatar := range choices {
 				selected := *current == avatar
 				if selected {
 					chosen = i + 1
 				}
 				b := ui.ButtonBase(c.Key(avatar)).Label(avatarName(c, avatar)).Size(avatarCell, avatarCell).
-					Radius(avatarCell / 4).Cursor(ui.CursorPointer).AccessSelected(selected)
+					Radius(radius).Cursor(ui.CursorPointer).AccessSelected(selected)
 				ring := avatarRing(c, b, selected)
 				b.Children(func() {
 					kind.draw(c, avatar, avatarCell)
 					if ring != (ui.Color{}) {
 						// 2 DIP wide, 1 DIP clear of the picture, in the
 						// gap between two.
-						ui.Box(c).Absolute().Top(-3).Left(-3).Size(avatarCell+6, avatarCell+6).Radius(avatarCell/4+3).Border(2, ring)
+						ui.Box(c).Absolute().Top(-3).Left(-3).Size(avatarCell+6, avatarCell+6).Radius(radius+3).Border(2, ring)
 					}
 				}).OnClick(func() { choose(avatar) })
 				cells = append(cells, b)
@@ -200,16 +243,16 @@ func avatarChoices(c *ui.Context, st *avatarPicker, kind avatarKind, current *st
 	}
 	if body.Shortcut(0, ui.KeyDown) {
 		switch {
-		case focused == 0:
+		case focused == 0 && len(cells) > 1:
 			target = 1
-		case focused > 0 && focused+avatarColumns < len(cells):
-			target = focused + avatarColumns
+		case focused > 0 && focused+columns < len(cells):
+			target = focused + columns
 		}
 	}
 	if body.Shortcut(0, ui.KeyUp) {
 		switch {
-		case focused > avatarColumns:
-			target = focused - avatarColumns
+		case focused > columns:
+			target = focused - columns
 		case focused > 0:
 			target = 0
 		}

@@ -3,10 +3,12 @@ package live
 import (
 	"html"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
-	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
 // documentView is one session document's sandboxed page.
@@ -37,17 +39,23 @@ func documentNavigation(address string) bool {
 // documentView renders a session document's HTML in its sandbox. It reports
 // false where no WebView can show it, and the caller keeps its fallback.
 func (r *Runtime) documentView(c *ui.Context, artifact protocol.ArtifactSummary, source string) bool {
+	return r.documentViewFor(c, "artifact/"+artifact.ID.String(), source, nil)
+}
+
+func (r *Runtime) documentViewFor(c *ui.Context, id, source string, current func() bool) bool {
 	root := r.localRuntime()
 	state := root.browser
 	if state == nil || !state.available {
 		return false
 	}
-	id := artifact.ID.String()
 	document := state.documents[id]
 	if document == nil || document.source != source {
 		// The WebView is made, or loads the new revision, before the next
 		// frame builds.
 		root.enqueue(func(*ui.Context) {
+			if current != nil && !current() {
+				return
+			}
 			document := state.documents[id]
 			if document != nil && !document.view.IsDestroyed() {
 				if document.source != source {
@@ -73,10 +81,11 @@ func (r *Runtime) documentView(c *ui.Context, artifact protocol.ArtifactSummary,
 			// Shown until the frame that follows decides.
 			state.documents[id] = &documentView{view: view, source: source, shown: true}
 		})
-		if document == nil {
-			ui.Row(c.Key("document")).Grow(1).Center().Children(func() { kit.Loader(c, 20) })
-			return true
+		if document != nil {
+			document.shown = true // keep it until its new source loads
 		}
+		ui.Row(c.Key("document")).Grow(1).Center().Children(func() { kit.Loader(c, 20) })
+		return true
 	}
 	document.shown = true
 	ui.WebView(c.Key("document"), document.view).Grow(1)
@@ -89,7 +98,11 @@ func (r *Runtime) sessionDocumentView(c *ui.Context, id string) bool {
 		return false
 	}
 	content, read := r.browser.sources[id]
-	return read && r.documentView(c, content.Artifact, content.Html)
+	return read && r.documentViewFor(c, "document/"+id, content.Html, func() bool {
+		latest, ok := r.browser.sources[id]
+		return ok && r.App.Page == shell.ConversationPage && r.App.Panel.Active == (panel.Tab{Kind: panel.Documents, ID: id}) &&
+			latest.Artifact == content.Artifact && latest.Html == content.Html
+	})
 }
 
 // storeDocument keeps the HTML read for a panel document tab.

@@ -17,6 +17,52 @@ import (
 	"lukechampine.com/blake3"
 )
 
+func TestNoticeTurnCannotBeEdited(t *testing.T) {
+	t.Parallel()
+	storage, node, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	ctx := t.Context()
+	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		run, err := ReadAgentRun(ctx, db, turn)
+		if err != nil {
+			return err
+		}
+		run.Notice = true
+		if err = putAgentRun(ctx, db, run); err != nil {
+			return err
+		}
+		reply := canonical.NewRecord(turn, "message", ptr(canonical.NewMessage(canonical.Assistant, canonical.Text(0, "Background report"))), now)
+		reply.Provenance.Author = "assistant"
+		if _, _, err = AppendCanonical(ctx, db, session.ID, reply); err != nil {
+			return err
+		}
+		if _, _, err = FinishTurn(ctx, db, turn, protocol.ConversationStatusCompleted, nil, now); err != nil {
+			return err
+		}
+		revision, err := historyRevision(ctx, db, session.ID)
+		if err != nil {
+			return err
+		}
+		_, err = queueFixtureCommand(ctx, db, storage, node, "replace_turn", &protocol.CommandReplaceTurnPayload{
+			Session: session.ID, Turn: turn, ExpectedHead: turn, ExpectedRevision: session.Revision,
+			ExpectedHistoryRevision: revision, Message: protocol.ConversationInput{Text: "Replace the background report"},
+		}, now)
+		var refused *protocol.Fault
+		if !errors.As(err, &refused) || refused.Code != protocol.ErrorCodeInvalidRequest || refused.Message != "notice turns cannot be edited" {
+			return fmt.Errorf("notice edit should be refused, got %v", err)
+		}
+		page, err := ReadConversation(ctx, db, session.ID, nil, 20)
+		if err != nil {
+			return err
+		}
+		if page.Page.Revision != revision || len(page.Page.Runs) != 1 || page.Page.Runs[0].Turn != turn || !page.Page.Runs[0].Notice {
+			return errors.New("refused edit changed notice history")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRepeatedEditsKeepSessionAndRequestIdentity(t *testing.T) {
 	t.Parallel()
 	storage, node, session, original, now := agentHistoryFixture(t, protocol.WorkModeCode)

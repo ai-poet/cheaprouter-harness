@@ -96,6 +96,9 @@ func captureEventAudience(ctx context.Context, db *sql.Conn, event protocol.Even
 	// Project changes invalidate every projection. No project fields are sent to
 	// a user losing access; a fresh filtered snapshot removes cached descendants.
 	switch event.Kind {
+	case "project_task_work_changed":
+		user, err := LocalUser(ctx, db)
+		return eventAudience{Kind: "user", Owner: &user.ID}, err
 	case "project_registered", "project_changed", "project_removed":
 		return eventAudience{Kind: "reset"}, nil
 	case "provider_changed", "provider_removed", "provider_quota_changed":
@@ -331,6 +334,22 @@ func filterEvent(ctx context.Context, db *sql.Conn, event protocol.Event, a even
 		return protocol.Event{Kind: "cursor"}, nil
 	}
 	return event, nil
+}
+
+// CheckResumeCursor captures the current head and checks that the caller's
+// cursor still exists within a bounded replay range. The reader checks each
+// subsequent cursor for continuity.
+func CheckResumeCursor(ctx context.Context, db *sql.Conn, cursor, maxGap uint64) (uint64, bool, error) {
+	head, err := EventCursor(ctx, db)
+	if err != nil || cursor == 0 || cursor > head || head-cursor > maxGap {
+		return head, false, err
+	}
+	var present int
+	err = db.QueryRowContext(ctx, "SELECT 1 FROM events WHERE cursor=?1", cursor).Scan(&present)
+	if errors.Is(err, sql.ErrNoRows) {
+		return head, false, nil
+	}
+	return head, err == nil, err
 }
 
 // NextEvent pins only a cursor watermark across deliveries. The next row and

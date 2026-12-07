@@ -20,6 +20,7 @@ import (
 //   - variants, options, unlisted: how sessions list models
 //   - signed-out, login: authentication
 //   - resume, load, close: the session methods the agent offers
+//   - close-error: closing a session fails
 //   - forget: resuming or loading any session fails
 //   - compact: sessions advertise a /compact command, which answers without
 //     taking a scripted reply
@@ -201,6 +202,10 @@ func Serve(scenario string) {
 			send(map[string]any{"id": message.ID, "result": result})
 			commands(session)
 		case "session/close":
+			if has("close-error") {
+				send(map[string]any{"id": message.ID, "error": map[string]any{"code": -32603, "message": "Could not close session"}})
+				continue
+			}
 			send(map[string]any{"id": message.ID, "result": map[string]any{}})
 		case "session/set_model":
 			send(map[string]any{"id": message.ID, "result": map[string]any{}})

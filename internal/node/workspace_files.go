@@ -3,7 +3,8 @@ package node
 import (
 	"context"
 	"database/sql"
-
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
@@ -15,8 +16,27 @@ import (
 )
 
 func (node *Node) inspectWorkspaceFiles(ctx context.Context, request protocol.Request, root string, access core.FileAccess) (protocol.Output, error) {
+	if request.Command.Kind == "browse_files" && node.projectRoot != "" {
+		input := request.Command.Data.(*protocol.CommandBrowseFilesPayload)
+		if input.Directory == nil || strings.TrimSpace(*input.Directory) == "" {
+			return protocol.Output{}, projectPathDenied()
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		listing, err := files.BrowseWithin(ctx, *input.Directory, input.After, node.boundedProjectPath)
+		return protocol.Output{Kind: "file_listing", Data: listing}, err
+	}
 	return files.Inspect(ctx, root, request.Command, access)
 }
+
+func (node *Node) checkBrowserTarget(target files.BrowserTarget) error {
+	if _, err := node.boundedProjectPath(target.Root); err != nil {
+		return err
+	}
+	_, err := node.boundedProjectFile(filepath.Join(target.Root, target.Name))
+	return err
+}
+
 func (node *Node) readWorkspaceArtifact(ctx context.Context, request protocol.Request) (protocol.Output, error) {
 	var capture store.ArtifactRead
 	err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {

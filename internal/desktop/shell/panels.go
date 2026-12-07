@@ -2,6 +2,7 @@ package shell
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
@@ -53,6 +54,119 @@ func (a *App) panelOwner() string {
 		return terminalPanel(a.panes.Active.ID)
 	}
 	return a.Sidebar.Selected
+}
+
+// PanelHost identifies a conversation's right panel independently of what is mounted.
+type PanelHost struct {
+	owner, node string
+}
+
+// CaptureConversationPanel captures the panel of a displayed conversation. A
+// child transcript uses its containing tab's panel, not a panel of its own.
+func (a *App) CaptureConversationPanel(id string, child panel.Tab) PanelHost {
+	host := a.panelHost(id)
+	if child != (panel.Tab{}) {
+		if a.Page == ConversationPage && host.owner == a.panelOwner() && host.owner == a.panels.mounted &&
+			a.Panel.Active == child && a.PanelOwnsTab(host, child) {
+			return host
+		}
+		return PanelHost{}
+	}
+	if !a.ShowsConversationPanel(host) {
+		return PanelHost{}
+	}
+	return host
+}
+
+func (a *App) panelHost(id string) PanelHost {
+	host := PanelHost{owner: id}
+	if cv := a.Data.Find(id); cv != nil {
+		host.node = cv.Node
+	}
+	return host
+}
+
+// ShowsConversationPanel also accepts a visible split that has not been
+// focused yet. It never accepts a different page or a parked conversation.
+func (a *App) ShowsConversationPanel(host PanelHost) bool {
+	if a.Page != ConversationPage || host.owner == "" {
+		return false
+	}
+	if cv := a.Data.Find(host.owner); cv == nil || cv.Node != host.node {
+		return false
+	}
+	if a.panelOwner() == host.owner {
+		return true
+	}
+	if group := a.panes.Displayed(); group != nil {
+		return slices.Contains(group.Targets(), session(host.owner))
+	}
+	return false
+}
+
+// PanelOwnsTab checks both mounted and parked strips.
+func (a *App) PanelOwnsTab(host PanelHost, tab panel.Tab) bool {
+	return slices.Contains(a.PanelHostTabs(host), tab)
+}
+
+// PanelResourceID qualifies a resource whose content is held by the window.
+func (a *App) PanelResourceID(host PanelHost, resource string) string {
+	return strconv.Quote(host.owner) + "/" + resource
+}
+
+// PanelHostTabs returns the captured host's mounted or parked tabs.
+func (a *App) PanelHostTabs(host PanelHost) []panel.Tab {
+	if host.owner == "" {
+		return nil
+	}
+	if cv := a.Data.Find(host.owner); cv != nil && cv.Node != host.node {
+		return nil
+	}
+	return a.ConversationTabs(host.owner)
+}
+
+// PanelHostOf returns the owner of a tab already in a strip.
+func (a *App) PanelHostOf(tab panel.Tab) PanelHost {
+	if slices.Contains(a.Panel.Tabs, tab) {
+		return a.panelHost(a.panels.mounted)
+	}
+	for id, kept := range a.panels.parked {
+		if slices.Contains(kept.Tabs, tab) {
+			return a.panelHost(id)
+		}
+	}
+	return PanelHost{}
+}
+
+// MoveTabToPanelHost puts a new tab behind the owner's active tab without
+// navigating. A zero host never inherits the selected panel.
+func (a *App) MoveTabToPanelHost(tab panel.Tab, host PanelHost) {
+	if host.owner != "" {
+		a.MovePanelTab(tab, host.owner)
+	}
+}
+
+// MountPanelHost selects the owning pane's strip without opening its column.
+func (a *App) MountPanelHost(host PanelHost) bool {
+	if !a.ShowsConversationPanel(host) {
+		return false
+	}
+	if host.owner != a.panelOwner() {
+		a.focusPane(session(host.owner))
+	}
+	a.MountPanel()
+	return true
+}
+
+// OpenScopedPanel reveals the owning pane's strip without navigating to
+// another page. Callers must not fall back to the currently mounted strip.
+func (a *App) OpenScopedPanel(host PanelHost, show func(*panel.State)) bool {
+	if !a.MountPanelHost(host) {
+		return false
+	}
+	show(a.Panel)
+	a.PanelOpen = true
+	return true
 }
 
 // MountPanel gives the panel to the active pane: the tabs of the one left are

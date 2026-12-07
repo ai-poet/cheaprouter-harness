@@ -344,12 +344,18 @@ func testDemoUsage(t *testing.T) {
 		each := func(list []*Conversation, project string) {
 			for _, c := range list {
 				usage := c.Session.Usage
+				id := protocol.SessionID(usageID("session", c.ID))
+				if c.FreshDirectory && len(c.Turns) == 0 {
+					if usage != nil || slices.ContainsFunc(u.sessions, func(s usageSession) bool { return s.id == id }) {
+						t.Errorf("unsent draft %s has usage", c.ID)
+					}
+					continue
+				}
 				if usage == nil {
 					t.Errorf("%s counts no usage", c.ID)
 					continue
 				}
 				count++
-				id := protocol.SessionID(usageID("session", c.ID))
 				var tokens, cached, cost, output, elapsed uint64
 				records := 0
 				for _, r := range u.records {

@@ -9,9 +9,59 @@ import (
 	"testing"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/prompt"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/plugins"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
+
+func TestActivityPreviewOmitsHiddenContext(t *testing.T) {
+	t.Parallel()
+	storage, _, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	ctx := t.Context()
+	err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		injected := prompt.ContextMessage(turn, []prompt.Part{
+			{Key: "workflow", Text: "Injected workflow instructions"},
+			{Key: "memory", Text: "Injected private memory"},
+		}, nil, now)
+		system := canonical.NewRecord(turn, "message", canonical.NewMessage(canonical.Role("system"), canonical.Text(0, "Injected system instructions")), now)
+		system.Provenance.Author = "system"
+		hidden := canonical.NewRecord(turn, "message", canonical.NewMessage(canonical.Assistant, canonical.Text(0, "Hidden assistant text")), now)
+		hidden.Provenance.Author = "assistant"
+		runtime := canonical.DefaultRuntime()
+		runtime.UserVisible = false
+		hidden.Metadata.Runtime = &runtime
+		for _, record := range []canonical.Record{*injected, system, hidden} {
+			if _, _, err := AppendCanonical(ctx, db, session.ID, record); err != nil {
+				return err
+			}
+			previews, err := ReadActivityPreviews(ctx, db, []protocol.SessionID{session.ID})
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(previews, []protocol.ActivityPreview{{Session: session.ID, Turn: &turn}}) {
+				return errors.New("activity preview exposed hidden context")
+			}
+		}
+		reply := canonical.NewRecord(turn, "message", canonical.NewMessage(canonical.Assistant, canonical.Text(0, "Visible reply")), now)
+		reply.Provenance.Author = "assistant"
+		for _, record := range []canonical.Record{reply, *prompt.ContextMessage(turn, nil, []string{"Hidden later context"}, now)} {
+			if _, _, err := AppendCanonical(ctx, db, session.ID, record); err != nil {
+				return err
+			}
+		}
+		previews, err := ReadActivityPreviews(ctx, db, []protocol.SessionID{session.ID})
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(previews, []protocol.ActivityPreview{{Session: session.ID, Turn: &turn, Text: new("Visible reply")}}) {
+			return errors.New("activity preview did not retain the visible reply")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func testPluginActivityReads(t *testing.T) {
 	storage, node, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)

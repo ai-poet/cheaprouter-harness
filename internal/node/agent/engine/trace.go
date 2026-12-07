@@ -8,7 +8,9 @@ import (
 )
 
 func (r *Runtime) scopeTrace(call *fantasy.Call, language fantasy.LanguageModel, x *execution, binding model.Binding, purpose canonical.Purpose) *trace.Scope {
-	if !r.db.TraceEnabled() {
+	// Private notebook text can appear in either direction of a model
+	// exchange. Do not retain a prompt trace for those exchanges.
+	if !r.db.TraceEnabled() || findTool(x.tools, readBotMemory) != nil || findTool(x.tools, saveBotMemory) != nil {
 		return nil
 	}
 	provider, ok := model.TraceProvider(language, binding)

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panes"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
@@ -21,46 +22,71 @@ func unsentDraft(cv *viewmodel.Conversation) bool { return strings.HasPrefix(cv.
 // newDraft opens the unsent conversation of a location: the one it already
 // has, with whatever was typed in it, otherwise a new one.
 func (r *Runtime) newDraft(p *viewmodel.Project) {
-	cv := r.draftIn(p)
-	if p != nil {
-		r.App.Sidebar.Reveal(p.ID)
-	}
-	r.App.Page = shell.ConversationPage
-	r.App.Sidebar.Selected = cv.ID
-	r.listSidebar()
+	r.openDraft(p, "")
 }
 
-func (r *Runtime) draftIn(p *viewmodel.Project) *viewmodel.Conversation {
+func (r *Runtime) openDraftOn(node string) {
+	if node == "" {
+		node = r.localRuntime().controller.Target().String()
+	}
+	r.openDraft(nil, node).Focus()
+}
+
+func (r *Runtime) openDraft(p *viewmodel.Project, node string) *composer.State {
+	r = r.localRuntime()
+	r.pendingSession = ""
+	cv := r.draftIn(p, node, nil, false)
+	return r.showDraft(cv, p)
+}
+
+func (r *Runtime) showDraft(cv *viewmodel.Conversation, p *viewmodel.Project) *composer.State {
+	if p != nil && r.App.Data.ProjectOf(cv.ID) != nil {
+		r.App.Sidebar.Reveal(p.ID)
+	}
+	r.App.OpenConversationOn(cv.Node, cv.ID)
+	r.listSidebar()
+	return r.App.Composer(cv.ID)
+}
+
+func (r *Runtime) draftIn(p *viewmodel.Project, node string, contact *viewmodel.DirectoryContact, fresh bool) *viewmodel.Conversation {
 	list := &r.App.Data.Unassigned
 	if p != nil {
-		list = nil
-		for _, current := range r.App.Data.Projects {
-			if current.ID == p.ID && current.Host == p.Host {
-				list = &current.Conversations
-				break
+		if node == "" {
+			node = p.Host
+		}
+		if node == p.Host {
+			for _, current := range r.App.Data.Projects {
+				if current.ID == p.ID && current.Host == p.Host {
+					list = &current.Conversations
+					break
+				}
 			}
 		}
 	}
-	if list != nil {
-		for _, current := range *list {
-			// A submitted draft is becoming its session.
-			if unsentDraft(current) && !r.draftSubmitted(current) {
-				return current
+	for _, current := range *list {
+		// A submitted draft is becoming its session.
+		if unsentDraft(current) && (node == "" || current.Node == node) &&
+			(current.Directory == nil && contact == nil || current.Directory.Matches(contact)) && !r.draftSubmitted(current) {
+			if contact != nil {
+				current.Directory, current.Title = contact, contact.Name
+				current.FreshDirectory = fresh || current.FreshDirectory
 			}
+			return current
 		}
+	}
+	if node == "" {
+		node = r.controller.Target().String()
 	}
 	r.drafts++
-	cv := &viewmodel.Conversation{Node: r.controller.Target().String(), ID: fmt.Sprintf("draft/%d", r.drafts), Updated: time.Now(), Created: int(^uint(0) >> 1)}
-	if p != nil {
-		cv.Node = p.Host
+	cv := &viewmodel.Conversation{Node: node, ID: fmt.Sprintf("draft/%d", r.drafts), Updated: time.Now(), Created: int(^uint(0) >> 1)}
+	if contact != nil {
+		cv.Directory, cv.FreshDirectory, cv.Title = contact, fresh, contact.Name
 	}
 	if r.openDrafts == nil {
 		r.openDrafts = map[string]bool{}
 	}
 	r.openDrafts[cv.ID] = true
-	if list != nil {
-		*list = append([]*viewmodel.Conversation{cv}, *list...)
-	}
+	*list = append([]*viewmodel.Conversation{cv}, *list...)
 	return cv
 }
 
@@ -117,6 +143,7 @@ func (r *Runtime) applyConversationData(data *viewmodel.Data) {
 			peers, terminals = workspace.Members(target), layout.WorkspaceTerminals
 		}
 	}
+	r.rememberDirectory(previous)
 	app.ApplyData(data)
 	// A background selection change would make the shell leave the current
 	// resource page or terminal. Keep it until a conversation needs selection.
@@ -126,7 +153,6 @@ func (r *Runtime) applyConversationData(data *viewmodel.Data) {
 	if app.Page != shell.ConversationPage || data.Find(app.Sidebar.Selected) != nil {
 		return
 	}
-	defer r.fallBackSelection(app.Sidebar.Selected)
 	for _, peer := range peers {
 		if peer == target {
 			continue
@@ -144,6 +170,14 @@ func (r *Runtime) applyConversationData(data *viewmodel.Data) {
 			}
 		}
 	}
+	if old := previous.Find(focused); old != nil && !unsentDraft(old) && focused == selected {
+		if old.Directory != nil {
+			r.openDirectoryDraft(*old.Directory, false)
+		} else {
+			r.openDraft(previous.ProjectOf(old.ID), old.Node).Focus()
+		}
+		return
+	}
 	r.ensureConversationSelection()
 }
 
@@ -153,7 +187,6 @@ func (r *Runtime) ensureConversationSelection() {
 	if app.Page != shell.ConversationPage || app.Data.Find(selected) != nil {
 		return
 	}
-	defer r.fallBackSelection(selected)
 	focused := app.FocusedConversation()
 	if focused == "" && selected != "" {
 		// An independent terminal owns the main workspace.
@@ -194,7 +227,7 @@ func (r *Runtime) listSidebar() {
 		collect(owner)
 	}
 	excluded := func(cv *viewmodel.Conversation) bool {
-		return unsentDraft(cv) || owned[key{cv.Node, cv.ID}]
+		return unsentDraft(cv) || cv.Directory != nil || owned[key{cv.Node, cv.ID}]
 	}
 	data := r.App.Data
 	listed := *data
@@ -214,6 +247,10 @@ func (r *Runtime) listSidebar() {
 		return
 	}
 	r.App.Sidebar.Data = &listed
+}
+
+func draftHasInput(comp *composer.State) bool {
+	return comp.Draft != "" || len(comp.Attachments) != 0 || len(comp.References) != 0
 }
 
 // pruneDrafts drops abandoned New session drafts with no input to keep.
@@ -237,8 +274,7 @@ func (r *Runtime) pruneDrafts() {
 		if id == r.App.Sidebar.Selected || r.draftsShown[id] {
 			continue
 		}
-		comp := r.App.Composer(id)
-		if comp.Draft != "" || len(comp.Attachments) != 0 || len(comp.References) != 0 {
+		if draftHasInput(r.App.Composer(id)) {
 			continue
 		}
 		layout := r.App.Prefs()

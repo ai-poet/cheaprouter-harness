@@ -434,7 +434,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		}
 		if limited {
 			reason := protocol.ConversationCompactionReasonTruncatedSummary
-			return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryFault(reason))
+			return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, "compaction summary reached its output limit"))
 		}
 		parsed, parseErr := handoff.Parse(rawText, capLimit)
 		if parseErr == nil {
@@ -467,7 +467,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 				slog.Bool("has_heading", strings.Contains(rawText, "## ")),
 			)
 		}
-		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryFault(reason))
+		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, parseErr.Error()))
 	}
 	return r.saveCompaction(x, binding, route, state, plan, summaryID, summary.Render(), compactedFiles(summary), plan.carry, usage, attempts)
 }
@@ -755,7 +755,17 @@ func (r *Runtime) compactSession(x *execution, binding model.Binding, route mode
 	_ = model.CompactSession(x.ctx, languageModel, call)
 	return x.ctx.Err()
 }
-func compactionSummaryFault(reason protocol.ConversationCompactionReason) *protocol.Fault {
+
+// A locally rejected summary has a model failure for classification and a
+// separate actionable fault for the turn result and compaction diagnostics.
+type compactionSummaryFailure struct {
+	*protocol.Fault
+	cause *model.Failure
+}
+
+func (e compactionSummaryFailure) Unwrap() []error { return []error{e.Fault, e.cause} }
+
+func compactionSummaryError(reason protocol.ConversationCompactionReason, cause string) error {
 	message := "Compaction failed: the model did not return a valid structured handoff JSON after retry. Conversation history was preserved; try compacting again, switching models, or starting a new session."
 	switch reason {
 	case protocol.ConversationCompactionReasonEmptySummary:
@@ -763,15 +773,18 @@ func compactionSummaryFault(reason protocol.ConversationCompactionReason) *proto
 	case protocol.ConversationCompactionReasonTruncatedSummary:
 		message = "Compaction failed: the summary reached the output token limit before completing. Conversation history was preserved; try compacting again or starting a new session."
 	}
-	return &protocol.Fault{
-		Code:    protocol.ErrorCodeInvalidRequest,
-		Message: message,
-		Details: &protocol.FaultDetails{
-			Kind: "model_request",
-			Data: protocol.FaultDetailsModelRequestPayload{
-				Reason: protocol.ModelFailureInvalidResponse,
+	return compactionSummaryFailure{
+		Fault: &protocol.Fault{
+			Code:    protocol.ErrorCodeInvalidRequest,
+			Message: message,
+			Details: &protocol.FaultDetails{
+				Kind: "model_request",
+				Data: protocol.FaultDetailsModelRequestPayload{
+					Reason: protocol.ModelFailureInvalidResponse,
+				},
 			},
 		},
+		cause: &model.Failure{Kind: model.InvalidResponse, Message: cause},
 	}
 }
 func containsTool(message *canonical.Message) bool {

@@ -37,10 +37,11 @@ func TestToolMedia(t *testing.T) {
 			f := newFixture(t, m, capture)
 			err := f.db.Node.Write(f.ctx, func(db *sql.Conn) error {
 				var err error
-				if display, err = store.PutBlob(f.ctx, db, shown); err != nil || !vision {
+				if display, err = store.PutBlob(f.ctx, db, shown); err != nil {
 					return err
 				}
-				_, err = db.ExecContext(f.ctx, "UPDATE providers SET body=json_set(body,'$.provider.models[0].vision',json('true'))")
+				// A text-only fixture must declare a denial; no declaration is unknown.
+				_, err = db.ExecContext(f.ctx, "UPDATE providers SET body=json_set(body,'$.provider.models[0].capabilities',json_object('vision',json(?)))", strconv.FormatBool(vision))
 				return err
 			})
 			if err != nil {

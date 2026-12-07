@@ -97,8 +97,18 @@ func External(c *ui.Context) bool { return c.Modifiers()&ui.Cmd != 0 }
 // follow opens a link or a file path of session's content, and reports
 // whether the application took it (OpenLink).
 func (s *State) follow(c *ui.Context, session, link string) bool {
+	var scoped interface {
+		OpenLink(*ui.Context, string) bool
+	}
+	if l := s.lists[session]; l != nil {
+		scoped, _ = l.frame.actions.(interface {
+			OpenLink(*ui.Context, string) bool
+		})
+	}
 	switch {
-	case s.OpenLink != nil && s.OpenLink(c, session, link):
+	case scoped != nil && scoped.OpenLink(c, link):
+		return true
+	case scoped == nil && s.OpenLink != nil && s.OpenLink(c, session, link):
 		return true
 	case strings.HasPrefix(link, "#"):
 		// OnLink takes every link, so a heading link scrolls here.
@@ -357,7 +367,8 @@ func (s *State) turn(c *ui.Context, session string, i int, t *Turn, n int, sess 
 			key := fmt.Sprintf("%s-segment-%d", t.ID, index)
 			ui.Column(c.Key(key)).FillWidth().Gap(turnGap).Children(func() {
 				for inputIndex, input := range segment.Inputs {
-					message := Turn{ID: input.ID, User: input.User, Sent: input.Sent, Controls: t.Controls}
+					message := Turn{ID: input.ID, User: input.User, InputSpeaker: input.Speaker, Sent: input.Sent, Controls: t.Controls}
+					message.Reply.Notice = t.Reply.Notice
 					if message.ID == t.ID {
 						message.Editing = t.Editing
 					} else {
@@ -398,24 +409,45 @@ func (s *State) user(c *ui.Context, session string, t *Turn, q string, current i
 	}
 	col := ui.Column(c.Key("user")).Gap(8)
 	over := col.Hovered()
+	local := t.InputSpeaker.localInput()
 	col.Children(func() {
-		if t.Editing != nil {
+		participant(c, t.InputSpeaker, local)
+		if t.Editing != nil && t.editableInput() {
 			s.editor(c, session, t, actions)
 		} else if t.User != "" {
 			var hl []ui.Span
 			if marked {
 				hl = spans(t.User, q, current, theme.Of(c))
 			}
-			text := userMessage(c, t.User, hl, s.references[session][t.ID])
-			s.span(text, text.ID(), 9, 14)
+			refs := s.references[session][t.ID]
+			if local {
+				text := userMessage(c, t.User, hl, refs)
+				if t.editableInput() && !t.Controls.NoEdit {
+					text.ContextMenu(func(m *ui.Menu) {
+						// Keep the platform's selection commands alongside message Edit.
+						m.EditItems()
+						if m.Item(i18n.T(c, "message_edit")).Chosen() {
+							actions.Edit(t.ID)
+						}
+					})
+				}
+				s.span(text, text.ID(), 9, 14)
+			} else {
+				text := inputText(c, t.User, hl, refs).FontSize(textSize(c)).LineHeight(1.6)
+				s.span(text, text.ID(), 0, 0)
+			}
 		}
 		if len(t.Images) > 0 {
-			s.thumbnails(c, "user-images", t.Images, true)
+			s.thumbnails(c, "user-images", t.Images, local)
 		}
 		if len(t.Files) > 0 {
-			ui.Row(c).Justify(ui.End).Children(func() {
-				ui.Column(c).Width(bubbleMax).Children(func() { s.files(c, "user-files", t.Files, actions) })
-			})
+			if local {
+				ui.Row(c).Justify(ui.End).Children(func() {
+					ui.Column(c).Width(bubbleMax).Children(func() { s.files(c, "user-files", t.Files, actions) })
+				})
+			} else {
+				s.files(c, "user-files", t.Files, actions)
+			}
 		}
 		userFooter(c, t, over, actions)
 	})
@@ -428,16 +460,20 @@ func (s *State) user(c *ui.Context, session string, t *Turn, q string, current i
 func userMessage(c *ui.Context, text string, marks []ui.Span, references []Reference) ui.Element {
 	var b ui.Element
 	ui.Row(c).Justify(ui.End).Children(func() {
-		if len(references) > 0 {
-			b = referenceText(c, text, marks, references)
-		} else if marks != nil {
-			b = ui.RichText(c, marks...)
-		} else {
-			b = ui.Text(c, text)
-		}
+		b = inputText(c, text, marks, references)
 		bubble(c, b.FontSize(textSize(c)).LineHeight(1.6).Padding(9, 14).MaxWidth(bubbleMax))
 	})
 	return b
+}
+
+func inputText(c *ui.Context, text string, marks []ui.Span, references []Reference) ui.Element {
+	if len(references) > 0 {
+		return referenceText(c, text, marks, references)
+	}
+	if marks != nil {
+		return ui.RichText(c, marks...)
+	}
+	return ui.Text(c, text)
 }
 
 // bubble gives b the user message's look: the theme's colors, border, radius
@@ -545,6 +581,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 	col := ui.Column(c.Key("reply")).Gap(gap)
 	over := col.Hovered()
 	col.Children(func() {
+		participant(c, r.Speaker, false)
 		// The header: the status, its time, and the work region's trigger.
 		if latest || from > 0 {
 			ui.Column(c).Gap(8).Children(func() {
@@ -594,7 +631,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 				ui.Divider(c).Background(p.Border)
 				if from > 0 && workOpen {
 					ui.Column(c.Key("work-body")).Gap(workGap).Children(func() {
-						s.blocks(c, key, blocks[:from], live && from == len(blocks), actions)
+						s.blocks(c, key, blocks[:from], live && from == len(blocks), r.Phase, actions)
 					})
 				}
 			})
@@ -605,7 +642,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 				answer = markBlocks(answer, mark)
 			}
 			ui.Column(c.Key("answer")).Gap(workGap).Children(func() {
-				s.blocks(c, key, answer, live, actions)
+				s.blocks(c, key, answer, live, r.Phase, actions)
 			})
 		}
 		if latest && !active && r.Changes != nil {
@@ -616,7 +653,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 		}
 		if end < len(blocks) {
 			ui.Column(c.Key("errors")).Gap(workGap).Children(func() {
-				s.blocks(c, key+"-errors", blocks[end:], false, actions)
+				s.blocks(c, key+"-errors", blocks[end:], false, PhaseNone, actions)
 			})
 		}
 		if latest && !active {
@@ -626,16 +663,17 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 }
 
 // blocks builds blocks in transcript order.
-func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bool, actions Actions) {
+func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bool, phase Phase, actions Actions) {
 	p := theme.Of(c)
 	size := textSize(c)
 	for i, b := range blocks {
 		key := fmt.Sprintf("%s-%d", turn, i)
 		last := i == len(blocks)-1
-		ui.Column(c.Key(key)).Children(func() {
+		row := ui.Column(c.Key(key))
+		row.Children(func() {
 			switch b.Kind {
 			case TextBlock:
-				s.span(kit.Markdown(c, b.Text, kit.MarkdownProps{Variant: kit.Chat, Animated: continuing && last, Options: &s.md}), 0, 0, 0)
+				s.span(s.replyMarkdown(c, row, b, continuing && last), 0, 0, 0)
 			case ReasoningBlock:
 				head := Call{Label: i18n.T(c, "turn_reasoning"), Icon: "bot", Running: continuing && last}
 				s.disclosure(c, "reasoning-"+key, func(hovered, open bool, sw *kit.Sweep) { summary(c, head, hovered, true, open, sw) }, 4, 8, func() {
@@ -658,7 +696,7 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 			case SearchBlock:
 				s.grounding(c, key, b)
 			case RetryBlock:
-				s.retry(c, key, b.Retry, continuing && last)
+				s.retry(c, key, b.Retry, continuing && last && phase == AwaitingResponse)
 				if trace, ok := actions.(interface{ ViewTrace(string, int) }); ok && b.Retry.Request != "" && b.Retry.TraceAttempt > 0 {
 					kit.Ghost(c.Key("view-trace"), i18n.T(c, "trace_view"), false).OnClick(func() {
 						trace.ViewTrace(b.Retry.Request, b.Retry.TraceAttempt)

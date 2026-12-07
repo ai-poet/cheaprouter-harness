@@ -215,7 +215,6 @@ func init() {
 		Removed:  removedConfiguration("team_removed", protocol.ParseTeamID, func(id protocol.TeamID) any { return protocol.EventTeamRemovedPayload{ID: id} }),
 	})
 
-
 	RegisterConfigurationKind(ConfigurationKind{
 		Name: "defaults", Events: []string{"defaults_changed"}, Export: exportDefaultsConfiguration,
 		Changed: changedConfiguration[protocol.Defaults]("defaults_changed"),
@@ -232,6 +231,7 @@ func init() {
 	registerPersonalConfiguration("media", "media_settings_changed", nil)
 	registerPersonalConfiguration("compaction", "compaction_settings_changed", func(revision uint64) any { return protocol.EventCompactionSettingsChangedPayload{Revision: revision} })
 	registerPersonalConfiguration("search", "search_settings_changed", func(revision uint64) any { return protocol.EventSearchSettingsChangedPayload{Revision: revision} })
+	registerPersonalConfiguration("suggestions", "suggestion_settings_changed", func(revision uint64) any { return protocol.EventSuggestionSettingsChangedPayload{Revision: revision} })
 	// Terminal shell/environment paths remain execution-machine settings.
 }
 
@@ -334,6 +334,10 @@ func exportPersonalConfiguration(ctx context.Context, db *sql.Conn, name string,
 		revision = settings.Revision
 	} else if err := json.Unmarshal((*value)["revision"], &revision); err != nil {
 		return nil, fmt.Errorf("invalid personal settings revision: %w", err)
+	}
+	if name == "suggestions" {
+		// The execution host only needs the switch; welcome text stays local.
+		delete(*value, "pinned_starters")
 	}
 	revision, err = nextRevision(revision)
 	if err != nil {

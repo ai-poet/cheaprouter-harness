@@ -574,6 +574,7 @@ notice.approval: "Waiting for approval to connect to the bastion"
 notice.completed: "Completed in 6m 40s"
 notice.failed: "Paused at the turn limit with 4 tests failing"
 notice.migrated: "Completed in 12m 05s"
+notice.garden_review: "The volunteer announcement plan is ready for approval"
 
 # What the microphone hears (shell.go)
 dictation.text: "Add a test for the burst case as well"
@@ -582,3 +583,24 @@ controller_login.title: Continue after sign-in
 controller_login.0.user: Summarize the deployment checks.
 controller_login.0.partial: The deployment checks are collected and ready to summarize.
 controller_login.1.user: Continue with the summary.
+
+# Garden checklist, kickoff and announcement review (demo_directory.go)
+garden.bot.guide: "Field Guide"
+garden.bot.roster: "Roster Keeper"
+garden.calendar: "Calendar"
+garden_checklist.title: "Tools for Saturday"
+garden_checklist.user: "What should we set out at the tool shed for Saturday?"
+garden_checklist.answer: "Set out rakes, shovels, two wheelbarrows and spare gloves. Keep the first-aid kit by the door so everyone can find it."
+garden.title: "Community garden kickoff"
+garden.0.user: "Plan Saturday's garden kickoff for twelve volunteers."
+garden.0.plan: "Let's meet by the tool shed at 9:00. One crew can clear the beds while the other moves compost."
+garden.0.update: "The tool shed won't open until 9:30 on Saturday."
+garden.0.revised: "We'll meet at 9:30 instead. I'll keep the two crews and add a quick tool check before we start."
+garden.1.input: "Can you check who can bring gloves and spare hand tools?"
+garden.1.reply: "Mina and Omar can bring gloves. I'm checking who has hand tools to spare."
+garden.queue.weather: "Weather update: rain after noon on Saturday."
+garden.queue.owner: "Please add a reminder to bring water."
+garden_review.title: "Garden announcement review"
+garden_review.user: "Turn the garden kickoff plan into a short announcement. Check with me before sending it."
+garden_review.plan: "I'll send a short note to the volunteer list with the 9:30 start, the tool shed meeting point, and a reminder to bring water."
+garden_review.prompt: "Approve the plan to notify the volunteers?"

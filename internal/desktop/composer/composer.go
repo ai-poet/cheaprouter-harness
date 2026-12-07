@@ -88,18 +88,18 @@ type State struct {
 	References              []Reference // chipped into the draft
 	recovery                draftRecovery
 
-	view       kit.Viewer[*Attachment] // the image viewer over the draft's pictures
-	picker     bool                    // the model controls are open
-	layer      layer
-	member     string // the team member whose model the controls set
+	view              kit.Viewer[*Attachment] // the image viewer over the draft's pictures
+	picker            bool                    // the model controls are open
+	layer             layer
+	member            string // the team member whose model the controls set
 	family            string // the vendor or recent list open in the picker
 	modelQuery        string
 	expandedProviders map[string]bool
 	efforts           effortState // the model picker's effort column
-	settings   bool        // the compact settings popover
-	stats      bool        // the compact usage popover
-	page       settingsPage
-	width      float32 // the toolbar's width last frame
+	settings          bool        // the compact settings popover
+	stats             bool        // the compact usage popover
+	page              settingsPage
+	width             float32 // the toolbar's width last frame
 
 	menus         map[string]string // this composer's menu IDs (menuID)
 	projectPicker bool
@@ -207,6 +207,16 @@ func (s *State) hasInput() bool {
 	return strings.TrimSpace(s.Draft) != "" || len(s.Attachments) > 0 || len(s.active()) > 0
 }
 
+// DirectBot returns the Bot chip still addressed by this draft.
+func (s *State) DirectBot() string {
+	for _, ref := range s.active() {
+		if ref.Kind == BotRecipient {
+			return ref.ID
+		}
+	}
+	return ""
+}
+
 // sendable reports whether the files are all on the host.
 func (s *State) sendable() bool {
 	for _, a := range s.Attachments {
@@ -222,7 +232,7 @@ func (s *State) sendable() bool {
 // start a turn needs a model to run it; one that joins the running reply
 // uses that turn's.
 func (s *State) deliverable(ctx *Context) bool {
-	return s.hasInput() && s.sendable() && !ctx.Readonly && !ctx.SendBlocked && (s.Running || len(ctx.Models) > 0)
+	return s.hasInput() && s.sendable() && !ctx.Readonly && !ctx.SendBlocked && (s.Running || len(ctx.Models) > 0 || ctx.DefaultModelLabel != "")
 }
 
 // View builds the composer: the capsules of what the run waits on, the
@@ -271,6 +281,7 @@ func View(c *ui.Context, s *State, ctx *Context, actions Actions) {
 	s.offer(c, ctx.Interactions)
 	ui.Column(c.Key("composer")).FillWidth().MaxWidth(Width).Margin(0, ui.Auto).Padding(8, 24, 16, 24).Gap(8).Children(func() {
 		s.activity(c, ctx, actions)
+		s.promptCapsules(c, ctx)
 		// the queue tray and the reference picker over the surface, the context bar
 		// under it.
 		ui.Column(c.Key("stack")).FillWidth().Shrink(0).Children(func() {

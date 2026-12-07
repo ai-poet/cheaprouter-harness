@@ -159,8 +159,8 @@ func TestCommandKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := strings.Fields(string(data))
-	if len(want) != 364 {
-		t.Fatalf("command inventory contains %d entries, want the 362 of Rust less 7 removed plus 2 plugin version and 7 trace operations", len(want))
+	if len(want) != 372 {
+		t.Fatalf("command inventory contains %d entries, want the 364 previous entries plus 8 Bot and template commands", len(want))
 	}
 	for _, removed := range []string{"put_credential", "revoke_credential", "set_defaults", "bind_connection_session", "validate_provider", "read_catalog_status", "read_file_checkpoint"} {
 		if slices.Contains(want, removed) {
@@ -177,7 +177,7 @@ func TestCommandKinds(t *testing.T) {
 		}
 	}
 	got := CommandKinds()
-	if extensions := []string{"apply_git_hunk", "synthesize_speech", "count_feature", "read_plugin_memory", "identity", "configuration_follow", "read_resource_catalog", "read_knowledge_candidates", "call_host_handler", "resume_controller_login", "retry_child_turn", "takeover_terminal"}; len(got) != len(want)+len(extensions) || !reflect.DeepEqual(got[:len(want)], want) || !reflect.DeepEqual(got[len(want):], extensions) {
+	if extensions := []string{"apply_git_hunk", "synthesize_speech", "count_feature", "read_plugin_memory", "identity", "configuration_follow", "read_resource_catalog", "read_knowledge_candidates", "call_host_handler", "resume_controller_login", "retry_child_turn", "takeover_terminal", "create_project_todo", "assign_project_task_owner", "list_project_task_work", "start_project_task", "read_suggestion_settings", "save_suggestion_settings", "read_bot_catalog", "install_market_bot"}; len(got) != len(want)+len(extensions) || !reflect.DeepEqual(got[:len(want)], want) || !reflect.DeepEqual(got[len(want):], extensions) {
 		t.Fatalf("command kinds differ from the captured inventory plus the documented native extensions\nwant: %v + %v\n got: %v", want, extensions, got)
 	}
 	t.Run("native Git hunk extension validates captured revisions", func(t *testing.T) {

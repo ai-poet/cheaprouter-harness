@@ -157,25 +157,29 @@ func ActiveSessionRemoval(ctx context.Context, db *sql.Conn, command protocol.Co
 // discardQueuedRuns ends a removed session's input that was never admitted:
 // queued turns, and queued children a stop left for the claim pass to finish.
 // They end cancelled outside any queue, so no scheduler can claim them.
-func discardQueuedRuns(ctx context.Context, db *sql.Conn, session protocol.SessionID, now time.Time) error {
+func discardQueuedRuns(ctx context.Context, db *sql.Conn, session protocol.SessionID, now time.Time) ([]protocol.Event, error) {
 	runs, err := readBodies[protocol.ConversationRun](ctx, db, "SELECT a.body FROM agent_runs a JOIN turns t ON t.id=a.turn WHERE t.session=?1 AND json_extract(a.body,'$.status') IN ('queued','cancelled') AND json_extract(a.body,'$.finished_ms') IS NULL", session.String())
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var events []protocol.Event
 	for _, run := range runs {
 		ms := now.UnixMilli()
 		run.Status, run.FinishedMs = protocol.ConversationStatusCancelled, &ms
 		if _, err = db.ExecContext(ctx, "UPDATE agent_runs SET ready=0 WHERE turn=?1", run.Turn.String()); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err = db.ExecContext(ctx, "DELETE FROM agent_pending WHERE turn=?1", run.Turn.String()); err != nil {
-			return err
+			return nil, err
 		}
 		if err = putAgentRun(ctx, db, run); err != nil {
-			return err
+			return nil, err
+		}
+		if events, err = appendProjectTaskTurnEvent(ctx, db, events, run); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return events, nil
 }
 
 // unreachableTurns lists the turns that still hold checkpoints or attachment

@@ -9,42 +9,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
-// avatarBody is a point of an avatar's face, as fractions of its side,
-// where its body shows in its own color, and that color: the faces differ
-// in shape, so the point is found on the face drawn on its own.
+// avatarBody samples the expected static portrait for a saved legacy seed.
 func avatarBody(t *testing.T, avatar string) (float32, float32, color.RGBA) {
 	t.Helper()
-	picture := icons.Avatar(avatar)
-	if picture == nil {
-		t.Fatalf("no picture of %q", avatar)
+	seed, ok := protocol.RoleAvatarSeed(avatar)
+	if !ok {
+		t.Fatalf("not a legacy seed: %q", avatar)
 	}
-	const side = 64
-	face := picture.Face.Image(side, side, nil)
-	body := color.RGBA{picture.Body.R, picture.Body.G, picture.Body.B, 255}
-	// Out from the middle, clear of the edges a scaled picture blends.
-	for r := 0; r < side/3; r++ {
-		for _, at := range [][2]int{{side / 2, side/2 + r}, {side / 2, side/2 - r}, {side/2 + r, side / 2}, {side/2 - r, side / 2}} {
-			ok := true
-			for dy := -2; dy <= 2 && ok; dy++ {
-				for dx := -2; dx <= 2 && ok; dx++ {
-					ok = face.RGBAAt(at[0]+dx, at[1]+dy) == body
-				}
-			}
-			if ok {
-				return float32(at[0]) / side, float32(at[1]) / side, body
-			}
-		}
-	}
-	t.Fatalf("no body in the face of %q", avatar)
-	return 0, 0, body
+	const side = 48
+	tt := ui.NewTester(func(c *ui.Context) {
+		kit.RoleAvatar(c, "", protocol.BotAvatarFor(seed), side)
+	}, side, side)
+	tt.Frame()
+	return 0.5, 0.5, tt.Image().RGBAAt(side/2, side/2)
 }
 
 // near reports whether two colors are the same within a scaled picture's
@@ -114,6 +100,18 @@ func TestRoleAvatars(t *testing.T) {
 		}
 		return false
 	}
+	// Check for the initial in this row's tile, not the absence of one
+	// portrait color: a different portrait can use that color too.
+	mark := func(t *testing.T, tt *ui.Tester, name, initial string) bool {
+		t.Helper()
+		title, ok := tt.Find(name)
+		if !ok {
+			t.Fatalf("no row %q: %q", name, tt.Texts())
+		}
+		label, ok := tt.Find(initial)
+		return ok && label.X >= title.X-12-kit.TileSize && label.X+label.W <= title.X-12 &&
+			label.Y < title.Y+title.H && label.Y+label.H > title.Y
+	}
 	open := func(t *testing.T, id string) (*Model, *ui.Tester) {
 		t.Helper()
 		m := NewModel(preview.SettingsData())
@@ -171,8 +169,8 @@ func TestRoleAvatars(t *testing.T) {
 		m, tt := open(t, "tester")
 		pick := cells(tt)[2]
 		avatar := icons.AvatarPrefix + strings.TrimPrefix(pick.Name, strings.TrimSuffix(en("role_avatar_seed"), "%{seed}"))
-		if tile(t, tt, "Tester", avatar) {
-			t.Fatal("the row shows a picture before one is chosen")
+		if !mark(t, tt, "Tester", "T") {
+			t.Fatal("the row does not show its initial before one is chosen")
 		}
 		click(t, tt, pick.Name)
 		if m.roleEdit.role.Avatar != avatar {
@@ -190,12 +188,15 @@ func TestRoleAvatars(t *testing.T) {
 		if m.role("tester").Avatar != "" {
 			t.Error("the role changed before Save")
 		}
+		if !mark(t, tt, "Tester", "T") {
+			t.Error("the row changed before Save")
+		}
 		click(t, tt, en("role_save"))
 		if got := m.role("tester").Avatar; got != avatar || m.roleEdit.open {
 			t.Fatalf("saved avatar %q, editor open %v", got, m.roleEdit.open)
 		}
-		if !tile(t, tt, "Tester", avatar) {
-			t.Error("the row does not draw the chosen picture")
+		if !tile(t, tt, "Tester", avatar) || mark(t, tt, "Tester", "T") {
+			t.Error("the chosen picture does not replace the initial")
 		}
 	})
 
@@ -214,8 +215,8 @@ func TestRoleAvatars(t *testing.T) {
 			t.Fatalf("the draft's avatar is %q", m.roleEdit.role.Avatar)
 		}
 		click(t, tt, en("role_save"))
-		if m.role("reviewer").Avatar != "" || tile(t, tt, "Reviewer", "avatar-panda") {
-			t.Errorf("the row keeps the picture, avatar %q", m.role("reviewer").Avatar)
+		if m.role("reviewer").Avatar != "" || !mark(t, tt, "Reviewer", "R") {
+			t.Errorf("the row does not return to its initial, avatar %q", m.role("reviewer").Avatar)
 		}
 	})
 
@@ -224,8 +225,8 @@ func TestRoleAvatars(t *testing.T) {
 		m.TeamTab = 1
 		m.role("reviewer").Avatar = "avatar-Unicorn"
 		tt := page(m)
-		if tile(t, tt, "Reviewer", "avatar-panda") || !tt.HasText("Reviewer") {
-			t.Error("an unknown avatar does not show the role with its mark")
+		if !mark(t, tt, "Reviewer", "R") {
+			t.Error("the row does not show its initial for an unknown avatar")
 		}
 		tt = ui.NewTester(func(c *ui.Context) {
 			for _, avatar := range []string{"avatar-Unicorn", "avatar-", "code", ""} {
@@ -238,6 +239,16 @@ func TestRoleAvatars(t *testing.T) {
 			}
 		}, 100, 100)
 		tt.Frame()
+	})
+
+	t.Run("bot roster", func(t *testing.T) {
+		m := NewModel(preview.SettingsData())
+		tt := ui.NewTester(func(c *ui.Context) { bots(c, m) }, 1100, 900)
+		tt.SetLocale("en")
+		settle(tt)
+		if !mark(t, tt, "Tester", "T") || !tile(t, tt, "Reviewer", "avatar-panda") {
+			t.Error("the roster does not distinguish a role's initial from its saved picture")
+		}
 	})
 
 	t.Run("keyboard", func(t *testing.T) {

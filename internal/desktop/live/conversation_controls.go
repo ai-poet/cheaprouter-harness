@@ -1,11 +1,11 @@
 package live
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // projectControls marks what the transcript's message actions can do this
@@ -14,7 +14,7 @@ import (
 func (r *Runtime) projectControls(c *ui.Context, cv *viewmodel.Conversation, comp *composer.State) {
 	x := &conversationActions{r: r, c: c, cv: cv, comp: comp}
 	session, ok := r.session(cv.ID)
-	cv.Session.ReadOnly = !ok || delegated(session)
+	cv.Session.ReadOnly = !ok || delegated(session) || session.Archived && session.Association.IsDirectoryDiscussion()
 	edit, editing := r.conversationEdits[cv.ID]
 	controls := x.pageControls()
 	shown := false

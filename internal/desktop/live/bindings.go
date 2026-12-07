@@ -34,7 +34,7 @@ func (r *Runtime) conversationRuntime(cv *viewmodel.Conversation, comp *composer
 		return root
 	}
 	node := cv.Node
-	if comp != nil && len(cv.ID) >= 6 && cv.ID[:6] == "draft/" {
+	if comp != nil && unsentDraft(cv) && cv.Directory == nil {
 		if comp.Host != "" {
 			node = comp.Host
 		}
@@ -49,6 +49,9 @@ func (r *Runtime) conversationRuntime(cv *viewmodel.Conversation, comp *composer
 		// An admitted session and every queue action retain its execution
 		// Node even when a different draft or device monitor is selected.
 		comp.Host = node
+	}
+	if cv.Directory != nil && !root.resourceVisible(node) {
+		return nil
 	}
 	return root.runtimeFor(node)
 }

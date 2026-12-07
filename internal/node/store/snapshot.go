@@ -88,6 +88,11 @@ func Snapshot(ctx context.Context, db *sql.Conn, node protocol.NodeID) (protocol
 	} else if settings != nil {
 		value.CompactionSettingsRevision = settings.Revision
 	}
+	if settings, err := ReadSuggestionSettings(ctx, db); err != nil {
+		return value, err
+	} else {
+		value.SuggestionSettingsRevision = settings.Revision
+	}
 	value.Cursor, err = EventCursor(ctx, db)
 	return value, err
 }

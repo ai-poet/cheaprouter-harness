@@ -3,15 +3,18 @@ package live
 import (
 	"errors"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (r *Runtime) searchPackageMarket(kind int, query string) {
+	if kind == settings.MarketKindBots {
+		return // Bot search filters the already loaded listing in Settings.
+	}
 	if kind == 2 {
 		state := r.localRuntime().packages
 		if !state.themeRead {

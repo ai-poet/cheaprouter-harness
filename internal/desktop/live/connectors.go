@@ -62,6 +62,8 @@ func (r *Runtime) initConnectorUI() {
 				for _, value := range value.Types {
 					r.authorizations.types[connectorTypeID(value.Package, value.Declaration.ID)] = value
 				}
+				// Only this observation carries the owner's editable secret fields.
+				// Mutation receipts and login outcomes are redacted.
 				r.authorizations.connections = map[string]protocol.PluginConnectorConnection{}
 				for _, value := range value.Connections {
 					r.authorizations.connections[connectorTypeID(value.Package, value.Connector)] = value
@@ -344,15 +346,12 @@ func connectorServer(value protocol.PluginMcp) viewmodel.ConnectorServer {
 }
 
 func (r *Runtime) connectorCommand(command protocol.Command, done func(bool)) {
-	r.execute(command, func(c *ui.Context, output protocol.Output, err error) {
+	r.execute(command, func(c *ui.Context, _ protocol.Output, err error) {
 		r.connectorError(c, err)
 		if done != nil {
 			done(err == nil)
 		}
 		if err == nil {
-			if value, ok := detail[protocol.PluginConnectorConnection](output.Data); ok {
-				r.authorizations.connections[connectorTypeID(value.Package, value.Connector)] = value
-			}
 			r.projectConnectors()
 			r.readConnectorPackages()
 		}

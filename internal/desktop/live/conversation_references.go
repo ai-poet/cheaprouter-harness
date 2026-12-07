@@ -57,8 +57,8 @@ func (r *Runtime) openReference(session string, turn protocol.TurnID, ref protoc
 				return
 			}
 		case "session":
-			if id, ok := detail[protocol.SessionID](ref.Target.Data); ok && r.App.Data.Find(id.String()) != nil {
-				r.OpenSession(id.String())
+			if id, ok := detail[protocol.SessionID](ref.Target.Data); ok {
+				r.App.OpenConversationOn(r.controller.Target().String(), id.String())
 				return
 			}
 		case "host":

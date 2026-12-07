@@ -139,18 +139,34 @@ func FinishChildBackground(ctx context.Context, db *sql.Conn, child protocol.Con
 	if err != nil {
 		return nil, err
 	}
+	if len(records) == 0 {
+		return nil, nil
+	}
+	var response, summary *string
+	if child.Status == protocol.ConversationStatusCompleted {
+		response, err = childResponse(ctx, db, child.Turn)
+		if err != nil {
+			return nil, err
+		}
+		limited, err := childTurnLimitReached(ctx, db, child.Turn)
+		if err != nil {
+			return nil, err
+		}
+		if response != nil {
+			response = new(processPreview(*response, 4096))
+		}
+		summary = response
+		if limited {
+			summary = new(ChildTurnLimitNotice(response))
+		}
+	} else if child.Error != nil {
+		summary = &child.Error.Message
+	}
 	owners := map[protocol.SessionID]bool{}
 	for _, record := range records {
 		record.Task.Kind = protocol.ConversationBackgroundKind{Kind: "agent", Data: protocol.ConversationBackgroundKindAgentPayload{Session: child.Session, Turn: child.Turn}}
 		if child.Status == protocol.ConversationStatusCompleted {
-			record.Response, err = childResponse(ctx, db, child.Turn)
-			if err != nil {
-				return nil, err
-			}
-			if record.Response != nil {
-				v := processPreview(*record.Response, 4096)
-				record.Response = &v
-			}
+			record.Response = response
 		}
 		outcome := protocol.ConversationBackgroundOutcomeInterrupted
 		switch child.Status {
@@ -160,10 +176,6 @@ func FinishChildBackground(ctx context.Context, db *sql.Conn, child protocol.Con
 			outcome = protocol.ConversationBackgroundOutcomeFailed
 		case protocol.ConversationStatusCancelled:
 			outcome = protocol.ConversationBackgroundOutcomeCancelled
-		}
-		summary := record.Response
-		if summary == nil && child.Error != nil {
-			summary = &child.Error.Message
 		}
 		if err = terminalCommandRecord(ctx, db, &record, outcome, summary, now); err != nil {
 			return nil, err

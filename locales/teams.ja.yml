@@ -62,3 +62,15 @@ role_avatar: アバター
 role_avatar_seed: アバター %{seed}
 role_avatar_shuffle: シャッフル
 role_avatar_none: デフォルト
+team_from_template: "テンプレートから作成"
+team_lead_auto: "最初のメンバー"
+team_member_model: "%{name} のモデル"
+team_member_model_inherit: "Bot のモデルを使用"
+team_template_research_squad: "調査グループ"
+team_template_research_squad_description: "コードベースを調べ、関連資料を確認します。"
+team_template_delivery_squad: "開発グループ"
+team_template_delivery_squad_description: "変更を実装してレビューし、結果をテストします。"
+team_template_bugfix_squad: "バグ修正グループ"
+team_template_bugfix_squad_description: "バグの原因を特定して修正し、結果を検証します。"
+directory_new_chat: "新しいチャット"
+backup_open_archived: "開く"

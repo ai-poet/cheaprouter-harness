@@ -258,7 +258,7 @@ func rawRustCases(t *testing.T) []rawRustCase {
 func rawRustConfig(row rawRustCase, server string) transportConfig {
 	config := transportConfig{
 		Kind: row.kind, Model: row.model, Endpoint: server + row.suffix, Key: "fixed-access",
-		Headers: map[string]string{"user-agent": "Sailry/" + link.ProductVersion},
+		Headers: map[string]string{"user-agent": "Sailry/" + link.CurrentProductVersion()},
 		JSON:    row.extra, Order: row.order, Remove: []string{"tool_choice"},
 	}
 	switch row.kind {
@@ -343,6 +343,12 @@ func checkRawRustCapture(t *testing.T, golden rawRustCapture, actual capturedReq
 	if len(expected) != golden.Bytes || hash != golden.SHA256 {
 		t.Fatalf("independent Rust bytes fail manifest integrity: %s", golden.Body)
 	}
+	if golden.API == "gemini" && bytes.Contains(expected, []byte(`"tools":{"functionDeclarations":`)) {
+		// Keep the raw capture immutable. The native route now sends tools
+		// as an array and names the default mode explicitly.
+		expected = bytes.Replace(expected, []byte(`"tools":{"functionDeclarations":`), []byte(`"tools":[{"functionDeclarations":`), 1)
+		expected = bytes.Replace(expected, []byte(`]},"systemInstruction":`), []byte(`]}],"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}},"systemInstruction":`), 1)
+	}
 	if !bytes.Equal(actual.Raw, expected) {
 		offset := 0
 		for offset < len(actual.Raw) && offset < len(expected) && actual.Raw[offset] == expected[offset] {
@@ -368,7 +374,7 @@ func checkRawRustCapture(t *testing.T, golden rawRustCapture, actual capturedReq
 		want := metadata.Headers[name]
 		if name == "user-agent" && want == recordedProductUserAgent {
 			// The capture records the product identity of its release, not request shape.
-			want = "Sailry/" + link.ProductVersion
+			want = "Sailry/" + link.CurrentProductVersion()
 		}
 		if received := actual.Headers.Get(name); received != want {
 			t.Errorf("request %s header %s = %q; Rust received %q", stem, name, received, want)

@@ -21,6 +21,7 @@ import (
 
 type workspaceCompletion struct {
 	external       bool
+	moduleTool     bool
 	commit         func(context.Context, *sql.Conn, protocol.Output) (protocol.Output, []protocol.Event, error)
 	release        func()
 	after          func()
@@ -105,8 +106,11 @@ func (node *Node) workspaceRoot(ctx context.Context, id protocol.WorktreeID, int
 		}
 		return nil
 	})
-	if err != nil || !owned {
-		return root, err
+	if err != nil {
+		return "", err
+	}
+	if !owned {
+		return node.boundedProjectPath(root)
 	}
 	profile, err := core.OpenFiles(node.profile.Ownership.Path, core.ManualFiles)
 	if err != nil {
@@ -220,9 +224,10 @@ func (node *Node) workspaceIO(ctx context.Context, caller protocol.NodeID, reque
 	if command.Kind == "read_project_catalog" || command.Kind == "read_worktree_catalog" {
 		return node.readWorkspaceCatalog(ctx, command)
 	}
-	access := core.FileAccessForRequest(request, request.Plugin != nil)
+	internal := effect.moduleTool || request.Plugin != nil
+	access := core.FileAccessForRequest(request, internal)
 	registrations := node.locks.registrations.Load()
-	source, root, err := node.workspaceRoots(ctx, command, request.Plugin != nil)
+	source, root, err := node.workspaceRoots(ctx, command, internal)
 	if err != nil {
 		return protocol.Output{}, err
 	}
@@ -257,7 +262,7 @@ func (node *Node) workspaceIO(ctx context.Context, caller protocol.NodeID, reque
 		if effect.release != nil && node.locks.registrations.Load() != registrations {
 			// A project or worktree was registered, moved or removed while
 			// this effect waited; it must not run in a root that changed.
-			current, target, err := node.workspaceRoots(ctx, command, request.Plugin != nil)
+			current, target, err := node.workspaceRoots(ctx, command, internal)
 			if err != nil {
 				return protocol.Output{}, err
 			}
@@ -305,6 +310,10 @@ func (node *Node) workspaceIO(ctx context.Context, caller protocol.NodeID, reque
 				return scope.result(output), err
 			}
 			return files.Apply(ctx, root, prepared)
+		}
+		if command.Kind == "manage_files" && node.projectRoot != "" {
+			results, err := files.ManageChecked(ctx, *command.Data.(*protocol.FileBrowserAction), node.checkBrowserTarget)
+			return protocol.Output{Kind: "files_managed", Data: results}, err
 		}
 		return files.MutateEntries(ctx, source, root, command, access)
 	}
@@ -610,6 +619,11 @@ func (node *Node) protectWorkspaceMutation(source, root string, command protocol
 			return err
 		}
 		for _, value := range values {
+			if node.projectRoot != "" {
+				if err := node.checkBrowserTarget(value); err != nil {
+					return err
+				}
+			}
 			add(value.Root, value.Name)
 		}
 	case *protocol.CommandApplyChangesPayload:

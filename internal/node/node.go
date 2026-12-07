@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +31,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/host"
 	knowledgeservice "github.com/ai-poet/cheaprouter-harness/internal/node/knowledge/service"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/mcp"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/moduleapi"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/ports"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/power"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/process"
@@ -76,6 +79,7 @@ type Node struct {
 	processes        *process.Service
 	watches          *workspaceWatches
 	codeIndex        *codeIndexControls
+	projectRoot      string // canonical directory, when configured
 	computerOverlay  computer.Overlay
 	environment      process.Environment
 	processAfter     func(time.Duration) <-chan time.Time
@@ -104,10 +108,15 @@ type Node struct {
 	forwarding        sync.Map      // request IDs whose forward is in flight
 	mediaPoll         time.Duration // interval between video job reads
 	imageStudio       *nodeImageStudio
+	botMarket         *botMarket
 	feed              *feed.Hub
 	providerDirectory providers.Directory
 	subscribersMu     sync.Mutex
 	subscribers       map[*events]struct{}
+
+	modules           moduleapi.Assembly
+	registeredModules []registeredModule // indexed in assembly order
+	moduleClock       clockwork.Clock
 }
 
 // commandLane is one ordered queue of admitted jobs and its worker. Project
@@ -142,8 +151,12 @@ type commandJob struct {
 
 var _ link.Handler = (*Node)(nil)
 
-// Options injects native process and clock boundaries for deterministic owners.
+// Options selects native modules and injects process and clock boundaries.
 type Options struct {
+	// ProjectRoot restricts project and workspace file paths to an existing
+	// local directory. Empty preserves normal Node behavior.
+	ProjectRoot   string
+	Assembly      moduleapi.Assembly
 	Headless      bool
 	MCP           *mcp.Options
 	Python        *python.Options
@@ -158,7 +171,9 @@ type Options struct {
 	Power         power.Backend
 	Telemetry     telemetry.Options
 	ImageStudio   *ImageStudioOptions
-	knowledge     func(*knowledgeservice.Options)
+	// Scripted models opt into auxiliary requests so their turn scripts stay deterministic.
+	scriptedSuggestions bool
+	knowledge           func(*knowledgeservice.Options)
 }
 
 func Start(ctx context.Context, path string) (*Node, error) {
@@ -166,6 +181,24 @@ func Start(ctx context.Context, path string) (*Node, error) {
 }
 
 func StartWithOptions(ctx context.Context, path string, options Options) (*Node, error) {
+	if options.ProjectRoot != "" {
+		root, err := store.WorkspaceDirectory(options.ProjectRoot)
+		if err != nil {
+			return nil, fmt.Errorf("project root: %w", err)
+		}
+		options.ProjectRoot = root
+	}
+	var assembly moduleapi.Assembly
+	if len(options.Assembly.Modules) != 0 {
+		assembly.Modules = slices.Clone(options.Assembly.Modules)
+	}
+	registered, err := registerModules(assembly.Modules)
+	if err != nil {
+		return nil, err
+	}
+	for i := range registered {
+		registered[i].catalog = moduleToolCatalog(assembly.Modules[i].Catalog())
+	}
 	profile, err := OpenProfile(ctx, path)
 	if err != nil {
 		return nil, err
@@ -186,8 +219,13 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		return nil, err
 	}
 	nodeContext, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	value := &Node{cancel: cancel, profile: profile, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
+	value := &Node{cancel: cancel, profile: profile, projectRoot: options.ProjectRoot, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
+	value.modules, value.registeredModules = assembly, registered
+	if len(registered) != 0 {
+		value.moduleClock = options.DispatchClock
+	}
 	value.imageStudio = newNodeImageStudio(profile.Ownership.Path, options.ImageStudio)
+	value.botMarket = newBotMarket(profile.Ownership.Path, os.Getenv(botMarketURL))
 	for index := range value.lanes {
 		value.lanes[index] = commandLane{wake: make(chan struct{}, 1), done: make(chan struct{})}
 	}
@@ -251,7 +289,7 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 	value.modelFactory = options.Model
 	value.mediaPoll = model.MediaVideoPoll
 	value.telemetry = newTelemetry(options.Telemetry)
-	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
+	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{FollowUps: options.Model == nil || options.scriptedSuggestions, Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
 	if err := value.agent.Recover(ctx); err != nil {
 		cancel()
 		value.closeAuth()
@@ -276,6 +314,12 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		_ = value.closeWorkspace()
 		_ = profile.Close()
 		return nil, err
+	}
+	// Open services before the turn scheduler or command lanes can use them.
+	if len(value.registeredModules) != 0 {
+		if err := value.openModuleServices(); err != nil {
+			return nil, errors.Join(err, value.abortModuleStartup())
+		}
 	}
 	value.agent.Start()
 	// Register only after startup succeeds; this Node owns both caches.
@@ -381,6 +425,11 @@ func (node *Node) shutdown(grace time.Duration) {
 		})},
 		{"plugin status", quiet(node.closePluginStatus)},
 		{"agent turns", quiet(node.agent.Stop)},
+	}
+	if len(node.registeredModules) != 0 {
+		stages = append(stages, stopStage{"native modules", node.closeModuleServices})
+	}
+	stages = append(stages, []stopStage{
 		{"logins", quiet(node.closeAuth)},
 		{"terminals", node.terminals.Close},
 		{"network", func() error {
@@ -413,7 +462,7 @@ func (node *Node) shutdown(grace time.Duration) {
 		// Every transfer worker has ended and storage is still open.
 		{"attachment collection", quiet(func() { node.collectAttachments(context.Background()) })},
 		{"storage", node.profile.Close},
-	}
+	}...)
 	var reached atomic.Int32
 	finished := make(chan error, 1)
 	go func() {
@@ -691,6 +740,9 @@ func externalCommand(command protocol.Command) bool {
 }
 
 func supportedCommand(kind string) bool {
+	if projectTaskCommand(kind) {
+		return true
+	}
 	if kind == "identity" || SupportsConfigurationFollow(kind) || store.SupportsAgentCommand(kind) || store.SupportsProviderCommand(kind) || store.SupportsTeamRead(kind) || store.SupportsTeamCommand(kind) {
 		return true
 	}
@@ -701,6 +753,8 @@ func supportedCommand(kind string) bool {
 	case "register_project", "report_diagnostic", "save_media_settings":
 		return true
 	case "deliver_background", "continue_turn":
+		return true
+	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_bot_catalog", "install_market_bot":
 		return true
 	case "create_project", "update_project", "remove_project", "register_worktree", "create_session", "import_session", "rename_session", "set_session_archived", "set_session_read", "archive_sessions", "remove_session", "remove_sessions", "set_session_order", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "publish_notification", "save_power_settings", "reset_telemetry_identity", "save_telemetry_settings":
 		return true
@@ -714,6 +768,11 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 	ctx, accessErr = node.authorizeCommand(ctx, caller, request)
 	if accessErr != nil {
 		return response(protocol.Output{}, accessErr)
+	}
+	if request.Command.Kind == "read_bot_catalog" {
+		input := request.Command.Data.(*protocol.ReadBotCatalog)
+		listing := node.botMarket.listing(ctx, input.Revalidate)
+		return response(protocol.Output{Kind: "bot_catalog", Data: listing}, ctx.Err())
 	}
 	if q, ok := request.Command.Data.(*protocol.TraceExportQuery); ok {
 		out, err := node.transfers.DownloadTrace(ctx, caller, *q)
@@ -769,6 +828,13 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 			}
 		}
 		switch request.Command.Kind {
+		case "list_project_task_work":
+			if err := node.authorizeCommandDB(ctx, db, caller, request); err != nil {
+				return err
+			}
+			var err error
+			output, err = node.readProjectTaskBoard(ctx, db, *request.Command.Data.(*protocol.ReadProjectTaskInput))
+			return err
 		case "identity":
 			var err error
 			output, err = store.ReadIdentityCommand(ctx, db, node.ID(), caller, request.Command)
@@ -816,6 +882,10 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 		case "read_plugin_version":
 			value, err := store.ReadPluginVersion(ctx, db, request.Command.Data.(*protocol.CommandReadPluginVersionPayload).Package)
 			output = protocol.Output{Kind: "plugin", Data: value}
+			return err
+		case "read_bot_memory":
+			value, err := store.ReadBotMemory(ctx, db, request.Command.Data.(*protocol.ReadBotMemory).Role)
+			output = protocol.Output{Kind: "bot_memory", Data: value}
 			return err
 
 		case "read_activity_catalog":
@@ -958,6 +1028,8 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 		}
 		if operationErr == nil {
 			switch {
+			case projectTaskCommand(job.request.Command.Kind):
+				output, changes, operationErr = node.executeProjectTaskCommand(ctx, db, job.caller, job.request)
 			case job.request.Command.Kind == "identity":
 				output, changes, operationErr = store.ExecuteIdentityCommand(ctx, db, node.ID(), job.caller, job.request)
 				if operationErr == nil {
@@ -970,6 +1042,10 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 				if operationErr == nil {
 					output, changes, operationErr = ExecuteConfigurationFollow(ctx, db, node.ID(), job.caller, job.request.Command)
 				}
+			case job.request.Command.Kind == "save_bot_memory" || job.request.Command.Kind == "undo_bot_memory":
+				output, operationErr = botMemoryMutation(ctx, db, job.request.Command)
+			case job.request.Command.Kind == "install_market_bot":
+				output, changes, operationErr = node.installMarketBot(ctx, db, job.request.Command.Data.(*protocol.InstallMarketBot))
 			case store.SupportsTeamCommand(job.request.Command.Kind):
 				output, changes, operationErr = store.ExecuteTeamCommand(ctx, db, job.request.Command)
 			case job.request.Command.Kind == "deliver_background" || job.request.Command.Kind == "continue_turn":

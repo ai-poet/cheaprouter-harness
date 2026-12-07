@@ -4728,6 +4728,9 @@ type CommandResolveApprovalPayload struct {
 	Session  SessionID            `json:"session"`
 	Approval ApprovalID           `json:"approval"`
 	Decision ConversationDecision `json:"decision"`
+	// FromSession marks a local user's one-off decision from another conversation.
+	// Session still identifies the exact run session that owns the approval.
+	FromSession *SessionID `json:"from_session,omitempty"`
 }
 
 func DefaultCommandResolveApprovalPayload() CommandResolveApprovalPayload {
@@ -7918,9 +7921,11 @@ func (value CommandRemoveProjectPayload) MarshalJSON() ([]byte, error) {
 }
 
 type CommandCreateSessionPayload struct {
-	Project  *ProjectID     `json:"project"`
-	Worktree *WorktreeID    `json:"worktree,omitempty"`
-	Config   *SessionConfig `json:"config"`
+	Association   *ConversationAssociation `json:"association,omitempty"`
+	ReuseExisting bool                     `json:"reuse_existing,omitempty"`
+	Project       *ProjectID               `json:"project"`
+	Worktree      *WorktreeID              `json:"worktree,omitempty"`
+	Config        *SessionConfig           `json:"config"`
 }
 
 func DefaultCommandCreateSessionPayload() CommandCreateSessionPayload {
@@ -7970,11 +7975,13 @@ func (value CommandReadWorktreeCatalogPayload) MarshalJSON() ([]byte, error) {
 }
 
 type CommandCreateSessionAtPayload struct {
-	Target           NodeID         `json:"target"`
-	Project          *ProjectID     `json:"project"`
-	Worktree         *WorktreeID    `json:"worktree"`
-	Config           *SessionConfig `json:"config"`
-	ProviderRevision uint64         `json:"provider_revision"`
+	Association      *ConversationAssociation `json:"association,omitempty"`
+	ReuseExisting    bool                     `json:"reuse_existing,omitempty"`
+	Target           NodeID                   `json:"target"`
+	Project          *ProjectID               `json:"project"`
+	Worktree         *WorktreeID              `json:"worktree"`
+	Config           *SessionConfig           `json:"config"`
+	ProviderRevision uint64                   `json:"provider_revision"`
 }
 
 func DefaultCommandCreateSessionAtPayload() CommandCreateSessionAtPayload {
@@ -8540,6 +8547,8 @@ var commandVariants = variantFactories{"write_artifact": func() any { return new
 	"list_teams":                       nil,
 	"put_team":                         func() any { return new(CommandPutTeamPayload) },
 	"remove_team":                      func() any { return new(CommandRemoveTeamPayload) },
+	"read_suggestion_settings":         nil,
+	"save_suggestion_settings":         func() any { return new(ConversationSuggestionSettings) },
 	"read_compaction_settings":         nil,
 	"save_compaction_settings":         func() any { return new(ConversationCompactionSettings) },
 	"read_team_settings":               nil,
@@ -8760,6 +8769,10 @@ var commandVariants = variantFactories{"write_artifact": func() any { return new
 	"remove_project":                   func() any { return new(CommandRemoveProjectPayload) },
 	"create_session":                   func() any { return new(CommandCreateSessionPayload) },
 	"start_session":                    func() any { return new(ConversationStart) },
+	"create_project_todo":              func() any { return new(CreateProjectTodoInput) },
+	"assign_project_task_owner":        func() any { return new(AssignProjectTaskOwnerInput) },
+	"list_project_task_work":           func() any { return new(ReadProjectTaskInput) },
+	"start_project_task":               func() any { return new(StartProjectTaskInput) },
 	"read_project_catalog":             nil,
 	"read_worktree_catalog":            func() any { return new(CommandReadWorktreeCatalogPayload) },
 	"create_session_at":                func() any { return new(CommandCreateSessionAtPayload) },
@@ -8792,7 +8805,7 @@ func (value *Command) DecodeJSON(decoder *Decoder) error {
 	return nil
 }
 func CommandKinds() []string {
-	return append([]string{"write_artifact", "read_artifact", "list_artifacts", "list_artifact_revisions", "plugin_transaction", "call_plugin", "read_plugin_callback", "cancel_plugin_call", "report_diagnostic", "publish_notification", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "dispatch", "stop_dispatch_turn", "use_browser", "use_external_browser", "complete_browser", "read_plugin_value", "read_plugin_conversation_value", "list_plugin_keys", "write_plugin_value", "write_indexed_plugin_value", "search_plugin_values", "remove_plugin_value", "write_plugin_conversation_value", "remove_plugin_conversation_value", "list_plugin_models", "resolve_plugin_model", "request_plugin_http", "request_provider_http", "execute_provider_http", "fetch_web", "cancel_web_fetch", "search_web", "cancel_web_search", "test_search_driver", "generate_plugin_text", "browse_files", "manage_files", "open_port", "cancel_port", "list_databases", "save_database", "remove_database", "test_database", "check_database", "browse_database", "query_database", "cancel_database", "modify_ssh_file", "browse_ssh_directory", "download_ssh_file", "stage_ssh_upload", "finish_ssh_upload", "list_ssh", "list_ssh_terminals", "save_ssh", "remove_ssh", "trust_ssh", "list_wsl_distributions", "install_wsl_host", "read_wsl_host_install", "cancel_wsl_host_install", "install_host", "update_ssh_host", "read_host_install", "check_ssh", "open_ssh_terminal", "close_ssh_terminal", "run_ssh", "cancel_ssh", "transfer_ssh", "list_plugins", "search_skill_catalog", "search_plugin_catalog", "read_catalog_plugin", "read_catalog_plugin_info", "inspect_plugin_source", "check_plugin_update", "check_plugin_updates", "dismiss_installation", "read_installations", "install_plugin_source", "install_catalog_plugin", "set_plugin_pinned", "install_bundled_plugin", "read_skill_document", "discover_skills", "discover_skill_upload", "discover_local_skills", "install_skill_upload", "discover_registry_skill", "install_registry_skill", "install_skill", "install_mcp", "upload_plugin", "inspect_plugin_upload", "install_plugin_upload", "read_plugin", "read_plugin_version", "read_plugin_settings", "read_plugin_mcp", "set_plugin_mcp_allowed", "check_plugin_mcp", "list_connector_types", "inspect_connector_cli", "list_connections", "start_connector_login", "submit_connector_input", "cancel_connector_login", "update_connection", "set_connection_enabled", "disconnect_connection", "remove_connection", "confirm_connector_consent", "probe_connection", "save_plugin_mcp", "read_plugin_secret", "read_plugin_connection", "save_plugin_settings", "read_plugin_view", "install_plugin", "set_plugin_enabled", "remove_plugin", "list_roles", "put_role", "remove_role", "list_teams", "put_team", "remove_team", "read_compaction_settings", "save_compaction_settings", "read_team_settings", "save_team_settings", "list_providers", "read_provider_key", "begin_provider_login", "complete_provider_login", "cancel_provider_login", "list_channel_presets", "refresh_model_catalog", "read_model_catalog", "read_model_scores", "discover_models", "put_provider", "read_session", "list_associated_sessions", "read_conversation", "read_conversation_runs", "read_conversation_run", "read_usage", "read_usage_v2", "read_activity_catalog", "read_activity", "read_trace", "export_trace", "clear_trace", "clear_all_traces", "read_trace_settings", "save_trace_settings", "read_turn_capture", "read_turn", "read_tool_detail", "list_conversation_assets", "search_conversation", "list_file_checkpoints", "read_turn_diff", "read_turn_hunks", "apply_turn_hunk", "restore_file_checkpoint", "fork_conversation", "rewind_conversation", "replace_turn", "save_provider", "remove_provider", "submit_turn", "submit_task", "guide_turn", "deliver_background", "continue_turn", "compact_context", "start_queued_turn", "stop_turn", "run_command", "list_commands", "read_command", "read_command_page", "read_tool_output", "stop_commands", "stop_command", "write_command", "resolve_approval", "resolve_question", "read_queued_turn", "edit_queued_turn", "remove_queued_turn", "send_queued_turn", "guide_queued_turn", "withdraw_guidance", "move_queued_turn", "set_queue_paused", "read_terminal_settings", "read_power_settings", "read_telemetry_settings", "save_telemetry_settings", "reset_telemetry_identity", "send_diagnostics", "read_network_settings", "list_network_presets", "probe_network", "save_network_settings", "read_sandbox_settings", "save_sandbox_settings", "read_search_settings", "save_search_settings", "read_backup_settings", "save_backup_settings", "list_backups", "export_backup", "download_backup", "upload_backup", "restore_backup_file", "restore_backup", "read_python_settings", "save_python_settings", "decide", "read_local_model_settings", "save_local_model_settings", "read_local_models", "refresh_local_model", "register_local_model", "install_local_model", "delete_local_model", "cancel_local_model", "list_shells", "save_terminal_settings", "save_power_settings", "list_media_models", "read_media_settings", "save_media_settings", "search_models", "read_model_versions", "resolve_model", "query_knowledge", "read_knowledge_citation", "list_knowledge_collections", "create_knowledge_collection", "update_knowledge_collection", "delete_knowledge_collection", "rebuild_knowledge_collection", "pause_knowledge_collection", "create_terminal", "open_terminal", "open_tool_terminal", "list_terminal_tools", "close_terminal", "list_terminals", "inspect_terminal", "claim_terminal", "input_terminal", "resize_terminal", "set_terminal_appearance", "snapshot", "inspect_host", "read_host_metrics", "use_media", "read_computer_permissions", "request_computer_permission", "stop_host_process", "inspect_request", "inspect_git", "read_git_head", "list_git_branches", "resolve_git_revision", "list_worktrees", "register_worktree", "create_worktree", "create_managed_worktree", "remove_worktree", "create_git_branch", "rename_git_branch", "delete_git_branch", "switch_git_branch", "merge_git_branch", "read_git_stash", "read_git_output", "list_git_remote_tags", "read_git_log", "read_git_commit", "list_git_changes", "read_git_change", "read_git_context", "read_git_show", "read_git_blame", "search_files", "run_git_action", "create_git_commit", "update_git_index", "read_git_diff", "list_directory", "read_file", "search_code", "outline_code", "graph_code", "cancel_code_index_query", "read_code_index_settings", "read_hooks", "save_hooks", "save_code_index_settings", "read_file_lines", "read_image", "find_files", "read_office", "read_notebook", "edit_notebook", "download_file", "upload_file", "upload_attachment", "finish_attachment_upload", "read_attachment", "download_attachment", "download_image", "discard_attachment", "finish_file_upload", "cancel_file_transfer", "write_file", "edit_file", "delete_file", "move_file", "apply_changes", "create_directory", "rename_entry", "copy_entry", "copy_entry_to", "move_entry_to", "trash_entry", "trash_file", "list_credentials", "register_project", "create_project", "update_project", "remove_project", "create_session", "start_session", "read_project_catalog", "read_worktree_catalog", "create_session_at", "import_session", "rename_session", "set_session_read", "set_session_archived", "archive_sessions", "remove_sessions", "set_session_order", "remove_session", "move_conversation", "fork_conversation_at", "set_session_config", "set_session_roles", "set_session_team", "set_session_member_model", "queue_turn"}, "apply_git_hunk", "synthesize_speech", "count_feature", "read_plugin_memory", "identity", "configuration_follow", "read_resource_catalog", "read_knowledge_candidates", "call_host_handler", "resume_controller_login", "retry_child_turn", "takeover_terminal")
+	return append([]string{"write_artifact", "read_artifact", "list_artifacts", "list_artifact_revisions", "plugin_transaction", "call_plugin", "read_plugin_callback", "cancel_plugin_call", "report_diagnostic", "publish_notification", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "dispatch", "stop_dispatch_turn", "use_browser", "use_external_browser", "complete_browser", "read_plugin_value", "read_plugin_conversation_value", "list_plugin_keys", "write_plugin_value", "write_indexed_plugin_value", "search_plugin_values", "remove_plugin_value", "write_plugin_conversation_value", "remove_plugin_conversation_value", "list_plugin_models", "resolve_plugin_model", "request_plugin_http", "request_provider_http", "execute_provider_http", "fetch_web", "cancel_web_fetch", "search_web", "cancel_web_search", "test_search_driver", "generate_plugin_text", "browse_files", "manage_files", "open_port", "cancel_port", "list_databases", "save_database", "remove_database", "test_database", "check_database", "browse_database", "query_database", "cancel_database", "modify_ssh_file", "browse_ssh_directory", "download_ssh_file", "stage_ssh_upload", "finish_ssh_upload", "list_ssh", "list_ssh_terminals", "save_ssh", "remove_ssh", "trust_ssh", "list_wsl_distributions", "install_wsl_host", "read_wsl_host_install", "cancel_wsl_host_install", "install_host", "update_ssh_host", "read_host_install", "check_ssh", "open_ssh_terminal", "close_ssh_terminal", "run_ssh", "cancel_ssh", "transfer_ssh", "list_plugins", "search_skill_catalog", "search_plugin_catalog", "read_catalog_plugin", "read_catalog_plugin_info", "inspect_plugin_source", "check_plugin_update", "check_plugin_updates", "dismiss_installation", "read_installations", "install_plugin_source", "install_catalog_plugin", "set_plugin_pinned", "install_bundled_plugin", "read_skill_document", "discover_skills", "discover_skill_upload", "discover_local_skills", "install_skill_upload", "discover_registry_skill", "install_registry_skill", "install_skill", "install_mcp", "upload_plugin", "inspect_plugin_upload", "install_plugin_upload", "read_plugin", "read_plugin_version", "read_plugin_settings", "read_plugin_mcp", "set_plugin_mcp_allowed", "check_plugin_mcp", "list_connector_types", "inspect_connector_cli", "list_connections", "start_connector_login", "submit_connector_input", "cancel_connector_login", "update_connection", "set_connection_enabled", "disconnect_connection", "remove_connection", "confirm_connector_consent", "probe_connection", "save_plugin_mcp", "read_plugin_secret", "read_plugin_connection", "save_plugin_settings", "read_plugin_view", "install_plugin", "set_plugin_enabled", "remove_plugin", "list_roles", "put_role", "remove_role", "list_teams", "put_team", "remove_team", "read_compaction_settings", "save_compaction_settings", "read_team_settings", "save_team_settings", "list_providers", "read_provider_key", "begin_provider_login", "complete_provider_login", "cancel_provider_login", "list_channel_presets", "refresh_model_catalog", "read_model_catalog", "read_model_scores", "discover_models", "put_provider", "read_session", "list_associated_sessions", "read_conversation", "read_conversation_runs", "read_conversation_run", "read_usage", "read_usage_v2", "read_activity_catalog", "read_activity", "read_trace", "export_trace", "clear_trace", "clear_all_traces", "read_trace_settings", "save_trace_settings", "read_turn_capture", "read_turn", "read_tool_detail", "list_conversation_assets", "search_conversation", "list_file_checkpoints", "read_turn_diff", "read_turn_hunks", "apply_turn_hunk", "restore_file_checkpoint", "fork_conversation", "rewind_conversation", "replace_turn", "save_provider", "remove_provider", "submit_turn", "submit_task", "guide_turn", "deliver_background", "continue_turn", "compact_context", "start_queued_turn", "stop_turn", "run_command", "list_commands", "read_command", "read_command_page", "read_tool_output", "stop_commands", "stop_command", "write_command", "resolve_approval", "resolve_question", "read_queued_turn", "edit_queued_turn", "remove_queued_turn", "send_queued_turn", "guide_queued_turn", "withdraw_guidance", "move_queued_turn", "set_queue_paused", "read_terminal_settings", "read_power_settings", "read_telemetry_settings", "save_telemetry_settings", "reset_telemetry_identity", "send_diagnostics", "read_network_settings", "list_network_presets", "probe_network", "save_network_settings", "read_sandbox_settings", "save_sandbox_settings", "read_search_settings", "save_search_settings", "read_backup_settings", "save_backup_settings", "list_backups", "export_backup", "download_backup", "upload_backup", "restore_backup_file", "restore_backup", "read_python_settings", "save_python_settings", "decide", "read_local_model_settings", "save_local_model_settings", "read_local_models", "refresh_local_model", "register_local_model", "install_local_model", "delete_local_model", "cancel_local_model", "list_shells", "save_terminal_settings", "save_power_settings", "list_media_models", "read_media_settings", "save_media_settings", "search_models", "read_model_versions", "resolve_model", "query_knowledge", "read_knowledge_citation", "list_knowledge_collections", "create_knowledge_collection", "update_knowledge_collection", "delete_knowledge_collection", "rebuild_knowledge_collection", "pause_knowledge_collection", "create_terminal", "open_terminal", "open_tool_terminal", "list_terminal_tools", "close_terminal", "list_terminals", "inspect_terminal", "claim_terminal", "input_terminal", "resize_terminal", "set_terminal_appearance", "snapshot", "inspect_host", "read_host_metrics", "use_media", "read_computer_permissions", "request_computer_permission", "stop_host_process", "inspect_request", "inspect_git", "read_git_head", "list_git_branches", "resolve_git_revision", "list_worktrees", "register_worktree", "create_worktree", "create_managed_worktree", "remove_worktree", "create_git_branch", "rename_git_branch", "delete_git_branch", "switch_git_branch", "merge_git_branch", "read_git_stash", "read_git_output", "list_git_remote_tags", "read_git_log", "read_git_commit", "list_git_changes", "read_git_change", "read_git_context", "read_git_show", "read_git_blame", "search_files", "run_git_action", "create_git_commit", "update_git_index", "read_git_diff", "list_directory", "read_file", "search_code", "outline_code", "graph_code", "cancel_code_index_query", "read_code_index_settings", "read_hooks", "save_hooks", "save_code_index_settings", "read_file_lines", "read_image", "find_files", "read_office", "read_notebook", "edit_notebook", "download_file", "upload_file", "upload_attachment", "finish_attachment_upload", "read_attachment", "download_attachment", "download_image", "discard_attachment", "finish_file_upload", "cancel_file_transfer", "write_file", "edit_file", "delete_file", "move_file", "apply_changes", "create_directory", "rename_entry", "copy_entry", "copy_entry_to", "move_entry_to", "trash_entry", "trash_file", "list_credentials", "register_project", "create_project", "update_project", "remove_project", "create_session", "start_session", "read_project_catalog", "read_worktree_catalog", "create_session_at", "import_session", "rename_session", "set_session_read", "set_session_archived", "archive_sessions", "remove_sessions", "set_session_order", "remove_session", "move_conversation", "fork_conversation_at", "set_session_config", "set_session_roles", "set_session_team", "set_session_member_model", "queue_turn", "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_role_skills", "put_role_skill", "remove_role_skill", "install_team_template", "install_bot_template"}, "apply_git_hunk", "synthesize_speech", "count_feature", "read_plugin_memory", "identity", "configuration_follow", "read_resource_catalog", "read_knowledge_candidates", "call_host_handler", "resume_controller_login", "retry_child_turn", "takeover_terminal", "create_project_todo", "assign_project_task_owner", "list_project_task_work", "start_project_task", "read_suggestion_settings", "save_suggestion_settings", "read_bot_catalog", "install_market_bot")
 }
 
 type Request struct {
@@ -8848,6 +8861,7 @@ type Snapshot struct {
 	Roles                      []RoleProfile               `json:"roles"`
 	Teams                      []TeamProfile               `json:"teams"`
 	TeamSettingsRevision       uint64                      `json:"team_settings_revision"`
+	SuggestionSettingsRevision uint64                      `json:"suggestion_settings_revision,omitempty"`
 	CompactionSettingsRevision uint64                      `json:"compaction_settings_revision"`
 	Ssh                        []SshProfile                `json:"ssh"`
 	Databases                  []DatabaseProfile           `json:"databases"`
@@ -9777,6 +9791,7 @@ var outputVariants = variantFactories{"installation_dismissed": func() any { ret
 	"roles":                        func() any { return new([]RoleProfile) },
 	"team":                         func() any { return new(TeamProfile) },
 	"teams":                        func() any { return new([]TeamProfile) },
+	"suggestion_settings":          func() any { return new(ConversationSuggestionSettings) },
 	"compaction_settings":          func() any { return new(ConversationCompactionSettings) },
 	"team_settings":                func() any { return new(TeamSettings) },
 	"command_result":               func() any { return new(ProcessCompletion) },
@@ -9913,7 +9928,9 @@ var outputVariants = variantFactories{"installation_dismissed": func() any { ret
 	"sessions_archived":            func() any { return new([]Session) },
 	"sessions_removed":             func() any { return new([]SessionID) },
 	"session_order":                func() any { return new([]SessionID) },
-	"queued_turn":                  func() any { return new(QueuedTurn) }}
+	"queued_turn":                  func() any { return new(QueuedTurn) },
+	"project_task_work":            func() any { return new(ProjectTaskWork) },
+	"project_task_board":           func() any { return new(ProjectTaskBoardView) }}
 
 func (value Output) MarshalJSON() ([]byte, error) {
 	return MarshalUnion("kind", "data", value.Kind, value.Data, outputVariants)
@@ -10726,6 +10743,7 @@ var eventVariants = variantFactories{"cursor": nil, "projection_invalidated": ni
 	"role_removed":                  func() any { return new(EventRoleRemovedPayload) },
 	"team_changed":                  func() any { return new(TeamProfile) },
 	"team_removed":                  func() any { return new(EventTeamRemovedPayload) },
+	"suggestion_settings_changed":   func() any { return new(EventSuggestionSettingsChangedPayload) },
 	"compaction_settings_changed":   func() any { return new(EventCompactionSettingsChangedPayload) },
 	"team_settings_changed":         func() any { return new(EventTeamSettingsChangedPayload) },
 	"provider_changed":              func() any { return new(ConversationProvider) },
@@ -10743,6 +10761,7 @@ var eventVariants = variantFactories{"cursor": nil, "projection_invalidated": ni
 	"worktree_removed":              func() any { return new(EventWorktreeRemovedPayload) },
 	"defaults_changed":              func() any { return new(Defaults) },
 	"session_changed":               func() any { return new(Session) },
+	"project_task_work_changed":     func() any { return new(EventProjectTaskWorkChangedPayload) },
 	"sessions_removed":              func() any { return new([]SessionID) },
 	"sessions_reordered":            func() any { return new([]SessionID) },
 	"session_rewound":               func() any { return new(EventSessionRewoundPayload) },
@@ -10920,6 +10939,7 @@ var updateVariants = variantFactories{"installations": func() any { return new(U
 	"files_changed":         func() any { return new(UpdateFilesChangedPayload) },
 	"snapshot":              func() any { return new(Snapshot) },
 	"event":                 func() any { return new(EventEnvelope) },
+	"events":                func() any { return new(UpdateEventsPayload) },
 	"reset_required":        nil}
 
 func (value Update) MarshalJSON() ([]byte, error) {
@@ -10951,6 +10971,7 @@ var topicVariants = variantFactories{"installations": nil,
 	"conversation":         func() any { return new(SessionID) },
 	"terminal":             func() any { return new(TerminalID) },
 	"node":                 nil,
+	"node_resume":          func() any { return new(NodeResumeTopic) },
 	"files":                func() any { return new(WorktreeID) },
 	"repository":           func() any { return new(WorktreeID) }}
 

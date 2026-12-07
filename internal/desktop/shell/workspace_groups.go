@@ -377,6 +377,27 @@ func (a *App) tabClosable() bool {
 	return a.Page == ConversationPage && a.panes.Displayed() == nil && a.panes.Active.Kind == panes.Session
 }
 
+// OpenConversationOn opens a conversation only if it belongs to the requested
+// Node. An empty Node allows the window to resolve an unscoped selection.
+// It returns false when it opens a draft instead.
+func (a *App) OpenConversationOn(node, id string) bool {
+	a.Page = ConversationPage
+	cv := a.Data.Find(id)
+	if id == "" || cv == nil || node != "" && cv.Node != node || cv.Directory != nil && cv.Offline {
+		if a.Hooks.OpenDraftOn != nil && !a.sampled() {
+			if node == "" && cv != nil {
+				node = cv.Node
+			}
+			a.Hooks.OpenDraftOn(node, id)
+		} else {
+			a.Sidebar.NewChat()
+		}
+		return false
+	}
+	a.focusPane(session(cv.ID))
+	return true
+}
+
 // HasDraft reports whether the window currently retains the given composer state.
 func (a *App) HasDraft(state *composer.State) bool {
 	if state == nil {

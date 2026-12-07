@@ -1,11 +1,11 @@
 package shell
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -14,6 +14,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
+	"github.com/egoist/mygo/ui"
 )
 
 // Demo mode (Settings, Experimental) shows the demo conversations in place of
@@ -47,9 +48,10 @@ type stage struct {
 // demoMode is the demo while it shows: the stage that waits, the language
 // the demo was written in, and the usage the demo counts.
 type demoMode struct {
-	parked stage
-	locale string
-	usage  *preview.Usage
+	parked          stage
+	locale          string
+	usage           *preview.Usage
+	directoryDrafts int
 	// under is set while the window's own stage is back on the fields
 	// (underneath).
 	under bool
@@ -169,7 +171,8 @@ func (a *App) enterDemo(locale string) {
 	side := sidebar.New(d, preview.DemoStart)
 	side.Sort = own.sidebar.Sort
 	side.Preview = true
-	side.Sample = sidebar.Sample{Overview: a.demoProject, OpenHost: a.OpenHost, NewTerminal: a.demoTerminal}
+	side.Sample = sidebar.Sample{Overview: a.demoProject, OpenHost: a.OpenHost, NewTerminal: a.demoTerminal,
+		OpenDirectory: a.openDemoDirectory}
 	shown := panel.New(d.Workspace)
 	shown.Demo = true
 	a.demo.data = d
@@ -188,6 +191,34 @@ func (a *App) enterDemo(locale string) {
 	}
 }
 
+// openDemoDirectory reuses the matching discussion or starts a fresh draft
+// without running the live directory action.
+func (a *App) openDemoDirectory(contact viewmodel.DirectoryContact, fresh bool) {
+	var discussion, draft *viewmodel.Conversation
+	for _, cv := range a.Data.Unassigned {
+		if cv.Archived || !cv.Directory.Matches(&contact) {
+			continue
+		}
+		if cv.FreshDirectory {
+			draft = cv
+		} else if discussion == nil || cv.Updated.After(discussion.Updated) {
+			discussion = cv
+		}
+	}
+	if !fresh && discussion != nil {
+		a.OpenConversationOn(contact.Node, discussion.ID)
+		return
+	}
+	if draft == nil {
+		a.demo.directoryDrafts++
+		id := fmt.Sprintf("draft/directory-%d", a.demo.directoryDrafts)
+		draft = preview.NewDemoBotDraft(contact, id)
+		a.Data.Unassigned = append([]*viewmodel.Conversation{draft}, a.Data.Unassigned...)
+	}
+	a.OpenConversationOn(contact.Node, draft.ID)
+	a.Composer(draft.ID).Focus()
+}
+
 // demoProject shows a demo project's page, as the live window's Project
 // overview does: its active and archived sessions open, and New session and
 // New terminal act on the demo.
@@ -197,7 +228,7 @@ func (a *App) demoProject(pr *viewmodel.Project) {
 		NewSession: func(pr *viewmodel.Project) { a.Sidebar.NewSession(pr) },
 		OpenSession: func(cv *viewmodel.Conversation, done func(bool)) {
 			cv.Archived = false
-			a.Page, a.Sidebar.Selected = ConversationPage, cv.ID
+			a.OpenConversationOn(cv.Node, cv.ID)
 			done(true)
 		},
 		NewTerminal: a.demoTerminal,
