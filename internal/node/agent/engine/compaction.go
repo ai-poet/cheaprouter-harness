@@ -451,7 +451,11 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 			promptText = retryPrompt
 			continue
 		}
+		message := parseErr.Error()
 		if reason == protocol.ConversationCompactionReasonUnexpectedOutput {
+			if preview := compactionSummaryPreview(rawText, 180); preview != "" {
+				message += ": " + preview
+			}
 			logging.Emit(slog.LevelWarn,
 				slog.String("area", "agent"),
 				slog.String("operation", "compaction_summary"),
@@ -467,9 +471,21 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 				slog.Bool("has_heading", strings.Contains(rawText, "## ")),
 			)
 		}
-		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, parseErr.Error()))
+		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, message))
 	}
 	return r.saveCompaction(x, binding, route, state, plan, summaryID, summary.Render(), compactedFiles(summary), plan.carry, usage, attempts)
+}
+
+func compactionSummaryPreview(raw string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(raw), " ")
+	if collapsed == "" || maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed
+	}
+	return strings.TrimSpace(string(runes[:maxRunes])) + "…"
 }
 
 func (r *Runtime) saveCompaction(x *execution, binding model.Binding, route model.Route, state store.AgentState, plan compactionPlan, summaryID, rendered string, files []canonical.CompactedFile, native *canonical.NativeCompaction, usage canonical.Usage, attempts []model.Attempt) error {

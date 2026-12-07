@@ -286,8 +286,8 @@ func TestCompactionHandoff(t *testing.T) {
 					wantCause = "compaction summary reached its output limit"
 					wantDisplay = "reached the output token limit before completing"
 				}
-				if classified := model.Classify(err); classified.Kind != model.InvalidResponse || classified.Retryable() || classified.Message != wantCause {
-					t.Fatalf("expected non-retryable invalid_response with cause %q, got %+v", wantCause, classified)
+				if classified := model.Classify(err); classified.Kind != model.InvalidResponse || classified.Retryable() || !strings.HasPrefix(classified.Message, wantCause) {
+					t.Fatalf("expected non-retryable invalid_response with cause prefix %q, got %+v", wantCause, classified)
 				}
 				fault := model.Fault(err)
 				if fault == nil || fault.Code != protocol.ErrorCodeInvalidRequest || !strings.Contains(fault.Message, wantDisplay) || !strings.Contains(fault.Message, "Conversation history was preserved") {
@@ -337,6 +337,21 @@ func TestCompactionHandoff(t *testing.T) {
 				}
 			})
 		}
+		t.Run("unexpected output includes response preview", func(t *testing.T) {
+			reply := "Account restricted.\nSubmit Appeal: https://example.com/appeal"
+			f, x, binding, before := compactionFixture(t, &scriptedModel{scripts: []script{
+				response(text(reply), finish()),
+				response(text(reply), finish()),
+			}})
+			err := f.r.compact(x, binding, model.Route{}, before, true)
+			if err == nil {
+				t.Fatal("non-handoff response unexpectedly succeeded")
+			}
+			classified := model.Classify(err)
+			if !strings.Contains(classified.Message, "compaction summary was not a structured handoff") || !strings.Contains(classified.Message, "Submit Appeal: https://example.com/appeal") {
+				t.Fatalf("classified cause = %q, want structured handoff error with preview", classified.Message)
+			}
+		})
 	})
 	t.Run("lenient extraction and format retry", func(t *testing.T) {
 		t.Run("empty completion retries and repeated manual request is a no-op", func(t *testing.T) {

@@ -232,6 +232,10 @@ func rejectCommand(span *logging.Span, kind string, fault *protocol.Fault, aband
 	expected := fault.Code == protocol.ErrorCodeNotFound || fault.Code == protocol.ErrorCodeInvalidRequest ||
 		fault.Code == protocol.ErrorCodePermissionDenied && fault.Message == resourceAccessDenied ||
 		fault.Code == protocol.ErrorCodeUnavailable && fault.Details != nil && fault.Details.Kind == "network"
+	if (kind == "read_turn" || kind == "read_conversation_run") && fault.Code == protocol.ErrorCodeRevisionConflict {
+		// History pagination checks ExpectedRevision and the client refreshes on conflict.
+		expected = true
+	}
 	if fault.Code == protocol.ErrorCodeNotConfigured && fault.Details == nil && (kind == "inspect_git" || kind == "list_worktrees") {
 		// The native Git service reports a missing executable without a configuration reason.
 		expected = true
