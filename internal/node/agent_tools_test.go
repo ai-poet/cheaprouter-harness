@@ -216,7 +216,7 @@ func TestAgentManagementTools(t *testing.T) {
 	}
 	// turn submits one message and settles it, resolving every pending
 	// approval with decide. It returns the approvals the turn recorded.
-	turn := func(t *testing.T, mode protocol.WorkMode, permission protocol.Permission, decide func(protocol.ConversationApproval) string, plan func(int, map[string]string) [][3]string, roster ...protocol.RoleReference) (protocol.Session, []protocol.ConversationApproval, protocol.ConversationHistory) {
+	turnWithMessage := func(t *testing.T, message string, mode protocol.WorkMode, permission protocol.Permission, decide func(protocol.ConversationApproval) string, plan func(int, map[string]string) [][3]string, roster ...protocol.RoleReference) (protocol.Session, []protocol.ConversationApproval, protocol.ConversationHistory) {
 		t.Helper()
 		script.reset(plan)
 		config := protocol.DefaultSessionConfig()
@@ -226,7 +226,7 @@ func TestAgentManagementTools(t *testing.T) {
 			session = commandFixture(t, node, protocol.Command{Kind: "set_session_roles", Data: protocol.CommandSetSessionRolesPayload{Session: session.ID, ExpectedRevision: session.Revision, Roles: roster}}).Data.(protocol.Session)
 		}
 		commandFixture(t, node, protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{
-			Session: session.ID, ExpectedRevision: session.Revision, Message: protocol.ConversationInput{Text: "Manage the catalog"},
+			Session: session.ID, ExpectedRevision: session.Revision, Message: protocol.ConversationInput{Text: message},
 		}})
 		for {
 			var history protocol.ConversationHistory
@@ -254,6 +254,10 @@ func TestAgentManagementTools(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	turn := func(t *testing.T, mode protocol.WorkMode, permission protocol.Permission, decide func(protocol.ConversationApproval) string, plan func(int, map[string]string) [][3]string, roster ...protocol.RoleReference) (protocol.Session, []protocol.ConversationApproval, protocol.ConversationHistory) {
+		t.Helper()
+		return turnWithMessage(t, "Manage the catalog", mode, permission, decide, plan, roster...)
 	}
 	expect := func(t *testing.T, results map[string]string, expected map[string][]string) {
 		t.Helper()
@@ -645,6 +649,32 @@ func TestAgentManagementTools(t *testing.T) {
 		})
 	}
 
+	t.Run("a short question and plan do not create outputs", func(t *testing.T) {
+		tests := []struct {
+			message, rule string
+			mode          protocol.WorkMode
+		}{
+			{"What is a worktree?", "answer short questions", protocol.WorkModeCode},
+			{"Plan a cross-module refactor without making changes.", "Do not implement changes, write project files", protocol.WorkModePlan},
+		}
+		for _, tc := range tests {
+			session, approvals, _ := turnWithMessage(t, tc.message, tc.mode, protocol.PermissionAsk, func(protocol.ConversationApproval) string {
+				t.Error("read-only reply requested an approval")
+				return "deny"
+			}, func(int, map[string]string) [][3]string {
+				return nil
+			})
+			if len(script.prompts) != 1 || !strings.Contains(script.prompts[0], tc.rule) ||
+				!strings.Contains(script.prompts[0], tc.message) || !strings.Contains(script.prompts[0], "Create HTML only when the user requests or accepts it") {
+				t.Fatalf("turn prompt did not carry the expected planning and HTML policy for %q", tc.message)
+			}
+			listed := commandFixture(t, node, protocol.Command{Kind: "list_artifacts", Data: protocol.CommandListArtifactsPayload{Session: session.ID, Limit: 64}}).Data.(protocol.ArtifactPage)
+			if len(approvals) != 0 || len(listed.Items) != 0 {
+				t.Fatalf("reply for %q created approvals or artifacts: %+v %+v", tc.message, approvals, listed.Items)
+			}
+		}
+	})
+
 	// A written artifact is a conversation fact: a conversation opened later
 	// reads it in its snapshot, and an open one is told when the write commits.
 	t.Run("an artifact reaches its conversation", func(t *testing.T) {
@@ -659,7 +689,7 @@ func TestAgentManagementTools(t *testing.T) {
 				return nil
 			}
 		}
-		session, _, _ := turn(t, protocol.WorkModeCode, protocol.PermissionAsk, func(approval protocol.ConversationApproval) string {
+		session, _, _ := turnWithMessage(t, "Create a session HTML preview of the plan without implementing it.", protocol.WorkModePlan, protocol.PermissionAsk, func(approval protocol.ConversationApproval) string {
 			t.Errorf("an artifact write asked the user: %+v", approval)
 			return "deny"
 		}, write("First"))
@@ -681,7 +711,7 @@ func TestAgentManagementTools(t *testing.T) {
 		script.reset(write("Second"))
 		current := commandFixture(t, node, protocol.Command{Kind: "read_session", Data: protocol.CommandReadSessionPayload{Session: session.ID}}).Data.(protocol.Session)
 		commandFixture(t, node, protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{
-			Session: session.ID, ExpectedRevision: current.Revision, Message: protocol.ConversationInput{Text: "Write another"},
+			Session: session.ID, ExpectedRevision: current.Revision, Message: protocol.ConversationInput{Text: "Create another session HTML preview; do not implement it."},
 		}})
 		var written []protocol.ArtifactSummary
 		for finished := false; !finished; {
