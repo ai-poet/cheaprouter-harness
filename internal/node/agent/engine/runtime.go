@@ -158,6 +158,8 @@ type execution struct {
 	failedInferenceRecord string
 	inferenceCause        error
 	suggestion            suggestionCandidate
+	exploreStreak         int
+	exploreReads          int
 }
 
 func New(db *store.Handle, node protocol.NodeID, profile string, frames *feed.Hub, publish func(), options Options) *Runtime {

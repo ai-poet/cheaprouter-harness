@@ -319,6 +319,8 @@ func (r *Runtime) foregroundStep(x *execution) (bool, error) {
 		}
 		if joined {
 			x.foregroundSteered = true
+			x.exploreStreak = 0
+			x.exploreReads = 0
 			return true, nil
 		}
 		// Distinguish a withdrawn/already-consumed guidance race (where

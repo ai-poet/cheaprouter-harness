@@ -107,6 +107,11 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		}
 	}
 	parts, ownedParts = prompt.Pending(state.Records, parts, ownedParts)
+	if capturedModel(binding).Tools && len(x.tools) > 0 && !finalHandoff {
+		if nudge := exploreNudge(x, binding.Config.Mode); nudge != "" {
+			ownedParts = append(ownedParts, nudge)
+		}
+	}
 	// A callback is evidence in history, not a new user instruction or the
 	// assistant prefill that some providers would infer from a final text part.
 	if x.callbackPending && len(parts) == 0 && len(ownedParts) == 0 {
