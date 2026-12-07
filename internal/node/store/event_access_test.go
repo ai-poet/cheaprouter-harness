@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -47,9 +49,24 @@ func TestEventAudiencesRetainCursorsAndRecheckProjectAccess(t *testing.T) {
 		if err != nil {
 			return err
 		}
+		encoded, err := json.Marshal(protocol.Event{Kind: "session_changed", Data: shared})
+		if err != nil {
+			return err
+		}
+		var decoded protocol.Event
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			return err
+		}
+		wantAudience := eventAudience{Kind: "project", Owner: &owner.ID, Project: &project.ID, Shared: true}
+		for _, event := range []protocol.Event{{Kind: "session_changed", Data: shared}, {Kind: "session_changed", Data: &shared}, decoded} {
+			got, err := captureEventAudience(owned, db, event)
+			if err != nil || !reflect.DeepEqual(got, wantAudience) {
+				return fmt.Errorf("session_changed audience for %T = %+v, want %+v: %v", event.Data, got, wantAudience, err)
+			}
+		}
 		events, err := RecordEvents(owned, db, node, []protocol.Event{
 			{Kind: "plugin_values_changed", Data: protocol.EventPluginValuesChangedPayload{Name: "personal"}},
-			{Kind: "plugin_values_changed", Data: protocol.EventPluginValuesChangedPayload{Name: "shared", Project: &project.ID}},
+			{Kind: "plugin_values_changed", Data: &protocol.EventPluginValuesChangedPayload{Name: "shared", Project: &project.ID}},
 			{Kind: "sessions_reordered", Data: []protocol.SessionID{private.ID, shared.ID}},
 			{Kind: "knowledge_collections_changed"},
 		})

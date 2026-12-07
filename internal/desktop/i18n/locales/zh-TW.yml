@@ -167,6 +167,8 @@ turn_thinking: 正在思考
 tool_failed: 工具執行失敗
 approval_pending: 等待審批
 approval_discussion_source: 對話：%{session} · Bot：%{bot}
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: 已複製
 tool_copy: 複製
 tool_rows_earlier: 顯示較早的 %{count} 項
