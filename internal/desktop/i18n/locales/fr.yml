@@ -715,7 +715,11 @@ composer_feature_fast: Rapide
 composer_feature_ultrafast: Ultra-rapide
 composer_feature_fast_unsupported: Non pris en charge par ce modèle
 composer_execution_model: Modèle seul
+composer_execution_team: Team
+composer_execution_mode: Execution mode
 composer_team_lead: Responsable
+composer_team_member: '%{count} member'
+composer_team_members: '%{count} members'
 composer_change_team: Changer d’équipe
 composer_dispatch_bot: Envoyer au bot
 composer_team_manage: Gérer les équipes

@@ -5,11 +5,13 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
@@ -17,6 +19,7 @@ import (
 
 type teamComposer struct {
 	composer    *composer.State
+	singleModel *preferences.Model
 	members     map[string]*composer.MemberModel
 	revision    uint64
 	observed    string
@@ -30,6 +33,84 @@ type teamComposer struct {
 }
 
 const defaultTeamID = "default"
+
+func cloneModelPreference(model *preferences.Model) *preferences.Model {
+	if model == nil {
+		return nil
+	}
+	copy := *model
+	copy.Features = maps.Clone(model.Features)
+	return &copy
+}
+
+func captureSingleModel(comp *composer.State, models []composer.Model) *preferences.Model {
+	if comp.Model == "" {
+		return nil
+	}
+	provider, model, _ := strings.Cut(comp.Model, "/")
+	providerID, _ := protocol.ParseProviderID(provider)
+	choice := &preferences.Model{Provider: providerID, Model: model, Features: maps.Clone(comp.Features)}
+	if selected := comp.Chosen(models); selected.ID == comp.Model && selected.Reasoning {
+		choice.Effort = parseEffort(comp.EffortName(nil, selected))
+	}
+	return choice
+}
+
+func applySingleModel(comp *composer.State, choice *preferences.Model, models []composer.Model) {
+	comp.Model = modelKey(choice.Provider, choice.Model)
+	comp.Effort = 0
+	comp.Features = maps.Clone(choice.Features)
+	if comp.Features == nil {
+		comp.Features = map[string]string{}
+	}
+	for _, model := range models {
+		if model.ID != comp.Model || !model.Reasoning {
+			continue
+		}
+		if index := slices.Index(model.Efforts, effortName(choice.Effort)); index >= 0 {
+			comp.Effort = float64(index)
+		} else if index := slices.Index(model.Efforts, model.DefaultEffort); index >= 0 {
+			comp.Effort = float64(index)
+		}
+		break
+	}
+}
+
+func (r *Runtime) savedSingleModel(node protocol.NodeID, saved *preferences.Composer) *preferences.Model {
+	if saved == nil {
+		return nil
+	}
+	choice := saved.SingleModel
+	if choice == nil && saved.Team == "" {
+		choice = saved.Model
+	}
+	if choice == nil || choice.Source != node && !(r.parent != nil && r.forwards(choice.Provider) && choice.Source == r.parent.controller.Target()) {
+		return nil
+	}
+	return cloneModelPreference(choice)
+}
+
+func (r *Runtime) rememberSingleModel(state *teamComposer, comp *composer.State, models []composer.Model) {
+	choice := captureSingleModel(comp, models)
+	state.singleModel = cloneModelPreference(choice)
+	if choice == nil {
+		return
+	}
+	local := r.localRuntime()
+	if local.Preferences == nil {
+		return
+	}
+	saved := local.Preferences.Data.Composer
+	if saved == nil {
+		saved = &preferences.Composer{}
+		local.Preferences.Data.Composer = saved
+	}
+	choice.Source = r.controller.Target()
+	if r.parent != nil && r.forwards(choice.Provider) {
+		choice.Source = r.parent.controller.Target()
+	}
+	saved.SingleModel = cloneModelPreference(choice)
+}
 
 func selectedTeam(roles protocol.RoleSnapshot) string {
 	if roles.Execution == protocol.ConversationExecutionModel {
@@ -87,6 +168,18 @@ func composerTeamKey(comp *composer.State) string {
 	return string(encoded)
 }
 
+func teamLeadName(id *protocol.RoleID, profiles []protocol.RoleProfile) string {
+	if id == nil {
+		return ""
+	}
+	for _, profile := range profiles {
+		if profile.ID == *id {
+			return profile.Name
+		}
+	}
+	return ""
+}
+
 func teamCatalog(snapshot protocol.Snapshot, roles protocol.RoleSnapshot) []composer.Team {
 	all := composer.Team{ID: defaultTeamID, Name: i18n.In("en", "team_default")}
 	for _, role := range snapshot.Roles {
@@ -95,7 +188,7 @@ func teamCatalog(snapshot protocol.Snapshot, roles protocol.RoleSnapshot) []comp
 	}
 	result := []composer.Team{all}
 	for _, team := range snapshot.Teams {
-		view := composer.Team{ID: team.ID.String(), Name: team.Name, Description: team.Description, Avatar: teamAvatar(team.Appearance)}
+		view := composer.Team{ID: team.ID.String(), Name: team.Name, Description: team.Description, Lead: teamLeadName(team.Lead, snapshot.Roles), Avatar: teamAvatar(team.Appearance)}
 		for _, id := range team.Members {
 			for _, role := range snapshot.Roles {
 				if role.ID == id {
@@ -115,6 +208,7 @@ func teamCatalog(snapshot protocol.Snapshot, roles protocol.RoleSnapshot) []comp
 			index = len(result) - 1
 		}
 		result[index].Members = nil
+		result[index].Lead = teamLeadName(roles.Lead, roles.Profiles)
 		for _, role := range roles.Profiles {
 			_, overridden := roles.Models[role.ID]
 			result[index].Members = append(result[index].Members, composerMember(role, overridden))
@@ -177,6 +271,10 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 	if state == nil {
 		state = &teamComposer{composer: comp, members: map[string]*composer.MemberModel{}}
 		r.teams.composers[cv.ID] = state
+		local := r.localRuntime()
+		if local.Preferences != nil {
+			state.singleModel = r.savedSingleModel(snapshot.Node, local.Preferences.Data.Composer)
+		}
 		if exists {
 			r.applyTeamComposer(comp, session, ctx.Models)
 		} else if !fixed {
@@ -191,6 +289,9 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 			for _, role := range snapshot.Roles {
 				comp.MemberModels[role.ID.String()] = memberChoice(comp, role, protocol.DefaultRoleSnapshot(), ctx.Models)
 			}
+		}
+		if comp.Team == "" && comp.Model != "" {
+			state.singleModel = captureSingleModel(comp, ctx.Models)
 		}
 		state.revision = session.Revision
 		state.observed = composerTeamKey(comp)
@@ -231,6 +332,16 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 		changed := id != comp.Team || exists && teamCatalogChanged(id, snapshot, session.Roles)
 		if !changed {
 			return true
+		}
+		if comp.Team == "" && id != "" {
+			r.rememberSingleModel(state, comp, ctx.Models)
+		} else if comp.Team != "" && id == "" {
+			if state.singleModel != nil {
+				applySingleModel(comp, state.singleModel, ctx.Models)
+			} else {
+				comp.Model, comp.Effort, comp.Features = "", 0, map[string]string{}
+				r.defaultComposer(comp)
+			}
 		}
 		state.selecting, state.selection, state.autoAttempt = exists, nil, ""
 		comp.Team, comp.MemberModels = id, nil

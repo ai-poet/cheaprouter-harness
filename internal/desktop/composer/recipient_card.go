@@ -62,6 +62,16 @@ func (s *State) recipientCard(c *ui.Context, ctx *Context, team *Team) {
 				MaxLines(2).TextAlign(ui.Center).TextColor(p.MutedForeground), description)
 		}
 		if team != nil {
+			count := len(team.Members)
+			key := "composer_team_members"
+			if count == 1 {
+				key = "composer_team_member"
+			}
+			summary := i18n.T(c, key, "count", count)
+			if team.Lead != "" {
+				summary += " · " + i18n.T(c, "composer_team_lead") + ": " + team.Lead
+			}
+			ui.Text(c.Key("card-summary"), summary).FontSize(12).MaxWidthPercent(100).SingleLine().Ellipsis("…").TextColor(p.MutedForeground)
 			ui.Row(c.Key("card-members")).FillWidth().MinWidth(0).Wrap().Justify(ui.Center).Gap(6).Children(func() {
 				if !ctx.FixedTeam {
 					memberButton(c, "lead", i18n.T(c, "composer_team_lead"), func() ui.Element { return kit.LeadAvatar(c, member) }, false, s.member == "", func() { s.member = "" })

@@ -186,7 +186,9 @@ type FeatureOption struct {
 // Team is a team the conversation can run as: its lead model and members.
 type Team struct {
 	ID, Name, Description string
-	Members               []Member
+	// Lead names the team's lead for the list summary, empty when none is set.
+	Lead    string
+	Members []Member
 	// Avatar is the team's picture (icons.TeamAvatar), "" for the one its
 	// ID picks.
 	Avatar string

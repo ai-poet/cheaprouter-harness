@@ -838,7 +838,9 @@ func (r *Runtime) rememberConfig(config protocol.SessionConfig, team string) {
 	}
 	selected := preferences.RecentModel{Source: source, Provider: config.Provider, Model: config.Model}
 	recent := []preferences.RecentModel{selected}
+	var singleModel *preferences.Model
 	if saved := r.Preferences.Data.Composer; saved != nil {
+		singleModel = cloneModelPreference(saved.SingleModel)
 		for _, choice := range saved.RecentModels() {
 			if len(recent) == 8 {
 				break
@@ -848,7 +850,11 @@ func (r *Runtime) rememberConfig(config protocol.SessionConfig, team string) {
 			}
 		}
 	}
-	r.Preferences.Data.Composer = &preferences.Composer{Mode: config.Mode, Permission: config.Permission, Team: team, Recent: recent, Model: &preferences.Model{Source: source, Provider: config.Provider, Model: config.Model, Effort: config.Effort, Features: config.Features}}
+	model := &preferences.Model{Source: source, Provider: config.Provider, Model: config.Model, Effort: config.Effort, Features: config.Features}
+	if team == "" {
+		singleModel = cloneModelPreference(model)
+	}
+	r.Preferences.Data.Composer = &preferences.Composer{Mode: config.Mode, Permission: config.Permission, Team: team, Recent: recent, Model: model, SingleModel: singleModel}
 }
 
 func (r *Runtime) recentComposerModels(models []composer.Model) []string {

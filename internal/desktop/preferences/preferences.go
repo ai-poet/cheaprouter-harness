@@ -55,10 +55,13 @@ type Surfaces struct {
 	Blur *float32 `json:"blur,omitempty"`
 }
 type Composer struct {
-	Model      *Model              `json:"model"`
-	Recent     []RecentModel       `json:"recent,omitempty"`
-	Mode       protocol.WorkMode   `json:"mode"`
-	Permission protocol.Permission `json:"permission"`
+	Model *Model `json:"model"`
+	// SingleModel is the last model-only choice, retained while Model follows
+	// a team's lead. Older profiles fall back to Model when Team is empty.
+	SingleModel *Model              `json:"single_model,omitempty"`
+	Recent      []RecentModel       `json:"recent,omitempty"`
+	Mode        protocol.WorkMode   `json:"mode"`
+	Permission  protocol.Permission `json:"permission"`
 	// Team is the team the last message was sent with, "" for one model:
 	// a new conversation starts as the last one did, and a new profile
 	// with one model.

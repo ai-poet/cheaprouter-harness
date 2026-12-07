@@ -733,7 +733,11 @@ composer_feature_fast
 composer_feature_ultrafast
 composer_feature_fast_unsupported
 composer_execution_model
+composer_execution_team
+composer_execution_mode
 composer_team_lead
+composer_team_member
+composer_team_members
 composer_change_team
 composer_dispatch_bot
 composer_team_manage

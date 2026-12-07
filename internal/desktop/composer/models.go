@@ -53,6 +53,7 @@ const (
 	// The model controls use the same inset and gap on every page.
 	modelPopoverPadding = 12
 	modelPopoverGap     = 8
+	executionModeHeight = 36
 	// windowInset is how far a popover stays from the window's sides.
 	windowInset = 8
 	// maxSearchResults caps rendered search hits in the model picker scroll list.
@@ -401,9 +402,22 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 		_, wh := c.Size()
 		room := max(anchor.Y, wh-anchor.Y-anchor.H)
 		chrome := windowInset + modelPopoverGap + 2*(modelPopoverPadding+1)
-		ui.Scroll(c.Key("recipient-card-scroll")).FillWidth().MinWidth(0).
-			MaxHeight(min(panelHeight, max(0, room-float32(chrome)))).
-			Disabled(ctx.Readonly || s.TeamLocked).Children(func() { s.recipientCard(c, ctx, team) })
+		card := func() {
+			ui.Scroll(c.Key("recipient-card-scroll")).FillWidth().MinWidth(0).
+				MaxHeight(min(panelHeight, max(0, room-float32(chrome)))).
+				Disabled(ctx.Readonly || s.TeamLocked).Children(func() { s.recipientCard(c, ctx, team) })
+		}
+		if team == nil || ctx.FixedTeam {
+			card()
+			return
+		}
+		ui.Column(c.Key("team-controls")).FillWidth().MinWidth(0).Gap(8).
+			Disabled(ctx.Readonly || s.TeamLocked).Children(func() {
+			s.executionMode(c, ctx)
+			ui.Scroll(c.Key("recipient-card-scroll")).FillWidth().MinWidth(0).
+				MaxHeight(min(panelHeight-executionModeHeight, max(0, room-float32(chrome)-executionModeHeight))).
+				Children(func() { s.recipientCard(c, ctx, team) })
+		})
 		return
 	}
 	if s.layer == layerMain || s.layer == layerOptions {
@@ -418,6 +432,8 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 			h -= teamRow + 9 - 28 - 8
 		} else if ctx.FixedTeam {
 			h -= teamRow + 9
+		} else {
+			h += executionModeHeight - (teamRow + 9)
 		}
 	}
 	switch s.layer {
@@ -430,9 +446,9 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 		chrome := windowInset + modelPopoverGap + 2*(modelPopoverPadding+1)
 		h = min(panelHeight, max(0, room-float32(chrome)))
 	case layerTeams:
-		// Back 28, the rows 32 each, the divider 1 + 8, Manage 32, 4 apart.
-		rows := 1 + len(ctx.Teams)
-		h = min(float32(28+32*rows+9+32+4*(rows+2)), panelHeight)
+		// Back 28, team rows 40 each, the divider 1 + 8, Manage 32, 4 apart.
+		rows := len(ctx.Teams)
+		h = min(float32(28+40*rows+9+32+4*(rows+2)), panelHeight)
 	}
 	body := ui.Column(c.Key("model-controls")).Height(h).Clip().AlignItems(ui.Center).Gap(8).
 		Disabled(ctx.Readonly || s.TeamLocked)
@@ -462,10 +478,37 @@ func (s *State) controls(c *ui.Context, ctx *Context, actions Actions, anchor ui
 	})
 }
 
-// mainPanel is the controls' first page: the team row, then the
-// features, the effort with its score and reset, the model to choose
-// another, and the effort track.
+// mainPanel places execution mode above the model controls. Team mode uses
+// the recipient card instead; fixed directory recipients keep their layout.
 func (s *State) mainPanel(c *ui.Context, ctx *Context) {
+	if s.layer != layerMain || ctx.FixedTeam {
+		s.modelPanel(c, ctx)
+		return
+	}
+	ui.Column(c.Key("single-model-controls")).FillWidth().Gap(8).Children(func() {
+		s.executionMode(c, ctx)
+		s.modelPanel(c, ctx)
+	})
+}
+
+func (s *State) executionMode(c *ui.Context, ctx *Context) {
+	selected := 0
+	if s.Team != "" {
+		selected = 1
+	}
+	options := []string{i18n.T(c, "composer_execution_model"), i18n.T(c, "composer_execution_team")}
+	if kit.Segmented(c, "execution-mode", &selected, options, kit.SegmentedProps{Size: kit.SizeSmall, Block: true}).
+		Label(i18n.T(c, "composer_execution_mode")).Height(28).Changed() {
+		if selected == 0 {
+			s.selectTeam("")
+		} else if s.Team == "" {
+			s.layer = layerTeams
+		}
+	}
+}
+
+// modelPanel holds the features, effort and model choice.
+func (s *State) modelPanel(c *ui.Context, ctx *Context) {
 	p := theme.Of(c)
 	m := s.displayModel(ctx, s.controlModel(s.controlModels(ctx)))
 	if s.layer == layerOptions && (ctx.Bot == nil || ctx.BotModel == nil) {
@@ -475,9 +518,6 @@ func (s *State) mainPanel(c *ui.Context, ctx *Context) {
 	}
 	effortIndex := s.controlEffort()
 	list := efforts(m)
-	if !ctx.FixedTeam && s.layer != layerOptions {
-		s.teamRow(c, ctx)
-	}
 	hasReasoning := len(list) > 0
 	effort := ""
 	if hasReasoning {
@@ -645,43 +685,6 @@ func (s *State) features(c *ui.Context, m Model) {
 	}
 }
 
-// teamRow is the execution's avatar opening the team list, and, right-
-// aligned, the lead and the team's members, the one whose model the controls
-// set full, the others faded.
-func (s *State) teamRow(c *ui.Context, ctx *Context) {
-	p := theme.Of(c)
-	team := s.team(ctx)
-	name := i18n.T(c, "composer_execution_model")
-	if team != nil {
-		name = team.Name
-	}
-	ui.Row(c.Key("team-row")).FillWidth().MinWidth(0).Height(32).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		b := kit.GhostLook(c, ui.ButtonBase(c.Key("team")), false).Label(name)
-		kit.Tooltip(c, b, name)
-		b.Height(member).PaddingStart(0).PaddingEnd(4).Gap(2).Radius(member / 4).Children(func() {
-			if team != nil {
-				teamAvatar(c, *team, member)
-			} else {
-				avatar(c, icons.Bot, p.Primary, member, true, false)
-			}
-			ui.Icon(c, icons.ChevronRight).FontSize(12)
-		}).OnClick(func() { s.layer = layerTeams })
-		ui.Spacer(c)
-		if team == nil {
-			return
-		}
-		lead := i18n.T(c, "composer_team_lead")
-		memberButton(c, "lead", lead, func() ui.Element { return kit.LeadAvatar(c, member) }, false, s.member == "", func() { s.member = "" })
-		for _, m := range team.Members {
-			memberButton(c, m.ID, m.Name, func() ui.Element { return kit.RoleAvatar(c, m.ID, m.Avatar, member) }, m.Overridden, s.member == m.ID,
-				func() { s.member = m.ID })
-		}
-	})
-	// A divider under the row, inside the panel's padding, so it stops
-	// short of the panel's edges.
-	ui.Box(c.Key("team-divider")).FillWidth().Height(1).Shrink(0).Background(p.Border)
-}
-
 // memberButton is a member of the row: its avatar (face), faded unless
 // selected, with a dot where its model was set apart.
 func memberButton(c *ui.Context, key, name string, face func() ui.Element, overridden, selected bool, pick func()) {
@@ -706,45 +709,46 @@ func teamAvatar(c *ui.Context, team Team, size float32) ui.Element {
 	return kit.TeamAvatar(c, team.ID, team.Avatar, size)
 }
 
-// avatar is the identity's icon on its fill, faded unless selected, with a
-// dot where the model was set apart. Its tile is the rounded square of Kit's
-// avatars, so it lines up with the roles' and the teams'.
-func avatar(c *ui.Context, icon *ui.SVG, fill ui.Color, size float32, selected, overridden bool) {
-	p := theme.Of(c)
-	a := float32(1)
-	if !selected {
-		a = 0.35
+// teamList offers actual teams with their roster summaries, then Manage teams.
+// Model-only execution is chosen by the main page's segmented control.
+func (s *State) selectTeam(id string) {
+	if s.SelectTeam != nil && !s.SelectTeam(id) {
+		return
 	}
-	ui.Box(c).Size(size, size).Shrink(0).Radius(size / 4).Background(fill.Alpha(a)).Center().Children(func() {
-		glyph := ui.Icon(c, icon).FontSize(size * 0.58).TextColor(p.PrimaryForeground)
-		if !selected {
-			glyph.Opacity(0.6)
-		}
-		if overridden {
-			ui.Box(c).Absolute().Top(-1).Right(-1).Size(8, 8).Radius(4).Background(p.Primary).Border(1, p.Floating())
-		}
-	})
+	if id == "" || s.Team != id {
+		s.MemberModels = nil
+	}
+	s.Team, s.member, s.layer = id, "", layerMain
 }
 
-// teamList is Model only, the default team and the teams with their member
-// counts, then Manage teams. The chosen one is told as the picker's rows
-// are, by the neutral Palette.Selected alone, with no check; assistive
-// technology has it as selected.
 func (s *State) teamList(c *ui.Context, ctx *Context, actions Actions) {
 	p := theme.Of(c)
-	row := func(key, name string, face func(), count int, selected bool, pick func()) {
-		b := kit.GhostLook(c, ui.ButtonBase(c.Key(key)).Label(name), false).FillWidth().Height(32).PaddingX(8).Gap(8).Justify(ui.Start).
-			AccessSelected(selected)
+	row := func(team Team) {
+		count := len(team.Members)
+		key := "composer_team_members"
+		if count == 1 {
+			key = "composer_team_member"
+		}
+		summary := i18n.T(c, key, "count", count)
+		if team.Lead != "" {
+			summary += " · " + i18n.T(c, "composer_team_lead") + ": " + team.Lead
+		}
+		selected := s.Team == team.ID
+		b := kit.GhostLook(c, ui.ButtonBase(c.Key("team-"+team.ID)).Label(team.Name).Description(summary), false).
+			FillWidth().Height(40).PaddingX(8).Gap(8).Justify(ui.Start).AccessSelected(selected)
 		if selected {
 			b.Background(p.Selected())
 		}
 		b.Children(func() {
-			face()
-			ui.Text(c, name).FontSize(14).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-			if count >= 0 {
-				ui.Textf(c, "%d", count).FontSize(12).Shrink(0).TextColor(p.MutedForeground)
+			teamAvatar(c, team, member)
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+				ui.Text(c, team.Name).FontSize(14).SingleLine()
+				ui.Text(c, summary).FontSize(11).SingleLine().TextColor(p.MutedForeground)
+			})
+			if selected {
+				ui.Icon(c, icons.Check).FontSize(14).Shrink(0).TextColor(p.Primary)
 			}
-		}).OnClick(pick)
+		}).OnClick(func() { s.selectTeam(team.ID) })
 	}
 	ui.Scroll(c.Key("teams")).FillWidth().Grow(1).Gap(4).Children(func() {
 		kit.GhostLook(c, ui.ButtonBase(c.Key("back")).Label(i18n.T(c, "composer_back")), false).Height(28).PaddingX(8).Gap(6).Justify(ui.Start).
@@ -752,24 +756,8 @@ func (s *State) teamList(c *ui.Context, ctx *Context, actions Actions) {
 				ui.Icon(c, icons.ArrowLeft).FontSize(14)
 				ui.Text(c, i18n.T(c, "composer_back")).FontSize(14)
 			}).OnClick(func() { s.layer = layerMain })
-		row("model-only", i18n.T(c, "composer_execution_model"), func() { avatar(c, icons.Bot, p.Primary, member, true, false) }, -1, s.Team == "", func() {
-			if s.SelectTeam != nil && !s.SelectTeam("") {
-				return
-			}
-			s.Team, s.member, s.layer = "", "", layerMain
-			s.MemberModels = nil
-		})
-		for _, t := range ctx.Teams {
-			row("team-"+t.ID, t.Name, func() { teamAvatar(c, t, member) }, len(t.Members), s.Team == t.ID, func() {
-				if s.SelectTeam != nil {
-					if !s.SelectTeam(t.ID) {
-						return
-					}
-				} else if s.Team != t.ID {
-					s.MemberModels = nil
-				}
-				s.Team, s.member, s.layer = t.ID, "", layerMain
-			})
+		for _, team := range ctx.Teams {
+			row(team)
 		}
 		ui.Box(c).FillWidth().Height(1).Margin(4, 0).Background(p.Border).Shrink(0)
 		kit.GhostLook(c, ui.ButtonBase(c.Key("manage")).Label(i18n.T(c, "composer_team_manage")), false).FillWidth().Height(32).PaddingX(8).Gap(8).
@@ -1249,6 +1237,9 @@ func (s *State) modelRow(c *ui.Context, m, chosen Model, vendor, source string) 
 				ui.Text(c, subtitle).FontSize(10).SingleLine().TextColor(p.MutedForeground)
 			}
 		})
+		if m.ID == chosen.ID {
+			ui.Icon(c, icons.Check).FontSize(14).Shrink(0).TextColor(p.Primary)
+		}
 		if m.Reasoning {
 			ui.Icon(c, icons.Brain).FontSize(12).Shrink(0).TextColor(p.MutedForeground)
 		}

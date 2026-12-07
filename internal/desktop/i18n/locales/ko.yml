@@ -715,7 +715,11 @@ composer_feature_fast: 빠름
 composer_feature_ultrafast: 초고속
 composer_feature_fast_unsupported: 이 모델은 지원하지 않음
 composer_execution_model: 단일 모델
+composer_execution_team: Team
+composer_execution_mode: Execution mode
 composer_team_lead: 리더
+composer_team_member: '%{count} member'
+composer_team_members: '%{count} members'
 composer_change_team: 팀 변경
 composer_dispatch_bot: 봇에 보내기
 composer_team_manage: 팀 관리

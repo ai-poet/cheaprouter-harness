@@ -715,7 +715,11 @@ composer_feature_fast: 快速
 composer_feature_ultrafast: 極速
 composer_feature_fast_unsupported: 目前模型不支援
 composer_execution_model: 單一模型
+composer_execution_team: Team
+composer_execution_mode: Execution mode
 composer_team_lead: 組長
+composer_team_member: '%{count} member'
+composer_team_members: '%{count} members'
 composer_change_team: 切換團隊
 composer_dispatch_bot: 派給 Bot
 composer_team_manage: 管理團隊
