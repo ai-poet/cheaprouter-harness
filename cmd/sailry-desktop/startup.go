@@ -126,9 +126,10 @@ func openBackend(ctx context.Context, options startupOptions) (*desktopBackend, 
 		backend.reports = catchCrashes()
 	}
 	backend.Node, err = node.StartWithOptions(ctx, path, node.Options{
-		Assembly: hostassembly.Harness(),
-		MCP:      &mcp.Options{Warm: true},
-		Network:  startupScope(options.Relays, backend.Preferences.Data.IrohRelays),
+		Assembly:       hostassembly.Harness(),
+		ApprovalAdvice: true,
+		MCP:            &mcp.Options{Warm: true},
+		Network:        startupScope(options.Relays, backend.Preferences.Data.IrohRelays),
 	})
 	if err != nil {
 		backend.closeLogs()

@@ -248,6 +248,7 @@ func (r *Runtime) projectInteractionStates(cv *viewmodel.Conversation, ctx *comp
 	}
 	listed := map[string]bool{}
 	approvals := make([]composer.Approval, 0, len(ctx.Interactions.Approvals))
+	var advice map[int]string
 	for _, view := range ctx.Interactions.Approvals {
 		listed[view.ID] = true
 		if f.settled[view.ID] {
@@ -266,6 +267,14 @@ func (r *Runtime) projectInteractionStates(cv *viewmodel.Conversation, ctx *comp
 			view.Disabled = !connected || f.approval != nil || !slices.ContainsFunc(page.Runs, func(run protocol.ConversationRun) bool {
 				return run.Turn == approval.Turn && run.Status == "running"
 			})
+			if !across && !ctx.Readonly && !ctx.Activity.Unsynced && !view.Disabled {
+				if notice := r.approvalAdviceNotice(cv.ID, page, approval, locale); notice != "" {
+					if advice == nil {
+						advice = make(map[int]string)
+					}
+					advice[len(approvals)] = notice
+				}
+			}
 		}
 		if a := f.approval; a != nil && a.id == view.ID {
 			view.Busy, view.Again = a.busy, again(a)
@@ -273,6 +282,13 @@ func (r *Runtime) projectInteractionStates(cv *viewmodel.Conversation, ctx *comp
 		approvals = append(approvals, view)
 	}
 	f.listed = approvals
+	// Advice belongs to this frame only, not the saved card used for receipts.
+	if len(advice) != 0 {
+		approvals = slices.Clone(approvals)
+		for index, notice := range advice {
+			approvals[index].Notices = append(slices.Clone(approvals[index].Notices), notice)
+		}
+	}
 	if a := f.approval; a != nil && !listed[a.id] && a.retained {
 		receipt := a.receipt
 		receipt.Receipt, receipt.Busy, receipt.Again = true, a.busy, again(a)

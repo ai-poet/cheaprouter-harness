@@ -43,6 +43,7 @@ type Options struct {
 	Telemetry          *telemetry.Control
 	RequestObserver    func(model.RequestObservation)
 	FollowUps          bool
+	ApprovalAdvice     bool
 	// Working, when set, brackets every running turn.
 	Working func() func()
 	// StopCommands, when set, stops a session's background commands. The
@@ -90,6 +91,7 @@ type Runtime struct {
 	decisions         sync.Mutex
 	publication       sync.Mutex
 	afterTurnSessions map[protocol.SessionID]struct{} // guarded by publication
+	approvalAdvice    *approvalAdviser
 	statisticsMu      sync.Mutex
 	statistics        map[protocol.SessionID]bool
 	statisticsOwners  sync.WaitGroup
@@ -158,6 +160,7 @@ type execution struct {
 	failedInferenceRecord string
 	inferenceCause        error
 	suggestion            suggestionCandidate
+	approvalReviewer      approvalReviewer
 	exploreStreak         int
 	exploreReads          int
 }
@@ -173,7 +176,11 @@ func New(db *store.Handle, node protocol.NodeID, profile string, frames *feed.Hu
 		options.Model = model.New
 	}
 	ctx, cancel := context.WithCancel(model.WithRequestObserver(store.WithPluginAvailability(context.Background(), options.PluginAvailability), options.RequestObserver))
-	return &Runtime{followUps: options.FollowUps, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
+	r := &Runtime{followUps: options.FollowUps, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
+	if options.ApprovalAdvice {
+		r.approvalAdvice = &approvalAdviser{changed: make(chan struct{}), pending: make(map[approvalReviewKey]*approvalReview)}
+	}
+	return r
 }
 
 // Recover closes interrupted owners and holds every surviving queue. It never

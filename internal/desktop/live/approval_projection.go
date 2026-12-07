@@ -9,6 +9,51 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
+// SetApprovalAdvice installs the window's in-process Node source at composition
+// time, before any frame. Remote bindings never receive these callbacks.
+func (r *Runtime) SetApprovalAdvice(lookup func(protocol.SessionID, protocol.TurnID, protocol.ApprovalID) (decision, reason string), changed func() <-chan struct{}) {
+	r.approvalAdvice = lookup
+	if lookup == nil || changed == nil {
+		return
+	}
+	r.observe(func() {
+		signal := changed()
+		for {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-signal:
+				// Observe the next generation before waking the frame so
+				// a later change cannot fall between the redraw and rearm.
+				signal = changed()
+				r.wake()
+			}
+		}
+	})
+}
+
+func (r *Runtime) approvalAdviceNotice(conversation string, page protocol.ConversationPage, approval protocol.ConversationApproval, locale string) string {
+	// A discussion or parent may host another session's human controls, but
+	// that does not make it a surface for the other session's private advice.
+	if r.approvalAdvice == nil || page.Session != approval.Session || approval.Session.String() != conversation ||
+		approval.State != protocol.ConversationApprovalStatePending {
+		return ""
+	}
+	decision, reason := r.approvalAdvice(approval.Session, approval.Turn, approval.ID)
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return ""
+	}
+	switch decision {
+	case "approve":
+		return i18n.In(locale, "approval_advice_approve", "reason", reason)
+	case "deny":
+		return i18n.In(locale, "approval_advice_deny", "reason", reason)
+	default:
+		return ""
+	}
+}
+
 func projectApproval(approval protocol.ConversationApproval, call *protocol.ConversationPartToolCallPayload, locale string) composer.Approval {
 	view := composer.Approval{ID: approval.ID.String(), Remember: approval.CanRemember, Unrestricted: approval.Access != nil && *approval.Access == protocol.ProcessAccessUnrestricted}
 	if approval.Prefix != nil {

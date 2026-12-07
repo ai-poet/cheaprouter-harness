@@ -63,6 +63,9 @@ func (r *Runtime) approval(x *execution, call canonical.ToolRequest, tool *Tool)
 		r.RefreshCommitted((*x.inv.Session.Delegation).Session, x.inv.Run.Turn)
 	}
 	publication()
+	if cancelAdvice := r.startApprovalReview(x, value, call, tool); cancelAdvice != nil {
+		defer cancelAdvice()
+	}
 	expired, cancel := r.deadline(x.ctx, 300*time.Second)
 	defer cancel()
 	for value.State == protocol.ConversationApprovalStatePending {

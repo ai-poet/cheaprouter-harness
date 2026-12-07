@@ -167,6 +167,8 @@ turn_thinking: Мысли
 tool_failed: Не удалось выполнить инструмент
 approval_pending: Ожидается утверждение
 approval_discussion_source: 'Беседа: %{session} · Бот: %{bot}'
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: Копировано
 tool_copy: Копировать
 tool_rows_earlier: Показать предыдущие записи (%{count})

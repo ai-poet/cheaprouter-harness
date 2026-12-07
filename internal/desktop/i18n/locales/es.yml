@@ -167,6 +167,8 @@ turn_thinking: Pensamiento
 tool_failed: Falló la ejecución de la herramienta
 approval_pending: En espera de aprobación
 approval_discussion_source: 'Conversación: %{session} · Bot: %{bot}'
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: Copiado
 tool_copy: Copiar
 tool_rows_earlier: Mostrar %{count} elementos anteriores

@@ -167,6 +167,8 @@ turn_thinking: 正在思考
 tool_failed: 工具执行失败
 approval_pending: 等待审批
 approval_discussion_source: 会话：%{session} · Bot：%{bot}
+approval_advice_approve: AI 建议批准：%{reason}
+approval_advice_deny: AI 建议拒绝：%{reason}
 content_copied: 已复制
 tool_copy: 复制
 tool_rows_earlier: 显示更早的 %{count} 项

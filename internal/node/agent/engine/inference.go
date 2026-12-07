@@ -379,6 +379,9 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 				x.failedInferenceRecord, x.inferenceCause = record.ID, err
 				return r.save(x.ctx, x.inv.Session.ID, record)
 			}
+			if r.approvalAdvice != nil && x.inv.User.Local && !x.sessionRoute && !model.PluginBound(binding.Provider) {
+				x.approvalReviewer = approvalReviewer{binding, languageModel}
+			}
 			if r.followUps && !x.sessionRoute && x.inv.Session.Delegation == nil && x.inv.Assistant == nil &&
 				!x.inv.Run.Notice && !x.inv.Run.Silent && x.inv.Run.Module == "" && x.inv.Run.Continuation == nil {
 				x.suggestion = suggestionCandidate{}

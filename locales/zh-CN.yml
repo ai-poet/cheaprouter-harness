@@ -111,6 +111,8 @@ db_truncated: 结果已截断
 db_null: 'NULL'
 workspace_host: 主机信息
 approval_pending: 等待审批
+approval_advice_approve: "AI 建议批准：%{reason}"
+approval_advice_deny: "AI 建议拒绝：%{reason}"
 composer_priced_responses: 已计价响应
 tool_read_file: 读取文件
 tool_write_file: 写入文件

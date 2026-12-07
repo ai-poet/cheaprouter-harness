@@ -167,6 +167,8 @@ turn_thinking: Denken
 tool_failed: Werkzeugausführung fehlgeschlagen
 approval_pending: Warten auf Genehmigung
 approval_discussion_source: 'Unterhaltung: %{session} · Bot: %{bot}'
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: Kopiert
 tool_copy: Kopieren
 tool_rows_earlier: '%{count} frühere Einträge anzeigen'

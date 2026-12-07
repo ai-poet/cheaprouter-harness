@@ -150,6 +150,7 @@ type Runtime struct {
 	conversationPending       map[string]protocol.TurnID // the turn a fork or rewind in flight acts on
 	turnRetries               map[string]turnRetry
 	interactionFlows          map[string]*interactionFlow
+	approvalAdvice            func(protocol.SessionID, protocol.TurnID, protocol.ApprovalID) (decision, reason string)
 	conversationCreations     map[string]conversationCreation
 	detachedCreations         map[string]detachedConversationCreation // window-owned receipts awaiting their original execution Node
 	conversationCreating      map[string]bool
