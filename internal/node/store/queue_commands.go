@@ -586,7 +586,9 @@ func TakeGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) 
 	}
 	// One boundary takes a bounded batch, like background results; the rest
 	// stays addressed to the turn and joins at its next model step.
-	ids, err := pendingTurns(ctx, db, "SELECT p.turn FROM agent_pending p JOIN turns t ON t.id=p.turn WHERE p.recipient=?1 ORDER BY p.position,t.rowid LIMIT ?2", recipient.String(), backgroundBatch)
+	ids, err := pendingTurns(ctx, db, `SELECT p.turn FROM agent_pending p JOIN agent_runs a ON a.turn=p.turn JOIN turns t ON t.id=p.turn
+		WHERE p.recipient=?1 AND json_extract(a.body,'$.status')='queued'
+		ORDER BY p.position, t.rowid LIMIT ?2`, recipient.String(), backgroundBatch)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -305,14 +305,54 @@ func (r *Runtime) settleQueuedChildren() {
 }
 
 func (r *Runtime) foregroundStep(x *execution) (bool, error) {
+	for {
+		delivered, guidance, err := r.waitForeground(x, true)
+		if err != nil || delivered {
+			return delivered, err
+		}
+		if !guidance {
+			return false, nil
+		}
+		joined, err := r.guidance(x)
+		if err != nil {
+			return false, err
+		}
+		if joined {
+			x.foregroundSteered = true
+			return true, nil
+		}
+		// Distinguish a withdrawn/already-consumed guidance race (where
+		// PendingGuidance is now false and future guidance must still wake
+		// waitForeground) from an unconsumable pending row (where re-entering
+		// with acceptGuidance=true would spin).
+		var stillPending bool
+		if err := r.db.Read(x.ctx, func(db *sql.Conn) error {
+			var err error
+			stillPending, err = store.PendingGuidance(x.ctx, db, x.inv.Run.Turn)
+			return err
+		}); err != nil {
+			return false, err
+		}
+		if !stillPending {
+			continue
+		}
+		delivered, _, err = r.waitForeground(x, false)
+		return delivered, err
+	}
+}
+
+// waitForeground delivers the next settled foreground child. With
+// acceptGuidance=true it yields early when pending guidance is waiting so the
+// parent turn can consume it before collecting more children.
+func (r *Runtime) waitForeground(x *execution, acceptGuidance bool) (bool, bool, error) {
 	if x.foregroundSteered {
-		return false, nil
+		return false, false, nil
 	}
 	r.mu.Lock()
 	children := slices.Clone(x.foreground)
 	r.mu.Unlock()
 	if len(children) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	var release []protocol.TurnID
 	for _, child := range children {
@@ -338,24 +378,25 @@ func (r *Runtime) foregroundStep(x *execution) (bool, error) {
 		}
 		unlock()
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		r.Wake()
 	}
 	for {
 		changed := r.activitySignal()
-		var guidance bool
-		err := r.db.Read(x.ctx, func(db *sql.Conn) error {
-			var err error
-			guidance, err = store.PendingGuidance(x.ctx, db, x.inv.Run.Turn)
-			return err
-		})
-		if err != nil {
-			return false, err
-		}
-		if guidance {
-			// The loop continues so the guidance joins before the next request.
-			return true, nil
+		if acceptGuidance {
+			var guidance bool
+			err := r.db.Read(x.ctx, func(db *sql.Conn) error {
+				var err error
+				guidance, err = store.PendingGuidance(x.ctx, db, x.inv.Run.Turn)
+				return err
+			})
+			if err != nil {
+				return false, false, err
+			}
+			if guidance {
+				return false, true, nil
+			}
 		}
 		pending := false
 		for _, child := range children {
@@ -374,23 +415,23 @@ func (r *Runtime) foregroundStep(x *execution) (bool, error) {
 			})
 			unlock()
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			if childPending(state.Run) {
 				pending = true
 				continue
 			}
 			if err := r.deliverForeground(x, state); err != nil {
-				return false, err
+				return false, false, err
 			}
-			return true, nil
+			return true, false, nil
 		}
 		if !pending {
-			return false, nil
+			return false, false, nil
 		}
 		select {
 		case <-x.ctx.Done():
-			return false, x.ctx.Err()
+			return false, false, x.ctx.Err()
 		case <-changed:
 		}
 	}
