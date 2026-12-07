@@ -408,8 +408,14 @@ func childTurnLimitReached(ctx context.Context, db *sql.Conn, turn protocol.Turn
 
 func PendingGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) (bool, error) {
 	var pending bool
-	err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_pending p JOIN agent_runs a ON a.turn=p.turn WHERE p.recipient=?1 AND json_extract(a.body,'$.status')='queued')", recipient.String()).Scan(&pending)
-	return pending, err
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_pending p JOIN agent_runs a ON a.turn=p.turn WHERE p.recipient=?1 AND json_extract(a.body,'$.status')='queued')", recipient.String()).Scan(&pending); err != nil || !pending {
+		return false, err
+	}
+	target, err := ReadAgentRun(ctx, db, recipient)
+	if err != nil {
+		return false, err
+	}
+	return target.Status == protocol.ConversationStatusRunning, nil
 }
 
 // GuideChild guides or resumes a child of the parent turn. identity is the
