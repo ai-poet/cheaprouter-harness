@@ -518,6 +518,173 @@ func TestUpdateBackupBeforeApply(t *testing.T) {
 	})
 }
 
+func TestStartupReconcilesExtraColumnsAndChangedIndexes(t *testing.T) {
+	t.Parallel()
+	t.Run("extra compatible columns preserved", func(t *testing.T) {
+		t.Parallel()
+		profile, node, original := schemaFixture(t)
+		schemaExecute(t, original.Node, "ALTER TABLE dispatch_jobs ADD COLUMN future_flag INTEGER NOT NULL DEFAULT 0")
+		schemaExecute(t, original.Node, "ALTER TABLE dispatch_jobs ADD COLUMN future_note TEXT")
+		if err := original.Close(); err != nil {
+			t.Fatal(err)
+		}
+		current := reopenSchemaFixture(t, profile, node)
+		if got := schemaInteger(t, current.Node, "SELECT count(*) FROM pragma_table_info('dispatch_jobs') WHERE name IN ('future_flag','future_note')"); got != 2 {
+			t.Fatalf("extra compatible columns were not preserved: got %d, want 2", got)
+		}
+		if backups, err := filepath.Glob(filepath.Join(profile, "storage", "backups", "*")); err != nil || len(backups) != 0 {
+			t.Fatalf("compatible extra columns created unexpected backups: %v, %v", backups, err)
+		}
+	})
+	t.Run("extra non-default not-null column dropped", func(t *testing.T) {
+		t.Parallel()
+		profile, node, original := schemaFixture(t)
+		schemaExecute(t, original.Node, "ALTER TABLE dispatch_jobs ADD COLUMN legacy_required TEXT NOT NULL")
+		if err := original.Close(); err != nil {
+			t.Fatal(err)
+		}
+		current := reopenSchemaFixture(t, profile, node)
+		if got := schemaInteger(t, current.Node, "SELECT count(*) FROM pragma_table_info('dispatch_jobs') WHERE name='legacy_required'"); got != 0 {
+			t.Fatalf("incompatible extra column was not dropped: got %d, want 0", got)
+		}
+		if backups, err := filepath.Glob(filepath.Join(profile, "storage", "backups", "node-before-upgrade-*")); err != nil || len(backups) != 1 {
+			t.Fatalf("expected 1 pre-upgrade backup, got %v, %v", backups, err)
+		}
+	})
+	t.Run("changed index rebuilt", func(t *testing.T) {
+		t.Parallel()
+		profile, node, original := schemaFixture(t)
+		schemaExecute(t, original.Node, "DROP INDEX dispatch_jobs_status; CREATE INDEX dispatch_jobs_status ON dispatch_jobs(package,status)")
+		if err := original.Close(); err != nil {
+			t.Fatal(err)
+		}
+		current := reopenSchemaFixture(t, profile, node)
+		var sqlText string
+		if err := current.Node.Read(t.Context(), func(db *sql.Conn) error {
+			return db.QueryRowContext(t.Context(), "SELECT sql FROM sqlite_schema WHERE type='index' AND name='dispatch_jobs_status'").Scan(&sqlText)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(sqlText), "package") {
+			t.Fatalf("changed index was not rebuilt: %q", sqlText)
+		}
+		if backups, err := filepath.Glob(filepath.Join(profile, "storage", "backups", "node-before-upgrade-*")); err != nil || len(backups) != 1 {
+			t.Fatalf("expected 1 pre-upgrade backup, got %v, %v", backups, err)
+		}
+	})
+}
+
+func TestStartupRebuildsChangedTablesAndRecoversKnowledge(t *testing.T) {
+	t.Parallel()
+	t.Run("changed column definition rebuilt preserving rows", func(t *testing.T) {
+		t.Parallel()
+		profile, node, original := schemaFixture(t)
+		ex, err := original.Node.Exclusive(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ex.Connection().ExecContext(t.Context(), `
+			PRAGMA foreign_keys=OFF;
+			DROP TABLE identity_memberships;
+			CREATE TABLE identity_memberships (
+				device BLOB PRIMARY KEY CHECK(length(device)=32),
+				user TEXT NOT NULL REFERENCES users(id),
+				sponsor BLOB NOT NULL CHECK(length(sponsor)=32),
+				generation INTEGER NOT NULL CHECK(generation>0),
+				active INTEGER
+			);
+			INSERT INTO identity_memberships(device,user,sponsor,generation,active)
+			VALUES(zeroblob(32),(SELECT id FROM users LIMIT 1),zeroblob(32),1,NULL);
+			PRAGMA foreign_keys=ON;
+		`)
+		ex.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := original.Close(); err != nil {
+			t.Fatal(err)
+		}
+		current := reopenSchemaFixture(t, profile, node)
+		var generation, active int64
+		if err := current.Node.Read(t.Context(), func(db *sql.Conn) error {
+			return db.QueryRowContext(t.Context(), "SELECT generation, active FROM identity_memberships WHERE device=zeroblob(32)").Scan(&generation, &active)
+		}); err != nil {
+			t.Fatalf("rebuilt identity_memberships row missing: %v", err)
+		}
+		if generation != 1 || active != 0 {
+			t.Fatalf("rebuilt row = (%d, %d), want (1, 0)", generation, active)
+		}
+		if backups, err := filepath.Glob(filepath.Join(profile, "storage", "backups", "node-before-upgrade-*")); err != nil || len(backups) != 1 {
+			t.Fatalf("expected 1 pre-upgrade backup, got %v, %v", backups, err)
+		}
+	})
+	t.Run("changed table constraints rebuilt preserving rows", func(t *testing.T) {
+		t.Parallel()
+		profile, node, original := schemaFixture(t)
+		ex, err := original.Node.Exclusive(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ex.Connection().ExecContext(t.Context(), `
+			PRAGMA foreign_keys=OFF;
+			DROP TABLE identity_memberships;
+			CREATE TABLE identity_memberships (
+				device BLOB PRIMARY KEY,
+				user TEXT NOT NULL REFERENCES users(id),
+				sponsor BLOB NOT NULL,
+				generation INTEGER NOT NULL,
+				active INTEGER NOT NULL
+			);
+			INSERT INTO identity_memberships(device,user,sponsor,generation,active)
+			VALUES(zeroblob(32),(SELECT id FROM users LIMIT 1),zeroblob(32),2,1);
+			PRAGMA foreign_keys=ON;
+		`)
+		ex.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := original.Close(); err != nil {
+			t.Fatal(err)
+		}
+		current := reopenSchemaFixture(t, profile, node)
+		if got := schemaInteger(t, current.Node, "SELECT generation FROM identity_memberships WHERE device=zeroblob(32)"); got != 2 {
+			t.Fatalf("rebuilt identity_memberships row generation = %d, want 2", got)
+		}
+	})
+	t.Run("corrupt or mismatched derived knowledge index auto-rebuilds", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range []string{"garbage", "bad_version"} {
+			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
+				profile, node, original := schemaFixture(t)
+				if mode == "bad_version" {
+					schemaExecute(t, original.Knowledge, "UPDATE metadata SET version=99")
+				}
+				if err := original.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if mode == "garbage" {
+					if err := os.WriteFile(filepath.Join(profile, "storage", "knowledge.turso"), []byte("corrupt-knowledge-index"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				reopened, err := Open(t.Context(), profile, node)
+				if err != nil {
+					t.Fatalf("Open failed with damaged knowledge index (%s): %v", mode, err)
+				}
+				defer reopened.Close()
+				if got := schemaInteger(t, reopened.Knowledge, "SELECT version FROM metadata WHERE singleton=1"); got != 1 {
+					t.Fatalf("recovered knowledge version = %d, want 1", got)
+				}
+				archived, err := filepath.Glob(filepath.Join(profile, "storage", "backups", "knowledge-recovered-*", "knowledge.turso"))
+				if err != nil || len(archived) != 1 {
+					t.Fatalf("expected 1 archived knowledge.turso, got %v, %v", archived, err)
+				}
+			})
+		}
+	})
+}
+
 func readOnlySchemaInteger(t *testing.T, path, query string) int64 {
 	t.Helper()
 	connector, err := turso.Connector(path, true)
