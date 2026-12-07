@@ -218,14 +218,22 @@ func (r *Runtime) delegationRoster(x *execution, state store.AgentState) string 
 		return ""
 	}
 	text := r.roleRoster(x)
+	spawn := findTool(x.tools, "spawn_agent")
+	if spawn != nil && spawn.Delegation && x.inv.Turn.Config.Mode != protocol.WorkModeFlagship &&
+		modelSupportsTools(x.inv.Provider, x.inv.Turn.Config.Model) {
+		text += "\nHandle single lookups, small edits and tightly coupled work yourself unless the user or team explicitly requests delegation. " +
+			"For larger tasks, use spawn_agent for a bounded, independent read-only research or analysis slice when that saves work. " +
+			"Do not use scale-based delegation for shell commands, MCP or arbitrary plugin actions, or project writes. " +
+			"Choose a matching role by its exact key and follow team instructions, including any restriction on unnamed workers. " +
+			"Keep dependent steps and integration yourself; review the result before reporting it."
+	}
 	if list := findTool(x.tools, "list_subagents"); list != nil {
 		text += "\nBefore reusing earlier delegated work, inspect list_subagents for exact IDs and status. Only continue a child when the user is continuing the same unfinished task and prior calls, receipts or other reliable evidence match its original scope. A title alone is not evidence. Reuse matching completed results as recorded; if needed, collect the result with wait_agent using the exact session and turn. Do not reopen running, queued or stopping work. Never resume a cancelled or separately stopped child without an explicit request to resume that child. Require the same request if an interruption could have been a deliberate stop; a missing stop reason is not proof otherwise."
 		if list.Deferred && !slices.Contains(state.LoadedTools, "list_subagents") {
 			text += "\nLoad it with tool_search using select:list_subagents."
 		}
 	}
-	tool := findTool(x.tools, "spawn_agent")
-	if tool != nil && tool.Deferred && !slices.Contains(state.LoadedTools, "spawn_agent") {
+	if spawn != nil && spawn.Deferred && !slices.Contains(state.LoadedTools, "spawn_agent") {
 		return text + "\nLoad spawn_agent with tool_search to delegate."
 	}
 	if x.childBudget >= uint64(^uint32(0)) {
