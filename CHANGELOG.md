@@ -3,6 +3,76 @@
 Release entries supply the corresponding GitHub Release notes. A version is
 released only after its entry is here.
 
+## [0.5.7](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.7) — 2026-12-07
+
+新增 Bot 与团队：创建带人设、私有记忆和笔记本的 Bot，把角色编成团队，在项目目录中群聊、跨会话审批并直接派发任务；项目任务板和 Market Bot 目录一并上线。编辑器新增「单模型 / 团队」执行模式，新对话默认单模型，切换时保留各自的模型选择。另含上游的请求分类、重试与数据保护修复。
+
+Adds Bots and teams: create Bots with personas, private memory and notebooks, and group roles into teams for directory discussions, cross-session approvals and direct dispatch; project task boards and the Market Bot catalog ship alongside. The composer adds a single-model / team execution mode, new conversations default to single model, and each mode keeps its model choice. This release also includes upstream request classification, retry and data-protection fixes.
+
+### 新增 / Added
+
+- Bot 与团队：Bot 名册、模板与头像，私有记忆与笔记本编辑；团队设置、组长与小队派发；Bot 和团队可在项目目录中发起群聊并跨会话审批
+
+  Bots and teams: a Bot roster with templates and portraits, private memory and notebook editing; team settings, leads and squad dispatch; Bots and teams start directory discussions with cross-session approvals
+
+- 编辑器中的 Bot / 团队卡片可直接派发；本地项目任务板可按项目创建任务并派发给 Bot 或团队
+
+  Composer Bot and team cards dispatch directly, and local project task boards create tasks per project and dispatch them to a Bot or team
+
+- Market 新增 Bot 目录，可浏览、安装与卸载 Bot 包
+
+  Market adds a Bot catalog to browse, install and remove Bot packages
+
+- 编辑器执行模式可在「单模型 / 团队」间切换；团队列表显示成员数与组长，新对话默认单模型，切回单模型时恢复上次选择，切换期间保留团队草稿
+
+  The composer switches between single-model and team execution; the team list shows member count and lead, new conversations default to single model, switching back restores the last single-model choice, and team drafts survive the switch
+
+- 轮次完成后可获取后续建议；会话欢迎页显示可配置的固定启动语
+
+  Follow-up suggestions after a turn, and configurable pinned starters on the conversation welcome page
+
+- 原生 Node 模块契约与项目任务、模块审批协议，Bot 名册提供可选的模块探针
+
+  A native Node module contract with project-task and module-approval protocols, and an opt-in module probe for the Bot roster
+
+### 改进 / Improved
+
+- 内置模型目录刷新到最新元数据；未设置头像的名册显示首字母，停用模型的重试行不再播放动画
+
+  The bundled model catalog refreshed with the latest metadata; roster entries without portraits show initials, and inactive model retry rows stop animating
+
+- 模型请求：按供应商诊断分类失败，上游 HTTP 503 限流单独归类，仅心跳的 503 重放计为卡顿，重试等待耗尽时给出明确结果
+
+  Model requests: failures classify from provider diagnostics, upstream HTTP 503 throttling gets its own class, heartbeat-only 503 replays count as stalls, and exhausted retry waits report a definite outcome
+
+- Link：连接观察重试退避，产品版本改为原子读写；无法引导当前轮的发送改为排队
+
+  Link: connection observation retries back off, the product version is read and written atomically, and sends that cannot guide the current turn queue instead
+
+### 修复 / Fixed
+
+- 视觉能力按目录别名解析，Gemini 工具请求规范化；被拒绝的压缩摘要归为无效响应，流内供应商拒绝访问单独分类
+
+  Vision capability resolves through catalog aliases and Gemini tool requests are normalized; rejected compaction summaries classify as invalid responses, and in-stream provider access refusals get a separate class
+
+- 返回格式异常时静默重发一次请求；子任务达到步数上限时仍报告部分交接
+
+  A malformed response is resent quietly once; a child reaching its step limit still reports its partial handoff
+
+- 数据保护：绑定的命令输出在发布与保留前脱敏，连接器密钥只向直接本地所有者显示，Node 设置项目根时限制作业区路径，活动预览排除隐藏上下文
+
+  Data protection: bound command output is redacted before publishing or retention, connector secrets are shown only to the direct local owner, a Node-set project root confines workspace paths, and activity previews exclude hidden context
+
+- 会话：打开不可用会话时使用 node 作用域的草稿，历史回复文件在生成它的工作树中解析，通知轮不可编辑，同类通知只提示一次；过期的 ACP 会话不再恢复，HTTP 重发与订阅游标相互隔离
+
+  Sessions: an unavailable session opens a node-scoped draft, historical reply files resolve in the worktree that produced them, notice turns cannot be edited and same-kind notices report once; stale ACP sessions no longer resume, and HTTP resends and subscription cursors are isolated
+
+### 说明 / Notes
+
+- 移动端 App 本版无变化
+
+  The mobile app is unchanged in this release
+
 ## [0.5.6](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.6) — 2026-12-02
 
 账号余额与套餐现在会在打开账号弹层、充值或兑换后自动刷新；更新内置模型目录，并同步上游 0.3.1–0.3.3 的 Windows 配置目录锁加固。
