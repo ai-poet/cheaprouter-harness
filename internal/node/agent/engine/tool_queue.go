@@ -45,6 +45,9 @@ func parallelToolAccess(tool *Tool, call canonical.ToolRequest) toolAccess {
 // Reads can overlap. Writes on the same file run in request order with both
 // reads and writes. Admission stays on the caller goroutine.
 func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit func(int) error, execute, complete func(int)) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if len(access) == 1 {
 		if err := admit(start); err != nil {
 			return err
@@ -60,6 +63,8 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 	var ready []int
 	readers := make(map[string][]int)
 	var commands []int
+	var files []int
+	afterCommand := false
 	after := func(i, prev int) {
 		next[prev] = append(next[prev], i)
 		pending[i]++
@@ -69,9 +74,16 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 		// file reads/writes in the same batch wait for preceding commands to
 		// finish before preparing, while independent commands still overlap.
 		if !call.command {
+			if afterCommand {
+				// These operations already depend on all earlier commands.
+				// Future commands only need to wait for this new file cohort.
+				files = files[:0]
+				afterCommand = false
+			}
 			for _, cmd := range commands {
 				after(i, cmd)
 			}
+			files = append(files, i)
 		}
 		for _, file := range call.paths {
 			if prev, ok := last[file]; ok && prev != i {
@@ -88,7 +100,11 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 			last[file] = i
 		}
 		if call.command {
+			for _, file := range files {
+				after(i, file)
+			}
 			commands = append(commands, i)
+			afterCommand = true
 		}
 		if pending[i] == 0 {
 			ready = append(ready, i)
@@ -124,5 +140,8 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 			}
 		}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return ctx.Err()
 }

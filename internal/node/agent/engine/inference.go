@@ -176,6 +176,32 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	for emptyAttempt := 0; emptyAttempt <= 3; emptyAttempt++ {
 		out := newOutput()
 		var streamErr error
+		var speakerBlocks map[string]*speakerText
+		var speakerOrder []string
+		if x.inv.Run.Speaker != nil {
+			speakerBlocks = make(map[string]*speakerText)
+		}
+		receive := func(part fantasy.StreamPart) error {
+			if e := out.receive(part); e != nil {
+				return e
+			}
+			if (part.Type == fantasy.StreamPartTypeTextDelta || part.Type == fantasy.StreamPartTypeReasoningDelta) && part.Delta != "" {
+				kind := "text"
+				if part.Type == fantasy.StreamPartTypeReasoningDelta {
+					kind = "thinking"
+				}
+				return r.feed.Delta(x.inv.Session.ID, protocol.ConversationDraft{ID: out.record.ID, Turn: x.inv.Run.Turn, Author: "assistant", Parts: []protocol.ConversationPart{{Kind: kind, Data: part.Delta}}})
+			}
+			return nil
+		}
+		flushSpeaker := func(id string) error {
+			if filter := speakerBlocks[id]; filter != nil {
+				if tail := filter.flush(); tail != "" {
+					return receive(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: id, Delta: tail})
+				}
+			}
+			return nil
+		}
 		var attempts []model.Attempt
 		metric := r.telemetry.Capture()
 		visibleRetryStart := false
@@ -214,19 +240,34 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 					return true
 				}
 			}
-			if e := out.receive(part); e != nil {
-				streamErr = e
-				return false
-			}
-			if (part.Type == fantasy.StreamPartTypeTextDelta || part.Type == fantasy.StreamPartTypeReasoningDelta) && part.Delta != "" {
-				kind := "text"
-				if part.Type == fantasy.StreamPartTypeReasoningDelta {
-					kind = "thinking"
+			if speakerBlocks != nil {
+				switch part.Type {
+				case fantasy.StreamPartTypeTextDelta:
+					filter := speakerBlocks[part.ID]
+					if filter == nil {
+						filter = &speakerText{}
+						speakerBlocks[part.ID] = filter
+						speakerOrder = append(speakerOrder, part.ID)
+					}
+					part.Delta = filter.push(part.Delta)
+				case fantasy.StreamPartTypeTextEnd:
+					if streamErr = flushSpeaker(part.ID); streamErr != nil {
+						return false
+					}
 				}
-				streamErr = r.feed.Delta(x.inv.Session.ID, protocol.ConversationDraft{ID: out.record.ID, Turn: x.inv.Run.Turn, Author: "assistant", Parts: []protocol.ConversationPart{{Kind: kind, Data: part.Delta}}})
 			}
+			streamErr = receive(part)
 			return streamErr == nil
-		}, func() { out = newOutput() })
+		}, func() {
+			out = newOutput()
+			clear(speakerBlocks)
+			speakerOrder = speakerOrder[:0]
+		})
+		for _, id := range speakerOrder {
+			if streamErr == nil {
+				streamErr = flushSpeaker(id)
+			}
+		}
 		if streamErr != nil {
 			err = streamErr
 		}
