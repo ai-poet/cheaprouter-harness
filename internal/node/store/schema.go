@@ -341,6 +341,9 @@ func (definition currentSchema) initialize(ctx context.Context, connection *sql.
 	if err := RetireImportedPeerRoutes(ctx, connection); err != nil {
 		return err
 	}
+	if err := pruneIncompatiblePlugins(ctx, connection); err != nil {
+		return err
+	}
 	validate := validateStored
 	if definition.state == schemaCurrent {
 		validate = validateStartup
