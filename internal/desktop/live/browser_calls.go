@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
@@ -39,6 +40,7 @@ type browserPlan struct {
 	result *protocol.BrowserResult
 	tab    *browserTab
 	view   *mygo.WebView
+	opened bool
 }
 
 func browserFailure(code protocol.ErrorCode, message string) protocol.BrowserResult {
@@ -145,7 +147,30 @@ func (r *Runtime) executeBrowserCall(ctx context.Context, owner *Runtime, call p
 			return browserEnded(ctx)
 		}
 	}
+	dropOpened := func(onlyIfBackground bool) {
+		if !plan.opened || plan.tab == nil {
+			return
+		}
+		tab := plan.tab
+		drop := func() {
+			if onlyIfBackground && !tab.background {
+				return
+			}
+			r.dropBrowserTab(tab.id)
+		}
+		if ctx.Err() == nil {
+			if _, ran := browserMain(ctx, func() struct{} {
+				drop()
+				r.wake()
+				return struct{}{}
+			}); ran {
+				return
+			}
+		}
+		r.enqueue(func(*ui.Context) { drop() })
+	}
 	if failure := browserLoaded(ctx, plan, deadline); failure != nil {
+		dropOpened(false)
 		return *failure
 	}
 	for request.Action == "wait" {
@@ -166,10 +191,34 @@ func (r *Runtime) executeBrowserCall(ctx context.Context, owner *Runtime, call p
 	read, _ := json.Marshal(map[string]string{"action": "read", "snapshot": protocol.NewRequestID().String()})
 	value, failure := browserEvaluate(ctx, plan.view, read)
 	if failure != nil {
+		dropOpened(true)
 		return *failure
 	}
 	value["tab"] = plan.tab.id
+	if plan.opened {
+		value["opened"] = true
+	}
 	return browserValue(value)
+}
+
+func (r *Runtime) dropBrowserTab(tabID uint64) {
+	state := r.browser
+	if state == nil {
+		return
+	}
+	id := strconv.FormatUint(tabID, 10)
+	if tab := state.tabs[id]; tab != nil {
+		tab.endPick()
+		if tab.view != nil && !tab.view.IsDestroyed() {
+			tab.view.Destroy()
+		}
+		delete(state.tabs, id)
+	}
+	open := panel.Tab{Kind: panel.Browser, ID: id}
+	if !slices.Contains(r.App.Panel.Tabs, open) {
+		r.App.DropPanelTab(open)
+	}
+	r.App.Panel.Close(open)
 }
 
 // planBrowserCall addresses the stable tab IDs of one session's tabs. Main
@@ -229,12 +278,18 @@ func (r *Runtime) planBrowserCall(node protocol.NodeID, session string, request 
 	if (request.Action == "navigate" || request.Action == "open") && !browserAddress(request.URL) {
 		return settled(browserFailure(protocol.ErrorCodeInvalidRequest, "browser URL must use HTTP or HTTPS without embedded credentials"))
 	}
+	opened := false
 	if request.Action == "open" {
 		tab := add(!request.Background)
 		request.Action, request.Tab = "navigate", &tab.id
+		opened = true
 	}
 	if len(tabs) == 0 {
+		if request.Action == "close" {
+			return settled(browserFailure(protocol.ErrorCodeNotFound, "browser tab is closed"))
+		}
 		add(false)
+		opened = true
 	}
 	// Without a tab named, the one the session's own panel shows.
 	target := tabs[0]
@@ -259,22 +314,16 @@ func (r *Runtime) planBrowserCall(node protocol.NodeID, session string, request 
 	loaded := target.view != nil && !target.view.IsDestroyed()
 	switch {
 	case request.Action == "close":
-		if loaded {
-			target.view.Destroy()
-		}
-		id := strconv.FormatUint(target.id, 10)
-		delete(state.tabs, id)
-		if !selected {
-			r.App.DropPanelTab(panel.Tab{Kind: panel.Browser, ID: id})
-		}
-		r.App.Panel.Close(panel.Tab{Kind: panel.Browser, ID: id})
+		r.dropBrowserTab(target.id)
 		return settled(browserValue(map[string]any{"closed": target.id}))
 	case request.Action == "focus" && target.url == "":
+		target.background = false
 		r.browserReveal(target)
 		return settled(browserValue(map[string]any{"tab": target.id, "url": ""}))
 	case request.Action != "navigate" && target.url == "":
 		return settled(browserFailure(protocol.ErrorCodeNotFound, "browser tab is empty; navigate to a URL before reading or interacting"))
 	case request.Action == "focus":
+		target.background = false
 		r.browserReveal(target)
 	}
 	address := target.url
@@ -286,13 +335,16 @@ func (r *Runtime) planBrowserCall(node protocol.NodeID, session string, request 
 	}
 	if !loaded {
 		if err := r.browserLoad(target, address); err != nil {
+			if opened {
+				r.dropBrowserTab(target.id)
+			}
 			return settled(browserUnavailable())
 		}
 	}
 	if request.Action == "wait" && request.TimeoutMs == 0 {
 		return settled(browserFailure(protocol.ErrorCodeInvalidRequest, "browser wait timeout must be positive"))
 	}
-	return browserPlan{tab: target, view: target.view}
+	return browserPlan{tab: target, view: target.view, opened: opened}
 }
 
 // browserLoaded waits until the tab finishes loading or reports a failure.

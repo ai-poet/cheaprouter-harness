@@ -917,7 +917,7 @@ func TestAgentManagementTools(t *testing.T) {
 		// The tool belongs to the browser package, as every bound browser
 		// tool does: each call checks that its package is still enabled.
 		owner := plugins.PackageReference(commandFixture(t, node, protocol.Command{Kind: "read_plugin", Data: protocol.CommandReadPluginPayload{Name: "browser"}}).Data.(protocol.PluginInfo))
-		tool := node.browserTool(inv, owner, "capture", browserReadOperation, schema)
+		tool := node.browserTool(inv, owner, "capture", browserReadOperation, schema, nil)
 		if tool.Approval || !tool.ReadOnly {
 			t.Fatalf("capture tool is not a read: %+v", tool)
 		}

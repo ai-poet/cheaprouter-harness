@@ -50,6 +50,7 @@ func (node *Node) browserTools(ctx context.Context, inv *store.AgentInvocation) 
 	if err := json.Unmarshal(browserToolSchema, &schema); err != nil {
 		return nil, err
 	}
+	tracker := &browserBackgroundTracker{}
 	var tools []engine.Tool
 	for _, info := range infos {
 		if info.Extension == nil || info.Extension.Host == nil {
@@ -64,13 +65,13 @@ func (node *Node) browserTools(ctx context.Context, inv *store.AgentInvocation) 
 				continue
 			}
 			name := plugins.ToolAlias(info.Summary.Name, declaration.Name)
-			tools = append(tools, node.browserTool(inv, plugins.PackageReference(info), name, operation, schema))
+			tools = append(tools, node.browserTool(inv, plugins.PackageReference(info), name, operation, schema, tracker))
 		}
 	}
 	return tools, nil
 }
 
-func (node *Node) browserTool(inv *store.AgentInvocation, owner protocol.PluginReference, name string, operation protocol.ToolOperation, schema map[string]any) engine.Tool {
+func (node *Node) browserTool(inv *store.AgentInvocation, owner protocol.PluginReference, name string, operation protocol.ToolOperation, schema map[string]any, tracker *browserBackgroundTracker) engine.Tool {
 	readOnly := operation == browserReadOperation
 	var mu sync.Mutex
 	calls := map[string]*protocol.Request{}
@@ -150,7 +151,16 @@ func (node *Node) browserTool(inv *store.AgentInvocation, owner protocol.PluginR
 		if err != nil {
 			return workspaceToolFault(err)
 		}
+		if tracker != nil {
+			tracker.record(current.Command.Data.(*protocol.CommandUseBrowserPayload).Action, output.Data)
+		}
 		return engine.ToolResult{Value: map[string]any{"kind": output.Kind, "data": output.Data}}
+	}
+	if tracker != nil {
+		tool.Close = func() error {
+			tracker.cleanup(node.ctx, &node.browsers, inv.Caller, inv.Session.ID)
+			return nil
+		}
 	}
 	return tool
 }
