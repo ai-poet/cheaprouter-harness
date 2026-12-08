@@ -236,6 +236,10 @@ func rejectCommand(span *logging.Span, kind string, fault *protocol.Fault, aband
 		// History pagination checks ExpectedRevision and the client refreshes on conflict.
 		expected = true
 	}
+	if (kind == "set_session_team" || kind == "set_session_config" || kind == "set_session_member_model") && fault.Code == protocol.ErrorCodeRevisionConflict {
+		// Optimistic-concurrency composer saves check ExpectedRevision and retry/refresh on conflict.
+		expected = true
+	}
 	if fault.Code == protocol.ErrorCodeNotConfigured && fault.Details == nil && (kind == "inspect_git" || kind == "list_worktrees") {
 		// The native Git service reports a missing executable without a configuration reason.
 		expected = true

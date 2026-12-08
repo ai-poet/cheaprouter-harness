@@ -85,7 +85,7 @@ func TestConfigurationRefusalLogging(t *testing.T) {
 	if severity != slog.LevelError {
 		t.Fatal("system diagnostic was downgraded")
 	}
-	for _, kind := range []string{"read_turn", "read_conversation_run"} {
+	for _, kind := range []string{"read_turn", "read_conversation_run", "set_session_team", "set_session_config", "set_session_member_model"} {
 		conflict := &protocol.Fault{Code: protocol.ErrorCodeRevisionConflict, Message: "history revision changed"}
 		rejectCommand(logging.NewSpan("command"), kind, conflict, false)
 		if severity != slog.LevelWarn {
