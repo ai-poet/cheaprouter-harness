@@ -193,7 +193,7 @@ func (r *Runtime) draftCreationCommand(cv *viewmodel.Conversation, comp *compose
 		return protocol.Command{}, err
 	}
 	var project *protocol.ProjectID
-	if comp.Project != "" {
+	if config.Resource == nil && comp.Project != "" {
 		id, err := protocol.ParseProjectID(comp.Project)
 		if err != nil {
 			return protocol.Command{}, err
