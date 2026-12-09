@@ -138,9 +138,9 @@ type ProjectTaskWork struct {
 }
 
 type ProjectTaskOwnerChoice struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Revision uint64 `json:"revision"`
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Revision uint64 `json:"revision,omitempty"`
 }
 
 type ProjectTaskBoardView struct {
