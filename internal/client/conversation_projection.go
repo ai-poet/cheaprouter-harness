@@ -5,9 +5,12 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync/atomic"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
+
+var nextConversationStatsVersion atomic.Uint64
 
 // ConversationProjection retains one session's loaded canonical range.
 type ConversationProjection struct {
@@ -18,6 +21,7 @@ type ConversationProjection struct {
 	recovering     bool
 	liveStart      *uint64
 	artifactCursor uint64
+	statsVersion   uint64
 	statisticsErr  error
 	hidden         map[string]bool
 	revealed       map[string]protocol.ConversationEntry
@@ -123,6 +127,7 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 		p.recovering = false
 		p.liveStart = nil
 		p.artifactCursor++
+		p.statsVersion = nextConversationStatsVersion.Add(1)
 		p.statisticsErr = nil
 		p.hidden = map[string]bool{}
 		p.revealed = map[string]protocol.ConversationEntry{}
@@ -345,6 +350,7 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 			return Ignored, e
 		}
 		v.Statistics = &x
+		p.statsVersion = nextConversationStatsVersion.Add(1)
 		p.statisticsErr = nil
 	case "statistics_failed":
 		x, e := payload[protocol.Fault](f.Change.Data)
@@ -352,6 +358,7 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 			return Ignored, e
 		}
 		v.Statistics = nil
+		p.statsVersion = nextConversationStatsVersion.Add(1)
 		p.statisticsErr = &x
 	case "artifact":
 		x, e := payload[protocol.ArtifactSummary](f.Change.Data)

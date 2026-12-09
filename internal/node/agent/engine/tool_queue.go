@@ -11,10 +11,11 @@ import (
 const maxConcurrentTools = 8
 
 type toolAccess struct {
-	parallel bool
-	read     bool
-	command  bool
-	paths    []string
+	parallel      bool
+	read          bool
+	workspaceRead bool
+	command       bool
+	paths         []string
 }
 
 func parallelToolAccess(tool *Tool, call canonical.ToolRequest) toolAccess {
@@ -31,7 +32,7 @@ func parallelToolAccess(tool *Tool, call canonical.ToolRequest) toolAccess {
 	}
 	switch op {
 	case protocol.ToolOperationFindFiles, protocol.ToolOperationListDirectory, protocol.ToolOperationSearchFiles:
-		return toolAccess{parallel: tool.ReadOnly}
+		return toolAccess{parallel: tool.ReadOnly, workspaceRead: true}
 	case protocol.ToolOperationRunCommand:
 		var args struct {
 			Background bool `json:"background"`
@@ -62,6 +63,7 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 	next := make([][]int, len(access))
 	var ready []int
 	readers := make(map[string][]int)
+	var workspaceReaders []int
 	var commands []int
 	var files []int
 	afterCommand := false
@@ -71,8 +73,8 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 	}
 	for i, call := range access {
 		// A shell command may mutate arbitrary workspace files, so following
-		// file reads/writes in the same batch wait for preceding commands to
-		// finish before preparing, while independent commands still overlap.
+		// file reads/writes and workspace searches in the same batch wait for
+		// preceding commands to finish before preparing, while independent commands still overlap.
 		if !call.command {
 			if afterCommand {
 				// These operations already depend on all earlier commands.
@@ -84,6 +86,18 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 				after(i, cmd)
 			}
 			files = append(files, i)
+		}
+		if call.workspaceRead {
+			seen := make(map[int]struct{}, len(last))
+			for _, prev := range last {
+				if prev != i {
+					if _, dup := seen[prev]; !dup {
+						seen[prev] = struct{}{}
+						after(i, prev)
+					}
+				}
+			}
+			workspaceReaders = append(workspaceReaders, i)
 		}
 		for _, file := range call.paths {
 			if prev, ok := last[file]; ok && prev != i {
@@ -99,10 +113,18 @@ func runQueuedTools(ctx context.Context, start int, access []toolAccess, admit f
 			delete(readers, file)
 			last[file] = i
 		}
+		if len(call.paths) > 0 && !call.read {
+			for _, wr := range workspaceReaders {
+				if wr != i {
+					after(i, wr)
+				}
+			}
+		}
 		if call.command {
 			for _, file := range files {
 				after(i, file)
 			}
+			workspaceReaders = nil
 			commands = append(commands, i)
 			afterCommand = true
 		}

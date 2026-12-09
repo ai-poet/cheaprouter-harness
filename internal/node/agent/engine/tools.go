@@ -16,6 +16,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/operations"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/prompt"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
@@ -317,7 +318,7 @@ func (r *Runtime) deferTools(x *execution) error {
 			selected = mode.Package.Name
 		}
 	}
-	role := selectedRole(x.inv.Message) != nil
+	role := len(selectedRoles(x.inv.Message)) > 0
 	for index := range x.tools {
 		tool := &x.tools[index]
 		switch {
@@ -666,7 +667,14 @@ func (r *Runtime) runTools(x *execution, state store.AgentState, calls []canonic
 		}
 		start = end
 	}
-	if x.ctx.Err() == nil && batchErr == nil && len(calls) > 0 {
+	allPlanUpdates := true
+	for _, call := range calls {
+		if call.Name != "update_plan" && call.Name != operations.Alias("progress", "update_plan") {
+			allPlanUpdates = false
+			break
+		}
+	}
+	if x.ctx.Err() == nil && batchErr == nil && len(calls) > 0 && !allPlanUpdates {
 		trackExploreStreak(x, calls)
 	}
 	blocks := make([]canonical.Block, 0, len(calls))

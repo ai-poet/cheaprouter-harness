@@ -650,7 +650,7 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 			return link.Admission{}, nodeFault(err)
 		}
 		node.publish()
-		node.agent.Committed()
+		node.notifyAgentCommitted(request.Command, result)
 		completion <- result
 		close(completion)
 		return accepted, nil
@@ -977,7 +977,7 @@ func (node *Node) run(lane *commandLane) {
 			result = node.unapplied(job.caller, job.request.ID, err)
 		} else {
 			node.publish()
-			node.agent.Committed()
+			node.notifyAgentCommitted(job.request.Command, result)
 			if job.request.Command.Kind == "remove_project" && result.Fault == nil {
 				node.removeProjectCodeIndexes(job.request.Command)
 			}
@@ -999,6 +999,57 @@ func (node *Node) commandContext(job commandJob) context.Context {
 		}
 	}
 	return ctx
+}
+
+func (node *Node) notifyAgentCommitted(command protocol.Command, result link.Response) {
+	if result.Fault != nil {
+		return
+	}
+	if session, ok := commandWakeSession(command, result); ok {
+		node.agent.CommittedFor(session)
+		return
+	}
+	node.agent.Committed()
+}
+
+// commandWakeSession returns the single target session for commands whose
+// committed effects are strictly scoped to that session, avoiding unnecessary
+// wakes and SQLite reads on unrelated active turns.
+func commandWakeSession(command protocol.Command, result link.Response) (protocol.SessionID, bool) {
+	if result.Fault != nil {
+		return protocol.SessionID{}, false
+	}
+	switch v := command.Data.(type) {
+	case *protocol.CommandSubmitTurnPayload:
+		return v.Session, true
+	case *protocol.CommandQueueTurnPayload:
+		return v.Session, true
+	case *protocol.CommandCompactContextPayload:
+		return v.Session, true
+	case *protocol.CommandSetSessionConfigPayload:
+		return v.Session, true
+	case *protocol.CommandSetQueuePausedPayload:
+		return v.Session, true
+	case *protocol.CommandGuideTurnPayload:
+		switch q := result.Output.Data.(type) {
+		case protocol.QueuedTurn:
+			return q.Session, true
+		case *protocol.QueuedTurn:
+			if q != nil {
+				return q.Session, true
+			}
+		}
+	case *protocol.CommandStartQueuedTurnPayload:
+		switch run := result.Output.Data.(type) {
+		case protocol.ConversationRun:
+			return run.Session, true
+		case *protocol.ConversationRun:
+			if run != nil {
+				return run.Session, true
+			}
+		}
+	}
+	return protocol.SessionID{}, false
 }
 
 func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareErr error) (link.Response, error) {

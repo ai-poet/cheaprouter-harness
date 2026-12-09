@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
@@ -58,9 +61,23 @@ func (r *Runtime) admitChild(x *execution, arguments json.RawMessage, background
 	go func() {
 		defer r.workers.Done()
 		defer release()
+		sent := false
+		sendResult := func(res ToolResult) {
+			sent = true
+			returned <- res
+		}
+		defer func() {
+			if rec := recover(); rec != nil {
+				logging.Emit(slog.LevelError, slog.String("area", "agent"), slog.String("operation", "child_admission"), slog.String("phase", logging.Failed),
+					slog.String("session", x.inv.Session.ID.String()), slog.String("turn", x.inv.Run.Turn.String()), slog.String("exception", fmt.Sprintf("panic: %v", rec)))
+				if !sent {
+					returned <- toolFault(&protocol.Fault{Code: protocol.ErrorCodeInternal, Message: fmt.Sprintf("child admission panic: %v", rec)})
+				}
+			}
+		}()
 		ctx := store.WithCapturedUser(store.WithUser(r.ctx, x.inv.User), x.inv.StorageUser)
 		if err := r.preflightChildWorkspace(parent, x, arguments); err != nil {
-			returned <- toolFault(err)
+			sendResult(toolFault(err))
 			return
 		}
 		unlock := r.LockPublication()
@@ -86,13 +103,13 @@ func (r *Runtime) admitChild(x *execution, arguments json.RawMessage, background
 			return err
 		})
 		if err != nil {
-			returned <- toolFault(err)
+			sendResult(toolFault(err))
 			return
 		}
 		if inv == nil {
 			r.publish()
 			r.RefreshCommitted(x.inv.Session.ID)
-			returned <- ToolResult{}
+			sendResult(ToolResult{})
 			r.Wake()
 			return
 		}
@@ -124,7 +141,7 @@ func (r *Runtime) admitChild(x *execution, arguments json.RawMessage, background
 			value := map[string]json.RawMessage{"foreground_subagent": json.RawMessage("true"), "subagent_session_id": session}
 			result.Meta = &value
 		}
-		returned <- result
+		sendResult(result)
 		r.Wake()
 	}()
 	select {
@@ -357,11 +374,13 @@ func (r *Runtime) waitForeground(x *execution, acceptGuidance bool) (bool, bool,
 		return false, false, nil
 	}
 	var release []protocol.TurnID
+	r.mu.Lock()
 	for _, child := range children {
 		if !child.released {
 			release = append(release, child.turn)
 		}
 	}
+	r.mu.Unlock()
 	if len(release) > 0 {
 		unlock := r.LockPublication()
 		err := r.db.Write(x.ctx, func(db *sql.Conn) error {
@@ -373,9 +392,11 @@ func (r *Runtime) waitForeground(x *execution, acceptGuidance bool) (bool, bool,
 			return err
 		})
 		if err == nil {
+			r.mu.Lock()
 			for _, child := range children {
 				child.released = true
 			}
+			r.mu.Unlock()
 			r.publish()
 		}
 		unlock()

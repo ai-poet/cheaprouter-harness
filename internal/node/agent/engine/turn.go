@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -245,7 +246,15 @@ func (r *Runtime) execute(x *execution) {
 		r.ctx.Err() == nil && x.suggestion.reply != "" {
 		candidate, user, storageUser := x.suggestion, x.inv.User, x.inv.StorageUser
 		input := clipSuggestionText(strings.TrimSpace(x.inv.Message.Text), suggestionUserBytes)
-		r.workers.Go(func() { r.suggestFollowUps(user, storageUser, run, candidate, input) })
+		r.workers.Go(func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					logging.Emit(slog.LevelError, slog.String("area", "agent"), slog.String("operation", "follow_up_suggestions"), slog.String("phase", logging.Failed),
+						slog.String("session", run.Session.String()), slog.String("turn", run.Turn.String()), slog.String("exception", fmt.Sprintf("panic: %v", rec)))
+				}
+			}()
+			r.suggestFollowUps(user, storageUser, run, candidate, input)
+		})
 	}
 	// Packages observe every ended main task turn, whatever its status, once
 	// its end is stored and published. A stopping Node calls none.
@@ -684,6 +693,17 @@ func (r *Runtime) save(ctx context.Context, session protocol.SessionID, records 
 
 func (r *Runtime) guidance(x *execution) (bool, error) {
 	ctx := x.ctx
+	var has bool
+	if err := r.db.Read(ctx, func(db *sql.Conn) error {
+		var err error
+		has, err = store.HasPendingGuidance(ctx, db, x.inv.Run.Turn)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	if !has {
+		return false, nil
+	}
 	unlock := r.LockPublication()
 	defer unlock()
 	var entries []protocol.ConversationEntry
@@ -746,14 +766,15 @@ func pending(records []canonical.Record) []canonical.ToolRequest {
 // was possible. A reused call ID begins a new observation after its response.
 func pendingCalls(records []canonical.Record, admitted map[string]bool) []canonical.ToolRequest {
 	start := 0
-	for i := range records {
+	for i := len(records) - 1; i >= 0; i-- {
 		if background := records[i].Background(); background != nil && background.Initial {
 			start = i
-			continue
+			break
 		}
 		input := records[i].Metadata.Input
 		if m := records[i].Message(); m != nil && m.Role == canonical.User && (records[i].Provenance.Author == "user" || input != nil && input.Source != nil && *input.Source == canonical.InputNotice) {
 			start = i
+			break
 		}
 	}
 	var requests []*canonical.ToolRequest

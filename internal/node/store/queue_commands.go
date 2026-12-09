@@ -576,6 +576,17 @@ func pendingTurns(ctx context.Context, db *sql.Conn, query string, args ...any) 
 	}
 	return ids, errors.Join(rows.Err(), rows.Close())
 }
+func HasPendingGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) (bool, error) {
+	var has bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM agent_pending p JOIN agent_runs a ON a.turn=p.turn
+		WHERE p.recipient=?1 AND json_extract(a.body,'$.status')='queued'
+	) OR NOT EXISTS(
+		SELECT 1 FROM agent_runs WHERE turn=?1 AND json_extract(body,'$.status')='running'
+	)`, recipient.String()).Scan(&has)
+	return has, err
+}
+
 func TakeGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) ([]AgentGuidance, []protocol.Event, error) {
 	target, err := ReadAgentRun(ctx, db, recipient)
 	if err != nil {

@@ -5,7 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
@@ -108,6 +111,12 @@ func (r *Runtime) startApprovalReview(x *execution, approval protocol.Conversati
 	go func() {
 		defer r.workers.Done()
 		defer cancel()
+		defer func() {
+			if rec := recover(); rec != nil {
+				logging.Emit(slog.LevelError, slog.String("area", "agent"), slog.String("operation", "approval_advice_review"), slog.String("phase", logging.Failed),
+					slog.String("session", approval.Session.String()), slog.String("turn", approval.Turn.String()), slog.String("exception", fmt.Sprintf("panic: %v", rec)))
+			}
+		}()
 		// Do not start an auxiliary request if the human has already answered.
 		if !r.approvalStillPending(ctx, key) {
 			return

@@ -65,3 +65,26 @@ func TestRunQueuedToolsCancelStopsAdmissionAndDrains(t *testing.T) {
 		}
 	}
 }
+
+func TestRunQueuedToolsWorkspaceReadOrdersWithFileWrites(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	batch := []toolAccess{
+		{paths: []string{"a"}},
+		{parallel: true, workspaceRead: true},
+		{paths: []string{"b"}},
+	}
+	predecessors := [][]int{nil, {0}, {1}}
+	done := make([]bool, len(batch))
+	err := runQueuedTools(ctx, 0, batch, func(i int) error {
+		for _, prior := range predecessors[i] {
+			if !done[prior] {
+				t.Errorf("prepared %d before %d completed", i, prior)
+			}
+		}
+		return nil
+	}, func(int) {}, func(i int) { done[i] = true })
+	if err != nil {
+		t.Fatal(err)
+	}
+}

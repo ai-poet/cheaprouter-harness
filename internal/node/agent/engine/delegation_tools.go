@@ -25,7 +25,7 @@ func (r *Runtime) delegationTools(x *execution) []Tool {
 	if !delegationAvailable(x) {
 		return nil
 	}
-	deferred := x.inv.Turn.Config.Mode != protocol.WorkModeFlagship && selectedRole(x.inv.Message) == nil && !selectedSquad(x.inv.Message)
+	deferred := x.inv.Turn.Config.Mode != protocol.WorkModeFlagship && len(selectedRoles(x.inv.Message)) == 0 && !selectedSquad(x.inv.Message)
 	var values []Tool
 	for _, name := range []string{"spawn_agent", "guide_agent", "wait_agent"} {
 		schema := spawnSchema
@@ -86,17 +86,18 @@ func (r *Runtime) delegationTools(x *execution) []Tool {
 	return append(values, list)
 }
 
-func selectedRole(input protocol.ConversationInput) *protocol.RoleReference {
+func selectedRoles(input protocol.ConversationInput) []protocol.RoleReference {
+	var roles []protocol.RoleReference
 	for _, ref := range input.References {
 		if ref.Target.Kind == "agent" {
 			raw, _ := json.Marshal(ref.Target.Data)
 			var role protocol.RoleReference
 			if json.Unmarshal(raw, &role) == nil {
-				return &role
+				roles = append(roles, role)
 			}
 		}
 	}
-	return nil
+	return roles
 }
 
 func selectedSquad(input protocol.ConversationInput) bool {
@@ -108,9 +109,9 @@ func (r *Runtime) selectedAgent(x *execution, state store.AgentState) (bool, err
 	if x.inv.Session.Association.IsDirectoryDiscussion() && x.inv.Run.Speaker != nil {
 		return false, nil
 	}
-	selected := selectedRole(x.inv.Message)
+	addressed := selectedRoles(x.inv.Message)
 	squad := selectedSquad(x.inv.Message)
-	if selected == nil && !squad {
+	if len(addressed) == 0 && !squad {
 		return false, nil
 	}
 	if !delegationAvailable(x) {
@@ -123,25 +124,29 @@ func (r *Runtime) selectedAgent(x *execution, state store.AgentState) (bool, err
 		}
 		if message := record.Message(); message != nil {
 			for _, block := range message.Content {
-				if call, ok := block.Data.(*canonical.ToolRequest); ok && call.ID == id {
+				if call, ok := block.Data.(*canonical.ToolRequest); ok && (call.ID == id || strings.HasPrefix(call.ID, id+"-")) {
 					return false, nil
 				}
 			}
 		}
 	}
-	roles := x.inv.Turn.Roles.Profiles
+	var roles []protocol.RoleProfile
 	if squad {
+		roles = x.inv.Turn.Roles.Profiles
 		if x.inv.Turn.Roles.Team == nil || len(roles) == 0 {
 			return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected team is absent from the frozen roster"}
 		}
 	} else {
-		at := slices.IndexFunc(roles, func(role protocol.RoleProfile) bool {
-			return role.ID == selected.ID && role.Revision == selected.Revision
-		})
-		if at < 0 {
-			return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected role is absent from the frozen roster"}
+		roles = make([]protocol.RoleProfile, 0, len(addressed))
+		for _, selected := range addressed {
+			at := slices.IndexFunc(x.inv.Turn.Roles.Profiles, func(role protocol.RoleProfile) bool {
+				return role.ID == selected.ID && role.Revision == selected.Revision
+			})
+			if at < 0 {
+				return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected role is absent from the frozen roster"}
+			}
+			roles = append(roles, x.inv.Turn.Roles.Profiles[at])
 		}
-		roles = roles[at : at+1]
 	}
 	task := x.inv.Message.Text
 	if strings.TrimSpace(task) == "" {
@@ -263,7 +268,7 @@ func (r *Runtime) spawnChild(x *execution, call canonical.ToolRequest, arguments
 	}
 	var selected *protocol.ConversationInput
 	id := "sailry-selected-" + x.inv.Run.Turn.String()
-	if call.ID == id || selectedSquad(x.inv.Message) && strings.HasPrefix(call.ID, id+"-") {
+	if call.ID == id || (selectedSquad(x.inv.Message) || len(selectedRoles(x.inv.Message)) > 1) && strings.HasPrefix(call.ID, id+"-") {
 		copy := x.inv.Message
 		copy.References = slices.DeleteFunc(slices.Clone(copy.References), func(ref protocol.ConversationReference) bool {
 			return ref.Target.Kind == "agent" || ref.Target.Kind == "team"

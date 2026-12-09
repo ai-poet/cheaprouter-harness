@@ -29,9 +29,10 @@ func capturedModel(binding model.Binding) protocol.ConversationModel {
 
 func contextTokens(records []canonical.Record) uint64 {
 	start := 0
-	for i, record := range records {
-		if record.Kind == "compaction" {
+	for i := len(records) - 1; i >= 0; i-- {
+		if records[i].Kind == "compaction" {
 			start = i
+			break
 		}
 	}
 	for i := len(records) - 1; i >= start; i-- {
@@ -114,6 +115,9 @@ func hasSignedReasoning(message *canonical.Message) bool {
 	return false
 }
 func pendingTokens(records []canonical.Record) uint64 {
+	if len(records) == 0 {
+		return 0
+	}
 	var cache output.Cache
 	var count uint64
 	for _, record := range cache.Project(handoff.Pending(records)) {
@@ -153,16 +157,15 @@ const pauseAfter = 3
 // answered. The count is read from the records, so it survives a restart.
 func automaticFailures(binding model.Binding, records []canonical.Record) int {
 	count := 0
-	for _, record := range records {
+	for i := len(records) - 1; i >= 0; i-- {
+		record := records[i]
 		if record.Kind == "compaction" {
-			count = 0
-			continue
+			break
 		}
 		execution := record.Metadata.Execution
 		if execution != nil && execution.Source != nil && execution.Media == nil && (execution.Purpose == nil || *execution.Purpose != canonical.PurposeSearch) &&
 			(execution.Source.ID != binding.Provider.ID || execution.Source.Model != binding.Config.Model) {
-			count = 0
-			continue
+			break
 		}
 		if maintenance := record.Metadata.Compaction; maintenance != nil && maintenance.Failure != nil && maintenance.Failure.Source == protocol.ConversationCompactionSourceAutomatic {
 			count++
@@ -453,7 +456,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		}
 		message := parseErr.Error()
 		if reason == protocol.ConversationCompactionReasonUnexpectedOutput {
-			if preview := compactionSummaryPreview(rawText, 180); preview != "" {
+			if preview := compactionSummaryPreview(rawText, 400); preview != "" {
 				message += ": " + preview
 			}
 			logging.Emit(slog.LevelWarn,
