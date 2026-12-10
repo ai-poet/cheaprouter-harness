@@ -38,6 +38,12 @@ type Resource struct {
 	Label string // i18n key
 	Mods  ui.Modifiers
 	Key   ui.Key
+	// DefaultWidth overrides the shell's default right-panel width in DIPs when
+	// this resource is active and the user has not dragged the divider.
+	DefaultWidth float32
+	// DefaultWidthRatio overrides the shell's default right-panel width as a
+	// fraction of the workspace area (0 < ratio < 1, e.g. 0.35 for 35%).
+	DefaultWidthRatio float32
 }
 
 // Resources are the kinds with a tab of their own. The launcher and the "+"
@@ -45,12 +51,37 @@ type Resource struct {
 // Files and Review. The turns' checkpoints and a session's documents open
 // from where they belong (lists) and keep their tabs.
 var Resources = []Resource{
-	{Browser, icons.Web, "resource_browser", ui.Cmd, ui.KeyT},
-	{Terminal, icons.Terminal, "terminal", ui.Ctrl, ui.KeyBackquote},
-	{Files, icons.Folder, "files", ui.Cmd, ui.KeyP},
-	{Changes, icons.Network, "git", ui.Ctrl | ui.Shift, ui.KeyG},
-	{History, icons.Restore, "git_view_history", 0, 0},
-	{Documents, icons.FileText, "market_category_documents", 0, 0},
+	{Kind: Browser, Icon: icons.Web, Label: "resource_browser", Mods: ui.Cmd, Key: ui.KeyT},
+	{Kind: Terminal, Icon: icons.Terminal, Label: "terminal", Mods: ui.Ctrl, Key: ui.KeyBackquote},
+	{Kind: Files, Icon: icons.Folder, Label: "files", Mods: ui.Cmd, Key: ui.KeyP},
+	{Kind: Changes, Icon: icons.Network, Label: "git", Mods: ui.Ctrl | ui.Shift, Key: ui.KeyG},
+	{Kind: History, Icon: icons.Restore, Label: "git_view_history"},
+	{Kind: Documents, Icon: icons.FileText, Label: "market_category_documents"},
+}
+
+func resolvePanelDefaultWidth(ratio, width, room float32) float32 {
+	if ratio > 0 && ratio < 1 && room > 0 {
+		return room * ratio
+	}
+	if width > 0 {
+		return width
+	}
+	return 0
+}
+
+// ActiveDefaultWidth returns the active tab's declared default width for the
+// given workspace room (preferring DefaultWidthRatio when set), or 0 to use
+// the shell's default panel width.
+func (s *State) ActiveDefaultWidth(room float32) float32 {
+	if s == nil || s.Active == (Tab{}) {
+		return 0
+	}
+	for _, r := range Resources {
+		if r.Kind == s.Active.Kind {
+			return resolvePanelDefaultWidth(r.DefaultWidthRatio, r.DefaultWidth, room)
+		}
+	}
+	return 0
 }
 
 // ResourceOf returns a kind's resource.

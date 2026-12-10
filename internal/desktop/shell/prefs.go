@@ -70,7 +70,7 @@ const PrefsFile = "ui-state.json"
 
 // DefaultPrefs are the first launch's.
 func DefaultPrefs() Prefs {
-	return Prefs{NavWidth: NavWidth, NavOpen: true, PanelWidth: PanelWidth}
+	return Prefs{NavWidth: NavWidth, NavOpen: true}
 }
 
 // LoadPrefs reads the preferences in dir, or the defaults when there are
@@ -87,7 +87,9 @@ func LoadPrefs(dir string) Prefs {
 		return DefaultPrefs()
 	}
 	p.NavWidth = ClampNav(p.NavWidth)
-	p.PanelWidth = max(p.PanelWidth, PanelMin)
+	if p.PanelWidth > 0 {
+		p.PanelWidth = max(p.PanelWidth, PanelMin)
+	}
 	return p
 }
 
@@ -110,8 +112,12 @@ func SavePrefs(dir string, p Prefs) error {
 
 // prefs are the preferences of the stage on the window (Prefs).
 func (a *App) prefs() Prefs {
+	savedPanelWidth := float32(0)
+	if a.panelWidthCustomized() {
+		savedPanelWidth = a.PanelWidth
+	}
 	p := Prefs{
-		NavWidth: a.NavWidth, NavOpen: a.NavOpen, OverviewHidden: a.OverviewHidden, PanelWidth: a.PanelWidth, PanelOpen: a.PanelOpen,
+		NavWidth: a.NavWidth, NavOpen: a.NavOpen, OverviewHidden: a.OverviewHidden, PanelWidth: savedPanelWidth, PanelOpen: a.PanelOpen,
 		PanelTabs: keptTabs(a.Panel.Tabs), Collapsed: a.Sidebar.Collapsed(),
 		Panels:           a.savedPanels(),
 		PluginWorkspaces: a.savedPluginWorkspaces(),
@@ -142,10 +148,16 @@ func (a *App) prefs() Prefs {
 func (a *App) SetPrefs(p Prefs) {
 	a.NavWidth, a.NavOpen = ClampNav(p.NavWidth), p.NavOpen
 	a.OverviewHidden = p.OverviewHidden
-	a.PanelWidth, a.PanelOpen = max(p.PanelWidth, PanelMin), p.PanelOpen
+	var width float32
+	if p.PanelWidth > 0 {
+		width = max(p.PanelWidth, PanelMin)
+	}
+	a.PanelWidth, a.PanelOpen = width, p.PanelOpen
+	a.panelResized = width > 0
+	a.panelAutoWidth = 0
 	a.pluginWorkspaces = make(map[string]*PluginWorkspacePrefs, len(p.PluginWorkspaces))
 	for key, value := range p.PluginWorkspaces {
-		value.Width = min(max(value.Width, 0), 480)
+		value.Width = max(value.Width, 0)
 		a.pluginWorkspaces[key] = &value
 	}
 	a.DiffSplit, a.ListShare = p.DiffSplit, p.ListShare
