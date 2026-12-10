@@ -339,3 +339,43 @@ func faulted(err error, code protocol.ErrorCode, message string) bool {
 	var fault *protocol.Fault
 	return errors.As(err, &fault) && fault.Code == code && (message == "" || fault.Message == message)
 }
+
+func TestComputerHelperSubprocess(t *testing.T) {
+	payload, ok := os.LookupEnv("SAILRY_TEST_COMPUTER_OUTPUT")
+	if !ok {
+		return
+	}
+	_, _ = os.Stdout.WriteString(payload)
+	os.Exit(0)
+}
+
+func TestExecuteBounded(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(payload string, line bool, limit int64) ([]byte, bool, error) {
+		inv := Invocation{
+			Command: exe,
+			Env:     map[string]string{"SAILRY_TEST_COMPUTER_OUTPUT": payload},
+		}
+		return executeBounded(t.Context(), inv, []string{"-test.run=^TestComputerHelperSubprocess$"}, line, limit)
+	}
+	if _, _, err := run("abc", false, -1); !errors.Is(err, errOutputLimit) {
+		t.Fatalf("negative limit err = %v, want %v", err, errOutputLimit)
+	}
+	body, ok, err := run("hello", false, 5)
+	if err != nil || !ok || string(body) != "hello" {
+		t.Fatalf("exact limit = (%q, %v, %v)", body, ok, err)
+	}
+	if _, _, err := run("hello!", false, 5); !errors.Is(err, errOutputLimit) {
+		t.Fatalf("over limit err = %v, want %v", err, errOutputLimit)
+	}
+	body, ok, err = run("first\nsecond\n", true, 6)
+	if err != nil || !ok || string(body) != "first\n" {
+		t.Fatalf("bounded line = (%q, %v, %v)", body, ok, err)
+	}
+	if _, _, err := run("too-long-line\n", true, 6); !errors.Is(err, errOutputLimit) {
+		t.Fatalf("over-limit line err = %v, want %v", err, errOutputLimit)
+	}
+}
