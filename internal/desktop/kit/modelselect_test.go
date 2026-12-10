@@ -3,6 +3,7 @@ package kit
 import (
 	"fmt"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,14 +169,36 @@ func TestModelSelect(t *testing.T) {
 			previous = max(previous, heading.Y)
 		}
 		// The chosen row is selected and filled; none is checked; a row is
-		// 32 high and ends with its score alone.
+		// 32 high and ends with its score alone. Scroll to reveal rows clipped
+		// by the popover's 340px viewport under MyGo v0.11.1 bounds clipping.
 		var fills = map[string]ui.Color{}
-		for _, x := range list {
-			if x.Checked || x.Selected != (x.Name == "Qwen Max") || x.Bounds.H != modelRowHeight {
+		listBox, _ := tt.AccessByRole(ui.RoleListBox, "Model")
+		scrolled := false
+		for _, name := range want {
+			findOpt := func() (ui.AccessInfo, bool) {
+				for _, candidate := range options(tt, "Model") {
+					if candidate.Name == name {
+						return candidate, true
+					}
+				}
+				return ui.AccessInfo{}, false
+			}
+			x, ok := findOpt()
+			if !ok || x.Offscreen || x.Bounds.H < modelRowHeight-0.5 {
+				tt.Wheel(listBox.Bounds.X+listBox.Bounds.W/2, listBox.Bounds.Y+listBox.Bounds.H/2, 0, 200)
+				rest(tt)
+				scrolled = true
+				x, ok = findOpt()
+			}
+			if !ok || x.Checked || x.Selected != (x.Name == "Qwen Max") || math.Abs(float64(x.Bounds.H-modelRowHeight)) > 0.01 {
 				t.Errorf("option %+v", x)
 			}
 			px := tt.Image().RGBAAt(int(x.Bounds.X+3), int(x.Bounds.Y+x.Bounds.H/2))
 			fills[x.Name] = ui.RGBA(px.R, px.G, px.B, 1)
+		}
+		if scrolled {
+			tt.Wheel(listBox.Bounds.X+listBox.Bounds.W/2, listBox.Bounds.Y+listBox.Bounds.H/2, 0, -200)
+			rest(tt)
 		}
 		if fills["Qwen Max"] == fills["GLM-5"] || fills["GLM-5"] != fills["GPT-6 Sol"] {
 			t.Errorf("fills: chosen %v, others %v and %v", fills["Qwen Max"], fills["GLM-5"], fills["GPT-6 Sol"])

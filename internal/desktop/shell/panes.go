@@ -155,7 +155,9 @@ func (a *App) mainColumn(c *ui.Context, main ui.Element, f frame) {
 		return
 	}
 	dest := session(a.Sidebar.Selected)
-	d, z, ok := kit.DockDrop(c, main, func(d panes.Drag, z kit.Zone) bool {
+	// While the sidebar or details pane closes, the wider transcript slides
+	// behind the sidebar. Keep its paint and pointer targets inside the main column.
+	d, z, ok := kit.DockDrop(c, main.ClipX(), func(d panes.Drag, z kit.Zone) bool {
 		return a.canDropPane(dest, d.Target, placement(z))
 	}, func() {
 		// Layout once at the destination width. The surrounding columns
