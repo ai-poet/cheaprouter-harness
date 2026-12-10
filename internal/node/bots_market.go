@@ -172,6 +172,7 @@ type remoteMarketBots struct {
 
 type botMarket struct {
 	url, source, cachePath string
+	includeBuiltins        bool
 	client                 *http.Client
 	now                    func() time.Time
 	refresh                chan struct{}
@@ -189,7 +190,8 @@ func newBotMarket(profile, input string) *botMarket {
 	}
 	return &botMarket{
 		url: target.String(), source: botMarketDigest([]byte(target.String())),
-		cachePath: filepath.Join(profile, "cache", "bots-catalog.json"),
+		includeBuiltins: true,
+		cachePath:       filepath.Join(profile, "cache", "bots-catalog.json"),
 		client: &http.Client{
 			Transport: netproxy.Transport(), Timeout: 5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -200,8 +202,10 @@ func newBotMarket(profile, input string) *botMarket {
 
 func (m *botMarket) listing(ctx context.Context, revalidate bool) protocol.BotCatalogListing {
 	var out protocol.BotCatalogListing
-	for _, bot := range builtinMarketBots {
-		out.Bots = append(out.Bots, bot.entry)
+	if m == nil || m.includeBuiltins {
+		for _, bot := range builtinMarketBots {
+			out.Bots = append(out.Bots, bot.entry)
+		}
 	}
 	if m == nil {
 		return out
@@ -325,13 +329,16 @@ func (m *botMarket) prepareInstall(input *protocol.InstallMarketBot) (*marketBot
 	if input.BotID == "" || !validMarketDigest(input.Digest) || input.Team != nil && input.Team.ID == (protocol.TeamID{}) {
 		return nil, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "market bot identity, digest or team is invalid"}
 	}
-	var remote []marketBot
+	var lists [][]marketBot
+	if m == nil || m.includeBuiltins {
+		lists = append(lists, builtinMarketBots)
+	}
 	if m != nil {
 		if current := m.available.Load(); current != nil {
-			remote = current.bots
+			lists = append(lists, current.bots)
 		}
 	}
-	for _, list := range [][]marketBot{builtinMarketBots, remote} {
+	for _, list := range lists {
 		for _, bot := range list {
 			if bot.entry.ID == input.BotID {
 				if bot.entry.Digest != input.Digest {
@@ -345,7 +352,20 @@ func (m *botMarket) prepareInstall(input *protocol.InstallMarketBot) (*marketBot
 }
 
 func (node *Node) installMarketBot(ctx context.Context, db *sql.Conn, input *protocol.InstallMarketBot) (protocol.Output, []protocol.Event, error) {
-	bot, err := node.botMarket.prepareInstall(input)
+	market := node.botMarket
+	if sourceID := strings.TrimSpace(input.SourceID); sourceID != "" {
+		spec, ok := node.resolveMarketSourceDB(ctx, db, protocol.MarketKindBots, sourceID)
+		if !ok {
+			return protocol.Output{}, nil, &protocol.Fault{Code: protocol.ErrorCodeNotFound, Message: "bot market source is not registered"}
+		}
+		if !node.isDefaultOfficialBotMarket(spec) {
+			market = node.customBotMarket(spec)
+			if market == nil {
+				return protocol.Output{}, nil, &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "bot market source has no provider configured"}
+			}
+		}
+	}
+	bot, err := market.prepareInstall(input)
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}

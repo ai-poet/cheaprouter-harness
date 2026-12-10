@@ -91,29 +91,34 @@ type Node struct {
 	ctx              context.Context
 	// admitting orders durable writes with their lane enqueue. Stop takes it
 	// before mu so it cannot drain a lane while an admission is in flight.
-	admitting         sync.Mutex
-	mu                sync.Mutex
-	stopped           bool
-	lanes             [2]commandLane
-	work              sync.WaitGroup
-	closed            chan struct{}
-	stopDone          chan struct{}
-	stopErr           error
-	abandoned         atomic.Bool   // shutdown released the profile at its deadline: no collection starts
-	grace             time.Duration // replaces shutdownGrace in tests
-	agent             *engine.Runtime
-	cooldowns         *model.Cooldowns
-	modelFactory      func(context.Context, model.Binding) (fantasy.LanguageModel, error)
-	forward           func(context.Context, protocol.Request) (link.Admission, error) // sends an import to its paired target
-	forwards          atomic.Int32
-	forwarding        sync.Map      // request IDs whose forward is in flight
-	mediaPoll         time.Duration // interval between video job reads
-	imageStudio       *nodeImageStudio
-	botMarket         *botMarket
-	feed              *feed.Hub
-	providerDirectory providers.Directory
-	subscribersMu     sync.Mutex
-	subscribers       map[*events]struct{}
+	admitting              sync.Mutex
+	mu                     sync.Mutex
+	stopped                bool
+	lanes                  [2]commandLane
+	work                   sync.WaitGroup
+	closed                 chan struct{}
+	stopDone               chan struct{}
+	stopErr                error
+	abandoned              atomic.Bool   // shutdown released the profile at its deadline: no collection starts
+	grace                  time.Duration // replaces shutdownGrace in tests
+	agent                  *engine.Runtime
+	cooldowns              *model.Cooldowns
+	modelFactory           func(context.Context, model.Binding) (fantasy.LanguageModel, error)
+	forward                func(context.Context, protocol.Request) (link.Admission, error) // sends an import to its paired target
+	forwards               atomic.Int32
+	forwarding             sync.Map      // request IDs whose forward is in flight
+	mediaPoll              time.Duration // interval between video job reads
+	imageStudio            *nodeImageStudio
+	botMarket              *botMarket
+	marketSourcesOnce      sync.Once
+	marketSources          *MarketSourceRegistry
+	configureMarketSources func(*MarketSourceRegistry)
+	customBotMarketsMu     sync.Mutex
+	customBotMarkets       map[string]*botMarket
+	feed                   *feed.Hub
+	providerDirectory      providers.Directory
+	subscribersMu          sync.Mutex
+	subscribers            map[*events]struct{}
 
 	modules           moduleapi.Assembly
 	registeredModules []registeredModule // indexed in assembly order
@@ -157,22 +162,23 @@ var _ link.Handler = (*Node)(nil)
 type Options struct {
 	// ProjectRoot restricts project and workspace file paths to an existing
 	// local directory. Empty preserves normal Node behavior.
-	ProjectRoot   string
-	Assembly      moduleapi.Assembly
-	Headless      bool
-	MCP           *mcp.Options
-	Python        *python.Options
-	DispatchClock clockwork.Clock
-	Network       *link.NetworkScope
-	Model         func(context.Context, model.Binding) (fantasy.LanguageModel, error)
-	Fetch         web.FetchOptions
-	Search        web.SearchOptions
-	Environment   *process.Environment
-	Git           workspacegit.Options
-	Process       process.Options
-	Power         power.Backend
-	Telemetry     telemetry.Options
-	ImageStudio   *ImageStudioOptions
+	ProjectRoot            string
+	Assembly               moduleapi.Assembly
+	Headless               bool
+	MCP                    *mcp.Options
+	Python                 *python.Options
+	DispatchClock          clockwork.Clock
+	Network                *link.NetworkScope
+	Model                  func(context.Context, model.Binding) (fantasy.LanguageModel, error)
+	Fetch                  web.FetchOptions
+	Search                 web.SearchOptions
+	Environment            *process.Environment
+	Git                    workspacegit.Options
+	Process                process.Options
+	Power                  power.Backend
+	Telemetry              telemetry.Options
+	ImageStudio            *ImageStudioOptions
+	ConfigureMarketSources func(*MarketSourceRegistry)
 
 	// ApprovalAdvice enables process-local suggestions for the Desktop controller.
 	ApprovalAdvice bool
@@ -232,6 +238,7 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 	}
 	value.imageStudio = newNodeImageStudio(profile.Ownership.Path, options.ImageStudio)
 	value.botMarket = newBotMarket(profile.Ownership.Path, os.Getenv(botMarketURL))
+	value.configureMarketSources = options.ConfigureMarketSources
 	for index := range value.lanes {
 		value.lanes[index] = commandLane{wake: make(chan struct{}, 1), done: make(chan struct{})}
 	}
@@ -760,7 +767,7 @@ func supportedCommand(kind string) bool {
 		return true
 	case "deliver_background", "continue_turn":
 		return true
-	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_role_skills", "put_role_skill", "remove_role_skill", "set_role_skill_enabled", "install_role_skill", "read_bot_catalog", "install_market_bot":
+	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_role_skills", "put_role_skill", "remove_role_skill", "set_role_skill_enabled", "install_role_skill", "read_bot_catalog", "list_market_sources", "install_market_bot":
 		return true
 	case "create_project", "update_project", "remove_project", "register_worktree", "create_session", "import_session", "rename_session", "set_session_archived", "set_session_read", "archive_sessions", "remove_session", "remove_sessions", "set_session_order", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "publish_notification", "save_power_settings", "reset_telemetry_identity", "save_telemetry_settings":
 		return true
@@ -775,10 +782,13 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 	if accessErr != nil {
 		return response(protocol.Output{}, accessErr)
 	}
+	if request.Command.Kind == "list_market_sources" {
+		return response(protocol.Output{Kind: "market_sources", Data: node.listMarketSources(ctx)}, nil)
+	}
 	if request.Command.Kind == "read_bot_catalog" {
 		input := request.Command.Data.(*protocol.ReadBotCatalog)
-		listing := node.botMarket.listing(ctx, input.Revalidate)
-		return response(protocol.Output{Kind: "bot_catalog", Data: listing}, ctx.Err())
+		listing, err := node.readBotCatalog(ctx, input)
+		return response(protocol.Output{Kind: "bot_catalog", Data: listing}, err)
 	}
 	if q, ok := request.Command.Data.(*protocol.TraceExportQuery); ok {
 		out, err := node.transfers.DownloadTrace(ctx, caller, *q)
