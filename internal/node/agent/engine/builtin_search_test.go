@@ -120,3 +120,76 @@ func TestLocalizedDiscoveryLoadsNextRequest(t *testing.T) {
 		t.Fatal("localized discovery did not retain its loaded tool")
 	}
 }
+
+func TestDeferNonCoreToolsOnSmallContextWindow(t *testing.T) {
+	t.Parallel()
+	makeOp := func(name string, op protocol.ToolOperation) Tool {
+		o := op
+		return Tool{
+			Definition: fantasy.FunctionTool{Name: name},
+			Binding:    &store.ApprovalBinding{Tool: name, Operation: &o},
+		}
+	}
+	makeTools := func() []Tool {
+		return []Tool{
+			{Definition: fantasy.FunctionTool{Name: "read_tool_output"}},
+			{Definition: fantasy.FunctionTool{Name: "ask_user"}},
+			makeOp("update_plan", protocol.ToolOperationProgress),
+			makeOp("read_file", protocol.ToolOperationReadFile),
+			makeOp("run_command", protocol.ToolOperationRunCommand),
+			{Definition: fantasy.FunctionTool{Name: "spawn_agent"}, Delegation: true},
+		}
+	}
+
+	r := &Runtime{}
+	// 1. Small context window (8K and 16K boundary) defers heavy tools while keeping core tools eager.
+	for _, limit := range []uint32{8192, smallToolSurfaceContextLimit} {
+		small := &execution{inv: &store.AgentInvocation{}, contextLimit: limit, tools: makeTools()}
+		if err := r.deferTools(small); err != nil {
+			t.Fatalf("deferTools(%d): %v", limit, err)
+		}
+		wantDeferred := map[string]bool{
+			"read_tool_output": false,
+			"ask_user":         false,
+			"update_plan":      false,
+			"read_file":        true,
+			"run_command":      true,
+			"spawn_agent":      true,
+		}
+		for _, tool := range small.tools {
+			if got := tool.Deferred; got != wantDeferred[tool.Definition.Name] {
+				t.Errorf("%d window tool %q Deferred=%v, want %v", limit, tool.Definition.Name, got, wantDeferred[tool.Definition.Name])
+			}
+		}
+	}
+
+	// 2. Normal context window (> 16K) keeps standard visibleOperation tools eager.
+	normal := &execution{inv: &store.AgentInvocation{}, contextLimit: 32768, tools: makeTools()}
+	if err := r.deferTools(normal); err != nil {
+		t.Fatalf("deferTools(32768): %v", err)
+	}
+	for _, name := range []string{"read_file", "run_command", "update_plan"} {
+		tool := findTool(normal.tools, name)
+		if tool == nil || tool.Deferred {
+			t.Errorf("32K window tool %q should stay eager, got %+v", name, tool)
+		}
+	}
+
+	// 3. Explicit role tool list overrides small-context deferral.
+	allow := []protocol.PluginConversationTool{}
+	explicit := &execution{
+		inv:          &store.AgentInvocation{},
+		directoryBot: &protocol.RoleProfile{Tools: &allow},
+		contextLimit: 8192,
+		tools:        makeTools(),
+	}
+	if err := r.deferTools(explicit); err != nil {
+		t.Fatalf("deferTools(explicit): %v", err)
+	}
+	for _, name := range []string{"read_file", "run_command", "update_plan"} {
+		tool := findTool(explicit.tools, name)
+		if tool == nil || tool.Deferred {
+			t.Errorf("explicit role tool %q should stay eager on 8K window, got %+v", name, tool)
+		}
+	}
+}
