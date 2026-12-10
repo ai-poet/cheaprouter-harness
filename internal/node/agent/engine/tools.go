@@ -220,7 +220,7 @@ func (r *Runtime) captureTools(x *execution) error {
 			x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool {
 				// Private Bot tools are captured from this child's own role,
 				// never from the parent that requested its retry.
-				if tool.Binding == nil && isBotMemoryTool(tool.Definition.Name) {
+				if tool.Binding == nil && (isBotMemoryTool(tool.Definition.Name) || isBotSkillToolName(tool.Definition.Name)) {
 					return false
 				}
 				want, ok := allowed[tool.Definition.Name]

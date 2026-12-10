@@ -148,6 +148,7 @@ type commandJob struct {
 	admitted   bool
 	completion chan link.Response
 	provider   *providers.Prepared
+	roleSkill  protocol.RoleSkill
 }
 
 var _ link.Handler = (*Node)(nil)
@@ -728,7 +729,7 @@ func externalCommand(command protocol.Command) bool {
 		return true
 	case "submit_turn", "submit_task", "continue_turn", "compact_context", "start_queued_turn", "retry_child_turn", "send_queued_turn", "replace_turn":
 		return true
-	case "create_project", "register_project", "update_project", "remove_project", "register_worktree":
+	case "create_project", "register_project", "update_project", "remove_project", "register_worktree", "install_role_skill":
 		return true
 	case "remove_session", "remove_sessions":
 		// A removal can wait for the turns it stops, so it runs in a lane.
@@ -759,7 +760,7 @@ func supportedCommand(kind string) bool {
 		return true
 	case "deliver_background", "continue_turn":
 		return true
-	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_bot_catalog", "install_market_bot":
+	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_role_skills", "put_role_skill", "remove_role_skill", "set_role_skill_enabled", "install_role_skill", "read_bot_catalog", "install_market_bot":
 		return true
 	case "create_project", "update_project", "remove_project", "register_worktree", "create_session", "import_session", "rename_session", "set_session_archived", "set_session_read", "archive_sessions", "remove_session", "remove_sessions", "set_session_order", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "publish_notification", "save_power_settings", "reset_telemetry_identity", "save_telemetry_settings":
 		return true
@@ -892,6 +893,10 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 			value, err := store.ReadBotMemory(ctx, db, request.Command.Data.(*protocol.ReadBotMemory).Role)
 			output = protocol.Output{Kind: "bot_memory", Data: value}
 			return err
+		case "read_role_skills":
+			value, err := store.ReadRoleSkills(ctx, db, request.Command.Data.(*protocol.ReadRoleSkills).Role)
+			output = protocol.Output{Kind: "role_skills", Data: value}
+			return err
 
 		case "read_activity_catalog":
 			value, err := store.ReadActivityCatalog(ctx, db, node.ID())
@@ -957,6 +962,9 @@ func (node *Node) run(lane *commandLane) {
 		}
 		if prepareErr == nil && store.SupportsProviderCommand(job.request.Command.Kind) {
 			job.provider, prepareErr = node.prepareProvider(ctx, job.caller, job.request)
+		}
+		if prepareErr == nil && job.request.Command.Kind == "install_role_skill" {
+			job.roleSkill, prepareErr = node.prepareRoleSkillInstall(ctx, job.request.Command.Data.(*protocol.InstallRoleSkill))
 		}
 		// A clone and the checks above run unlocked; recording which roots
 		// exist excludes workspace effects. Creating or removing a worktree
@@ -1100,6 +1108,8 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 				}
 			case job.request.Command.Kind == "save_bot_memory" || job.request.Command.Kind == "undo_bot_memory":
 				output, operationErr = botMemoryMutation(ctx, db, job.request.Command)
+			case job.request.Command.Kind == "put_role_skill" || job.request.Command.Kind == "remove_role_skill" || job.request.Command.Kind == "set_role_skill_enabled" || job.request.Command.Kind == "install_role_skill":
+				output, changes, operationErr = roleSkillMutation(ctx, db, job.request.Command, job.roleSkill)
 			case job.request.Command.Kind == "install_market_bot":
 				output, changes, operationErr = node.installMarketBot(ctx, db, job.request.Command.Data.(*protocol.InstallMarketBot))
 			case store.SupportsTeamCommand(job.request.Command.Kind):

@@ -126,6 +126,8 @@ type execution struct {
 	botMemoryScoped   bool
 	botMemorySaves    map[string]string
 	botMemoryReads    map[string]protocol.BotMemory
+	botSkills         []protocol.RoleSkillSummary
+	botSkillCatalog   string
 	rolePolicy        string
 	foreground        []*delegatedChild
 	foregroundSteered bool

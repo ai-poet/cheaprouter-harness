@@ -21,7 +21,7 @@ func ValidateMarketBot(draft protocol.RoleProfile, skills []protocol.RoleSkill) 
 	seen := make(map[string]bool, len(skills))
 	normalized := make([]protocol.RoleSkill, 0, len(skills))
 	for _, raw := range skills {
-		skill, err := validatedRoleSkill(raw)
+		skill, err := ValidateRoleSkill(raw)
 		if err != nil {
 			return nil, err
 		}
@@ -112,7 +112,10 @@ func installMarketSkills(ctx context.Context, db *sql.Conn, role protocol.RolePr
 		return role, invalid("bot exceeds maximum private skills limit")
 	}
 	for _, skill := range skills {
-		if err := writeRoleSkill(ctx, db, role.ID, skill); err != nil {
+		if skill.Origin == "" {
+			skill.Origin = protocol.RoleSkillOriginPreinstalled
+		}
+		if err := writeRoleSkill(ctx, db, role.ID, skill, protocol.RoleSkillOriginPreinstalled); err != nil {
 			return role, err
 		}
 	}

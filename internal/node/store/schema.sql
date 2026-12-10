@@ -329,6 +329,9 @@ CREATE TABLE IF NOT EXISTS role_skills (
     description TEXT NOT NULL,
     content TEXT NOT NULL,
     digest TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'preinstalled',
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+    source BLOB,
     PRIMARY KEY(role,skill_id)
 );
 CREATE TABLE IF NOT EXISTS teams (

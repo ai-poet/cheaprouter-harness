@@ -38,7 +38,7 @@ func TestPersonalRoleCommandsRefusePlugin(t *testing.T) {
 	node := nodeFixture(t)
 	for _, kind := range []string{
 		"read_bot_memory", "save_bot_memory", "undo_bot_memory",
-		"read_role_skills", "put_role_skill", "remove_role_skill",
+		"read_role_skills", "put_role_skill", "remove_role_skill", "set_role_skill_enabled", "install_role_skill",
 		"install_team_template", "install_bot_template", "read_bot_catalog", "install_market_bot",
 	} {
 		t.Run(kind, func(t *testing.T) {
