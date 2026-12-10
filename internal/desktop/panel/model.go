@@ -28,6 +28,7 @@ const (
 	Documents Kind = "documents"
 	Browser   Kind = "browser"
 	Terminal  Kind = "terminal"
+	Computer  Kind = "computer"
 )
 
 // Resource is a kind's tab: its icon and label, and the shortcut that
@@ -57,6 +58,7 @@ var Resources = []Resource{
 	{Kind: Changes, Icon: icons.Network, Label: "git", Mods: ui.Ctrl | ui.Shift, Key: ui.KeyG},
 	{Kind: History, Icon: icons.Restore, Label: "git_view_history"},
 	{Kind: Documents, Icon: icons.FileText, Label: "market_category_documents"},
+	{Kind: Computer, Icon: icons.Monitor, Label: "resource_computer"},
 }
 
 func resolvePanelDefaultWidth(ratio, width, room float32) float32 {
@@ -149,6 +151,8 @@ type State struct {
 	Actions         *Actions
 	TerminalActions *TerminalActions
 	BrowserActions  *BrowserActions
+	ComputerActions *ComputerActions
+	ComputerView    ComputerCanvasView
 	documentView    func(*ui.Context, string) bool
 	historyConfirm  confirm
 	Live            bool
@@ -364,6 +368,9 @@ func (s *State) Close(t Tab) bool {
 	if item(t.Kind) && t.ID != "" && s.pr != nil {
 		s.pr.close(t.Kind, t.ID)
 	}
+	if t.Kind == Computer && s.ComputerActions != nil && s.ComputerActions.SetVisible != nil {
+		s.ComputerActions.SetVisible(false)
+	}
 	s.Tabs, s.Active = Closed(s.Tabs, t, s.Active)
 	return len(s.Tabs) > 0
 }
@@ -376,7 +383,7 @@ func (s *State) Close(t Tab) bool {
 // reaches them; neither is a launcher entry.
 func (s *State) lists(k Kind) bool {
 	switch k {
-	case Trace, History, Documents:
+	case Trace, History, Documents, Computer:
 		return false
 	case Terminal:
 		return !s.Live || s.Worktree

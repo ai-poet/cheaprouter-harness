@@ -192,7 +192,8 @@ type Runtime struct {
 	// failed, by conversation: a failure is reported when it begins, once.
 	usageFailed map[string]bool
 	// overviews are the asset inventories the overview popover read.
-	overviews map[protocol.SessionID]*overviewRead
+	overviews     map[protocol.SessionID]*overviewRead
+	computerPanel *computerPanelState
 }
 
 type conversationCopy struct {
@@ -344,6 +345,7 @@ func NewWithPreferences(ctx context.Context, controller *client.Client, prefs *p
 	r.initNetworkUI()
 	r.initB8Packages()
 	r.initPluginViews()
+	r.bindPanelComputer()
 	r.App.Panel.SetCreateResource(r.createPanelResource)
 	r.App.Hooks.PluginOverlays = r.renderPluginOverlays
 	r.App.Hooks.PluginTitle = r.renderPluginTitle
@@ -415,6 +417,7 @@ func (r *Runtime) Close() error {
 		release()
 	}
 	r.closePluginViews()
+	r.closePanelComputer()
 	r.closePluginStatus()
 	r.closePluginCards()
 	r.closePluginMemory()
@@ -539,6 +542,7 @@ func (r *Runtime) drain(c *ui.Context) {
 	r.pluginCardsFrame(c)
 	r.networkFrame(c)
 	r.browserFrame()
+	r.computerPanelBeforeFrame()
 	r.aboutFrame(c)
 	r.cheapAuthFrame(c)
 	r.ensureConversationSelection()

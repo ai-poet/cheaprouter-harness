@@ -81,6 +81,8 @@ type Node struct {
 	codeIndex        *codeIndexControls
 	projectRoot      string // canonical directory, when configured
 	computerOverlay  computer.Overlay
+	computerScreen   computer.Screen
+	computerMirror   computer.Mirror
 	environment      process.Environment
 	processAfter     func(time.Duration) <-chan time.Time
 	locks            workspaceLocks

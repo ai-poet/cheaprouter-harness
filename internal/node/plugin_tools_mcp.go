@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/engine"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/computer"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
@@ -91,16 +92,29 @@ func (node *Node) connectMCPTools(ctx context.Context, invocation *store.AgentIn
 	if err != nil {
 		return nil, errors.Join(err, lease.Close())
 	}
+	var screenTask *computer.ScreenTask
+	if computerServer(binding.configuration) {
+		screenTask = node.computerScreen.Task(computerTaskLabel(invocation))
+	}
 	var closeOnce sync.Once
 	var closeErr error
-	close := func() error { closeOnce.Do(func() { closeErr = lease.Close() }); return closeErr }
+	close := func() error {
+		closeOnce.Do(func() {
+			if screenTask != nil {
+				node.computerMirror.ClearActive(invocation.Session.ID.String())
+				screenTask.Finish()
+			}
+			closeErr = lease.Close()
+		})
+		return closeErr
+	}
 	var tools []engine.Tool
 	for _, descriptor := range descriptors {
 		declaration, accepted := selectedMCPTool(invocation, binding.info, binding.server, descriptor.Name)
 		if !accepted {
 			continue
 		}
-		tool, err := node.mcpTool(invocation, prepared.Package, binding.server, lease, descriptor, declaration, prepared.Options)
+		tool, err := node.mcpTool(invocation, prepared.Package, binding.server, lease, descriptor, declaration, prepared.Options, screenTask)
 		if err != nil {
 			return nil, errors.Join(err, close())
 		}

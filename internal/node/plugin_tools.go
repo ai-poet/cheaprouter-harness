@@ -13,6 +13,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/engine"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/operations"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/computer"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/mcp"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -183,7 +184,7 @@ func availablePluginTool(invocation *store.AgentInvocation, tool protocol.ToolDe
 	return slices.Contains(tool.Contexts, resource)
 }
 
-func (node *Node) mcpTool(invocation *store.AgentInvocation, reference protocol.PluginReference, server string, lease *mcp.Lease, descriptor *sdk.Tool, declaration *protocol.ToolDeclaration, options protocol.PluginMcpOptions) (engine.Tool, error) {
+func (node *Node) mcpTool(invocation *store.AgentInvocation, reference protocol.PluginReference, server string, lease *mcp.Lease, descriptor *sdk.Tool, declaration *protocol.ToolDeclaration, options protocol.PluginMcpOptions, screenTask *computer.ScreenTask) (engine.Tool, error) {
 	body, err := json.Marshal(descriptor.InputSchema)
 	if err != nil {
 		return engine.Tool{}, err
@@ -214,6 +215,51 @@ func (node *Node) mcpTool(invocation *store.AgentInvocation, reference protocol.
 		var arguments map[string]any
 		if json.Unmarshal(call.Arguments, &arguments) != nil {
 			return workspaceToolFault(&protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "invalid MCP tool arguments"})
+		}
+		if screenTask != nil {
+			release, err := screenTask.Acquire(ctx, func(owner string) func() {
+				return node.computerWait(invocation, owner)
+			})
+			if err != nil {
+				if errors.Is(err, computer.ErrScreenTimeout) {
+					return workspaceToolFault(&protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: err.Error()})
+				}
+				return workspaceToolFault(&protocol.Fault{Code: protocol.ErrorCodeCancelled, Message: "waiting for the executor screen was cancelled"})
+			}
+			defer release()
+			hintApp, hintWindow := extractComputerToolHint(arguments, nil)
+			activityToken := node.computerMirror.BeginActivity(computer.Activity{
+				SessionID: invocation.Session.ID.String(),
+				TurnID:    invocation.Run.Turn.String(),
+				Tool:      descriptor.Name,
+				App:       hintApp,
+				WindowID:  hintWindow,
+				Label:     descriptor.Name,
+				Mutating:  !readOnly,
+			})
+			result, err := lease.Call(ctx, descriptor.Name, arguments, readOnly, func(ctx context.Context, request *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
+				return node.agent.Elicit(ctx, invocation.Run.Turn, call, request)
+			})
+			doneApp, doneWindow := extractComputerToolHint(arguments, result)
+			node.computerMirror.EndActivity(activityToken, doneApp, doneWindow)
+			if err != nil {
+				return workspaceToolFault(err)
+			}
+			boundToolImages(result)
+			if keepImages != nil {
+				remaining := *keepImages
+				result.Content = slices.DeleteFunc(result.Content, func(content sdk.Content) bool {
+					if _, image := content.(*sdk.ImageContent); !image {
+						return false
+					}
+					if remaining == 0 {
+						return true
+					}
+					remaining--
+					return false
+				})
+			}
+			return engine.ToolResult{Value: result, Format: canonical.MCP, Error: result.IsError}
 		}
 		result, err := lease.Call(ctx, descriptor.Name, arguments, readOnly, func(ctx context.Context, request *sdk.ElicitRequest) (*sdk.ElicitResult, error) {
 			return node.agent.Elicit(ctx, invocation.Run.Turn, call, request)
