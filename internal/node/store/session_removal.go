@@ -191,6 +191,10 @@ const unreachableTurns = `SELECT x.turn FROM (SELECT turn FROM file_checkpoints 
 JOIN turns t ON t.id=x.turn JOIN sessions owner ON owner.id=t.session WHERE owner.state='removed'
 AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.state!='removed' AND EXISTS(SELECT 1 FROM conversation_turns h WHERE h.session=s.id AND h.turn=x.turn))`
 
+func PruneRemovedSessions(ctx context.Context, db *sql.Conn) error {
+	return pruneRemovedSessions(ctx, db)
+}
+
 // pruneRemovedSessions reclaims what only removed sessions can reach: their
 // artifacts, the checkpoint text of their turns and the attachments bound to
 // those turns. Canonical history stays. It runs in the removing transaction;

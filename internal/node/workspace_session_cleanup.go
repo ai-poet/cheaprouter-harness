@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"database/sql"
 	"log/slog"
 	"maps"
@@ -95,7 +96,10 @@ func (node *Node) removePrivateWorkspace(session protocol.SessionID, path string
 	}
 }
 
-func (node *Node) removeUnusedWorktree(tree protocol.Worktree) {
+func (node *Node) removeUnusedWorktree(tree protocol.Worktree) bool {
+	if node.git == nil {
+		return false
+	}
 	ctx := node.ctx
 	// Removing a worktree changes which roots exist, as remove_worktree does,
 	// and like it holds the root from Git's local work to the row: the root
@@ -104,7 +108,7 @@ func (node *Node) removeUnusedWorktree(tree protocol.Worktree) {
 	release := node.locks.change(tree.Path)
 	defer release()
 	if node.keptWorktrees.contains(tree.ID, time.Now()) {
-		return
+		return false
 	}
 	var capture store.WorkspaceGitCapture
 	err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
@@ -113,22 +117,22 @@ func (node *Node) removeUnusedWorktree(tree protocol.Worktree) {
 		return err
 	})
 	if err != nil || capture.Worktree.Path != tree.Path || capture.Worktree.Path != filepath.Join(core.Worktrees(capture.Project.Path), tree.ID.String()) || node.activeWorkspaceCommands(ctx, tree.ID) {
-		return
+		return false
 	}
 	path, err := node.boundedProjectPath(capture.Worktree.Path)
 	if err != nil {
-		return
+		return false
 	}
 	status, err := node.git.Status(ctx, path)
 	if err != nil || status.Head == nil || status.Branch == nil {
 		node.keptWorktrees.remember(tree.ID, time.Now())
-		return
+		return false
 	}
 	node.transfers.Remove(path)
 	if err := node.git.RemoveWorktree(ctx, path, *status.Head, *status.Branch); err != nil {
 		until := node.keptWorktrees.remember(tree.ID, time.Now())
 		slog.Info("managed worktree kept", "worktree", tree.ID.String(), "path", path, "reason", err, "auto_cleanup_not_before", until)
-		return
+		return false
 	}
 	node.watches.remove(path)
 	// The commit and its frame are ordered with every other publication.
@@ -148,25 +152,58 @@ func (node *Node) removeUnusedWorktree(tree protocol.Worktree) {
 		if ctx.Err() == nil {
 			slog.Error("removed worktree was not recorded", "worktree", tree.ID.String(), "error", err)
 		}
-		return
+		return false
 	}
 	node.removeCodeIndexes(tree.ID)
+	return true
+}
+
+func (node *Node) sweepUnusedManagedWorktrees(ctx context.Context) uint32 {
+	if node.git == nil {
+		return 0
+	}
+	var unused []protocol.Worktree
+	err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
+		var err error
+		unused, err = store.ReadUnusedManagedWorktrees(ctx, db)
+		return err
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("managed worktree sweep failed", "error", err)
+		}
+		return 0
+	}
+	var removed uint32
+	for _, tree := range unused {
+		if ctx.Err() != nil {
+			break
+		}
+		if node.removeUnusedWorktree(tree) {
+			removed++
+		}
+	}
+	return removed
 }
 
 // sweepSessionWorkspaces removes the private workspaces of removed sessions
-// that an earlier process left behind.
+// and unused managed project worktrees that an earlier process left behind.
 func (node *Node) sweepSessionWorkspaces() {
-	entries, err := os.ReadDir(filepath.Dir(core.SessionWorkspace(node.profile.Ownership.Path, protocol.SessionID{})))
-	if err != nil {
-		return
-	}
-	sessions := []protocol.SessionID{}
-	for _, entry := range entries {
-		if session, err := protocol.ParseSessionID(entry.Name()); err == nil && entry.IsDir() {
-			sessions = append(sessions, session)
+	if entries, err := os.ReadDir(filepath.Dir(core.SessionWorkspace(node.profile.Ownership.Path, protocol.SessionID{}))); err == nil {
+		sessions := []protocol.SessionID{}
+		for _, entry := range entries {
+			if session, err := protocol.ParseSessionID(entry.Name()); err == nil && entry.IsDir() {
+				sessions = append(sessions, session)
+			}
+		}
+		if len(sessions) > 0 {
+			go node.removeSessionWorkspaces(sessions)
 		}
 	}
-	if len(sessions) > 0 {
-		go node.removeSessionWorkspaces(sessions)
+	if node.git != nil && node.begin() == nil {
+		go func() {
+			defer node.work.Done()
+			node.sweepUnusedManagedWorktrees(node.ctx)
+		}()
 	}
 }

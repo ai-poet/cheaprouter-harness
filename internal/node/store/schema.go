@@ -82,6 +82,7 @@ func Open(ctx context.Context, profile string, node protocol.NodeID) (_ *Store, 
 	if err := applySchemaInitialization(ctx, handle, definition, node); err != nil {
 		return nil, err
 	}
+	pruneExpiredUpgradeCopies(filepath.Join(storage, "backups"), time.Now())
 	if err := handle.Read(ctx, func(connection *sql.Conn) error {
 		value, err := ReadTraceSettings(ctx, connection)
 		if err != nil {

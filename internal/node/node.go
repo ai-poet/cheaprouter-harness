@@ -86,6 +86,7 @@ type Node struct {
 	locks            workspaceLocks
 	stored           storedFiles
 	keptWorktrees    keptWorktrees
+	storageCleanMu   sync.Mutex
 	profile          *Profile
 	ctx              context.Context
 	// admitting orders durable writes with their lane enqueue. Stop takes it
