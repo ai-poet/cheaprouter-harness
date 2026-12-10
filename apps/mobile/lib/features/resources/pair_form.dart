@@ -1,13 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:pinput/pinput.dart';
 import 'package:sailry_bridge/bridge.dart';
+import '../../demo/connection.dart';
 import '../../l10n/strings.dart';
 import '../../runtime/session.dart';
 import '../../ui/form.dart';
-import '../../ui/segments.dart';
-
-enum _PairMode { ticket, code }
+import '../../ui/theme.dart';
 
 class PairForm extends StatefulWidget {
   const PairForm({super.key, required this.session});
@@ -17,151 +15,174 @@ class PairForm extends StatefulWidget {
 }
 
 class _PairFormState extends State<PairForm> {
-  final _form = GlobalKey<FormState>();
-  final _ticket = TextEditingController();
-  final _pin = TextEditingController();
-  _PairMode _mode = _PairMode.ticket;
+  static const _scanner = MethodChannel('sailry/pairing_scanner');
   bool _busy = false;
   String? _failure;
+  String? _failureDetail;
+  bool _networkHint = false;
 
-  @override
-  void dispose() {
-    _ticket.dispose();
-    _pin.dispose();
-    super.dispose();
+  static const _preflightTimeout = Duration(milliseconds: 2500);
+
+  Future<bool> _preflightNetwork(String origin) async {
+    try {
+      final status = await _scanner
+          .invokeMethod<String>(
+            'preflightNetwork',
+            origin.isEmpty ? null : origin,
+          )
+          .timeout(_preflightTimeout, onTimeout: () => null);
+      return status == 'restricted';
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
   }
 
-  Future<void> _connect() async {
-    if (_busy || !_form.currentState!.validate()) return;
+  static String? _describeError(Object error) {
+    return switch (error) {
+      BridgeFailure(:final code, :final message) =>
+        message.trim().isEmpty
+            ? code
+            : (code.trim().isEmpty ? message.trim() : '$code: ${message.trim()}'),
+      PlatformException(:final code, :final message) =>
+        (message ?? '').trim().isEmpty
+            ? code
+            : '$code: ${message!.trim()}',
+      FormatException(:final message) =>
+        message.trim().isEmpty ? null : message.trim(),
+      _ => error.toString().trim().isEmpty ? null : error.toString().trim(),
+    };
+  }
+
+  static bool _looksLikeNetworkBlocked(Object error, bool restricted) {
+    if (restricted) return true;
+    if (error is BridgeFailure) {
+      final lower = '${error.code} ${error.message}'.toLowerCase();
+      return error.code == 'unavailable' ||
+          error.code == 'network' ||
+          error.code == 'timeout' ||
+          lower.contains('no route to host') ||
+          lower.contains('operation not permitted') ||
+          lower.contains('unreachable') ||
+          lower.contains('timeout') ||
+          lower.contains('timed out') ||
+          lower.contains('lookup') ||
+          lower.contains('dial');
+    }
+    return false;
+  }
+
+  Future<void> _connect({bool demo = false}) async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _failure = null;
+      _failureDetail = null;
+      _networkHint = false;
     });
+    var restricted = false;
     try {
-      final host = _mode == _PairMode.ticket
-          ? await widget.session.pair(_ticket.text)
-          : await widget.session.pairPin(_pin.text);
-      widget.session.selectHost(host.id);
-      if (mounted) Navigator.pop(context);
-    } catch (error) {
-      debugPrint('Pairing failed: $error');
-      if (mounted) {
-        setState(
-          () => _failure = error is BridgeFailure && error.code == 'not_found'
-              ? 'pairExpired'
-              : 'pairFailed',
+      final HostConnection host;
+      if (demo) {
+        host = await widget.session.pairPin(DemoConnection.pairingCode);
+      } else {
+        final result = await _scanner.invokeMethod<String>(
+          'scan',
+          context.tr('pairTitle'),
         );
+        if (result == null || !mounted) return;
+        final parsed = AppSession.parseDesktopPairingQR(result);
+        restricted = await _preflightNetwork(parsed.origin);
+        if (!mounted) return;
+        host = await widget.session.pairPin(parsed.pin, origin: parsed.origin);
+      }
+      if (mounted) {
+        widget.session.selectHost(host.id);
+        Navigator.pop(context);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _failure = switch (error) {
+            BridgeFailure(code: 'wrong_target') => 'pairWrongRole',
+            BridgeFailure(code: 'not_found') => 'pairExpired',
+            FormatException() => 'pairInvalid',
+            PlatformException(code: 'invalid_qr') => 'pairInvalid',
+            PlatformException() ||
+            MissingPluginException() => 'pairCameraFailed',
+            _ => 'pairFailed',
+          };
+          _failureDetail = _describeError(error);
+          _networkHint = _looksLikeNetworkBlocked(error, restricted);
+        });
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Widget _buildInput(BuildContext context) {
-    if (_mode == _PairMode.ticket) {
-      return TextFormField(
-        key: const ValueKey('pair-ticket-input'),
-        controller: _ticket,
-        enabled: !_busy,
-        autofocus: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        minLines: 2,
-        maxLines: 4,
-        textInputAction: TextInputAction.done,
-        decoration: InputDecoration(
-          labelText: context.tr('pairTicket'),
-          hintText: context.tr('pairTicket'),
-        ),
-        validator: (value) => (value ?? '').trim().isNotEmpty
-            ? null
-            : context.tr('pairTicketInvalid'),
-        onFieldSubmitted: (_) {
-          if (widget.session.ready) _connect();
-        },
-      );
-    }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final colors = Theme.of(context).colorScheme;
-        final pinTheme = PinTheme(
-          width: ((constraints.maxWidth - 30) / 6).clamp(28, 52),
-          height: 54,
-          textStyle: Theme.of(context).textTheme.titleLarge,
-          decoration: BoxDecoration(
-            color: colors.surfaceContainer,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colors.outlineVariant),
-          ),
-        );
-        return Semantics(
-          label: context.tr('pairCode'),
-          child: Pinput(
-            controller: _pin,
-            length: 6,
-            showErrorWhenFocused: true,
-            defaultPinTheme: pinTheme,
-            focusedPinTheme: pinTheme.copyDecorationWith(
-              border: Border.all(color: colors.primary),
-            ),
-            errorPinTheme: pinTheme.copyDecorationWith(
-              border: Border.all(color: colors.error),
-            ),
-            separatorBuilder: (_) => const SizedBox(width: 6),
-            enabled: !_busy,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            textInputAction: TextInputAction.done,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            validator: (value) => RegExp(r'^\d{6}$').hasMatch(value ?? '')
-                ? null
-                : context.tr('pairInvalid'),
-            onSubmitted: (_) {
-              if (widget.session.ready) _connect();
-            },
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.session,
-    builder: (context, _) => Form(
-      key: _form,
-      child: FormBody(
+    builder: (context, _) {
+      final enabled = !_busy && widget.session.ready;
+      final scheme = Theme.of(context).colorScheme;
+      return FormBody(
         children: [
-          Segments<_PairMode>(
-            values: _PairMode.values,
-            selected: _mode,
-            expand: true,
-            label: (mode) => context.tr(
-              mode == _PairMode.ticket ? 'pairTicket' : 'pairCode',
-            ),
-            onChanged: _busy
-                ? null
-                : (mode) => setState(() {
-                    _mode = mode;
-                    _failure = null;
-                  }),
-          ),
-          const SizedBox(height: 16),
-          _buildInput(context),
+          Text(context.tr('pairHelp'), style: const TextStyle(fontSize: TypeScale.secondary)),
           if (_failure != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                context.tr(_failure!),
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  context.tr(_failure!),
+                  style: TextStyle(fontSize: TypeScale.secondary, color: scheme.error),
+                ),
+                if (_networkHint) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    context.tr('pairNetworkHint'),
+                    style: TextStyle(
+                      fontSize: TypeScale.caption,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                if (_failureDetail != null && _failureDetail!.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.errorContainer.withValues(alpha: 0.25),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: SelectableText(
+                      _failureDetail!,
+                      style: TextStyle(
+                        fontSize: TypeScale.caption,
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
-          FilledButton(
-            onPressed: _busy || !widget.session.ready ? null : _connect,
-            child: Text(context.tr(_busy ? 'pairing' : 'pairAction')),
+          FilledButton.icon(
+            onPressed: enabled ? _connect : null,
+            icon: const Icon(Icons.qr_code_scanner, size: 18),
+            label: Text(context.tr(_busy ? 'pairing' : 'pairAction')),
+          ),
+          TextButton(
+            onPressed: enabled ? () => _connect(demo: true) : null,
+            child: Text(context.tr('pairDemo')),
           ),
         ],
-      ),
-    ),
+      );
+    },
   );
 }

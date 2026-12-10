@@ -1,6 +1,22 @@
 {
   "@@locale": "en",
   "guidanceWithdraw": "Withdraw guidance",
+  "updatesVersion": "Version",
+  "updatesCheck": "Check for updates",
+  "updatesChecking": "Checking",
+  "updatesAvailable": "Version {version} is available",
+  "@updatesAvailable": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updatesDownload": "Download update",
+  "updatesCurrent": "You're up to date",
+  "updatesUnpublished": "No mobile release yet",
+  "updatesCheckFailed": "Could not check for updates",
+  "updatesOpenFailed": "Could not open the download",
   "welcomeTitle": "What would you like to work on today?",
   "welcomeExplore": "Explore a project",
   "welcomeExploreDetail": "Understand its structure and entry points",
@@ -45,8 +61,10 @@
   "conversationOffline": "Connection lost",
   "conversationUnavailable": "Chat unavailable",
   "conversationReconnectingHint": "Waiting for the host to respond",
-  "conversationUnavailableHint": "Couldn't load messages",
-  "connectionDetails": "Details",
+  "connectionFailureNetwork": "The network is unreachable",
+  "connectionFailureHost": "The host did not respond in time",
+  "connectionFailureAuthentication": "Host authentication failed",
+  "connectionFailureUnknown": "Couldn’t determine the cause",
   "conversationFailed": "Operation failed; retry",
   "conversationUnknown": "Outcome unconfirmed; check the chat before acting again",
   "conversationCheckResult": "Check outcome",
@@ -66,8 +84,8 @@
   "conversationQueued": "Queued",
   "conversationGenerating": "Responding",
   "conversationWaiting": "Awaiting confirmation",
-  "conversationWaitingChild": "Waiting for 1 subagent",
-  "conversationWaitingChildren": "Waiting for {count} subagents",
+  "conversationWaitingChild": "Waiting for 1 Bot",
+  "conversationWaitingChildren": "Waiting for {count} Bots",
   "@conversationWaitingChildren": {
     "placeholders": {
       "count": {
@@ -257,9 +275,6 @@
   "tool_drag_and_drop": "Drag element",
   "tool_focus": "Focus element",
   "tool_handle_alert": "Handle page alert",
-  "tool_database_catalog": "Browse database",
-  "tool_database_query": "Query database",
-  "tool_database_execute": "Execute database operation",
   "tool_search_memory": "Search memory",
   "tool_review_memories": "Review memories",
   "tool_consolidate_memories": "Merge memories",
@@ -269,7 +284,7 @@
   "tool_create_goal": "Create goal",
   "tool_get_goal": "View goal",
   "tool_update_goal": "Update goal",
-  "tool_spawn_agent": "Subagent",
+  "tool_spawn_agent": "Bot",
   "tool_browser_tabs": "Browser tabs",
   "tool_browser_read": "Read page",
   "tool_browser_navigate": "Open page",
@@ -288,8 +303,6 @@
   "tool_browser_frame": "Switch frame",
   "tool_browser_wait": "Wait for page",
   "tool_browser_screenshot": "Capture page",
-  "tool_ssh_run": "Run SSH command",
-  "tool_ssh_transfer": "Transfer SSH file",
   "tool_list_worktrees": "List worktrees",
   "tool_create_worktree": "New worktree",
   "tool_register_worktree": "Add worktree",
@@ -338,7 +351,7 @@
   "restored": "Restored to home",
   "restore": "Restore",
   "archiveEmpty": "No archived chats",
-  "brand": "CheapRouter Harness",
+  "brand": "Sailry",
   "mobile": "Mobile workspace",
   "preview": "Preview",
   "mixed": "Light and dark",
@@ -357,7 +370,7 @@
   "footer": "SAILRY / MOBILE",
   "tasks": "Tasks",
   "chat": "Chat",
-  "hosts": "Hosts",
+  "hosts": "Devices",
   "resources": "Resources",
   "settings": "Settings",
   "usage": "Usage",
@@ -373,9 +386,9 @@
   "editProject": "Edit project",
   "removeProject": "Remove project",
   "removeProjectWarning": "Removes the project from the list, closes its open terminals, and stops its background commands. Files and chat history are kept.",
-  "projectRemovalMayHaveClosedTerminals": "Some project terminals may already be closed.",
+  "projectRemovalMayHaveClosedTerminals": "Some project terminals may already be closed",
   "worktree": "Worktree",
-  "allHosts": "All hosts",
+  "allHosts": "All devices",
   "all": "All",
   "running": "Running",
   "waiting": "Pending",
@@ -454,7 +467,7 @@
   "fork": "Fork chat",
   "stop": "Stop task",
   "stoppedStatus": "Stopped",
-  "pair": "Connect host",
+  "pair": "Scan to connect to desktop",
   "online": "Online",
   "offline": "Offline",
   "cpu": "CPU",
@@ -465,13 +478,10 @@
   "network": "Network",
   "relay": "Relay",
   "retry": "Retry",
-  "pairTitle": "Connect a host",
-  "pairCode": "Pairing code",
-  "pairInvalid": "Enter 6 digits",
-  "pairTicket": "Pairing ticket",
-  "pairTicketInvalid": "Enter a pairing ticket",
+  "pairTitle": "Scan to connect to desktop",
+  "pairInvalid": "Scan a desktop pairing QR code",
   "workspace": "Workspace",
-  "selectHost": "Choose host",
+  "selectHost": "Choose device",
   "confirm": "Confirm",
   "git": "Git",
   "gitBranches": "Branches",
@@ -601,15 +611,15 @@
   "providers": "Models and providers",
   "about": "About Sailry",
   "modelPicker": "Choose model",
-  "team": "Team",
+  "team": "Squad",
   "executionModel": "Model only",
-  "teamDefault": "Default team",
+  "teamDefault": "Default squad",
   "teamLead": "Lead",
   "memberReset": "Reset model",
   "auto": "Auto",
   "manual": "Ask each time",
   "required": "Describe your task first",
-  "hostConnectPrompt": "Connect a host",
+  "hostConnectPrompt": "Connect to your desktop",
   "hostDisconnected": "Host is offline",
   "hostUpdateRequired": "Update the host to connect",
   "appUpdateRequired": "Update this app to connect",
@@ -632,7 +642,7 @@
   "completionAlerts": "Completion alerts",
   "preferencesFailed": "Preferences not saved; retry",
   "startupFailed": "Startup failed",
-  "pairAction": "Connect",
+  "pairAction": "Scan QR code",
   "pairFailed": "Connection failed; retry",
   "pairExpired": "Pairing code expired; get a new code",
   "pairing": "Connecting",
@@ -649,11 +659,7 @@
   "hostOriginDirect": "Direct pairing",
   "hostOriginSource": "Via {name}",
   "@hostOriginSource": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
+    "placeholders": {"name": {"type": "String"}}
   },
   "hostRemoveFailed": "Could not remove host",
   "hostMetricsFailed": "Cannot read host status",
@@ -674,6 +680,7 @@
   "failureUnknown": "Outcome unconfirmed; check the host state first",
   "failureDenied": "Permission denied",
   "failureUnavailable": "Host not connected",
+  "failureNotConfigured": "Feature unavailable on this host",
   "failureBusy": "Service busy; retry later",
   "failureGeneric": "Operation failed",
   "settingsLoadFailed": "Could not load",
@@ -860,13 +867,78 @@
     }
   },
   "conversationStep": "1 step",
+  "conversationExploring": "Exploring",
+  "conversationExplored": "Explored",
+  "conversationWorking": "Working",
+  "conversationWorked": "Worked",
+  "conversationSummaryRead": "Read files: {count}",
+  "@conversationSummaryRead": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationSummarySearch": "Searches: {count}",
+  "@conversationSummarySearch": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationSummaryList": "Folders listed: {count}",
+  "@conversationSummaryList": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationSummaryCommand": "Commands run: {count}",
+  "@conversationSummaryCommand": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationSummaryOther": "{label} ×{count}",
+  "@conversationSummaryOther": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "conversationSummarySeparator": ", ",
+  "conversationEarlierSteps": "Show {count} earlier",
+  "@conversationEarlierSteps": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "contentShowAll": "Show all {count} lines",
+  "@contentShowAll": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "contentShowLess": "Show less",
   "activityProgress": "Progress",
   "activityBackground": "Background tasks",
   "activityPorts": "Ports",
   "hostConnecting": "Connecting",
   "hostConnected": "Connected",
   "hostNotConnected": "Disconnected",
-  "hostsConnected": "{connected}/{total} hosts connected",
+  "hostsConnected": "{connected}/{total} devices connected",
   "@hostsConnected": {
     "placeholders": {
       "connected": {
@@ -1030,7 +1102,7 @@
   "conversationContextOverflow": "Model context limit exceeded",
   "conversationOutputLimit": "Reply cut at the output limit",
   "demoHost": "MacBook Pro",
-  "demoUnavailable": "This action is unavailable.",
+  "demoUnavailable": "This action is unavailable",
   "demoConversationTitle": "Improve the sign-in form",
   "demoNotesTitle": "Prepare the release review",
   "demoUserMessage": "Improve the sign-in form spacing and keyboard focus. Keep the existing layout.",
@@ -1041,5 +1113,38 @@
   "demoSimulatedReply": "I'll focus on the sign-in page while preserving its layout.\n\n1. Review the field spacing and keyboard focus.\n2. Keep touch targets at least 44 px high.\n3. Check `src/pages/Login.tsx` and `src/styles/login.css` together.\n\nThe release checklist is in `docs/review.md`.",
   "demoTerminalWelcome": "Last login: Sun Nov 15 09:00:00 on ttys001",
   "personalKvConflict": "Personal data conflict: controller values kept",
-  "sessionAlerts": "Chat alerts"
+  "sessionAlerts": "Chat alerts",
+  "groupChatNew": "New group chat",
+  "groupChatEdit": "Edit group chat",
+  "groupChatName": "Group name",
+  "groupChatDescription": "Description",
+  "groupChatInstructions": "Group instructions",
+  "groupChatMembers": "Members",
+  "groupChatCoordinator": "Group lead",
+  "groupChatCoordinatorRequired": "Choose a group lead before saving",
+  "groupChatInheritBotModel": "Inherit Bot setting",
+  "groupChatSave": "Save group",
+  "pairHelp": "Open Settings › Devices on your desktop and scan the phone QR code",
+  "pairDemo": "Try demo",
+  "pairWrongRole": "This code is for adding an executor. Enter it in desktop “Add executor”",
+  "pairNetworkHint": "Check Wireless Data / Local Network permission in Settings, and select a relay server on desktop when pairing over cellular.",
+  "pairCameraFailed": "Camera unavailable. Check camera access and try again",
+  "desktopOffline": "Desktop is offline",
+  "executorOffline": "Executor is offline",
+  "computerScreenWait": "The executor’s screen is in use by “{owner}”. Waiting in line",
+  "@computerScreenWait": {"placeholders": {"owner": {"type": "String"}}},
+  "roleName": "Bot name",
+  "roleNameHint": "e.g. Code Reviewer",
+  "roleDescription": "Description",
+  "roleDescriptionHint": "What this Bot focuses on",
+  "roleInstructions": "Instructions",
+  "roleInstructionsHint": "System prompt and behavior rules",
+  "roleDefaultModel": "Default model",
+  "roleInheritModel": "Follow default model",
+  "groupChatMembersAndLead": "Members & group lead",
+  "groupChatSelectedCount": "{count} selected",
+  "@groupChatSelectedCount": {"placeholders": {"count": {"type": "String"}}},
+  "groupChatSetLead": "Set lead",
+  "generalAssistant": "General Assistant",
+  "generalAssistantWelcome": "Send a message to assign work or @ mention a project or group"
 }

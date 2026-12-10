@@ -1,11 +1,11 @@
 {
-    "name": "CheapRouter Harness",
-    "short_name": "CheapRouter Harness",
+    "name": "sailry_mobile",
+    "short_name": "sailry_mobile",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "CheapRouter Harness mobile remote controller",
+    "description": "A new Flutter project.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

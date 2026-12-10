@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../ui/theme.dart';
 
 /// A single-choice sheet row with a trailing radio mark.
 class ChoiceRow extends StatelessWidget {
@@ -8,6 +9,7 @@ class ChoiceRow extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.leading,
+    this.trailing,
     this.hint = false,
   });
 
@@ -15,6 +17,7 @@ class ChoiceRow extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final Widget? leading;
+  final Widget? trailing;
 
   /// Marks an inherited choice without presenting it as selected.
   final bool hint;
@@ -46,10 +49,17 @@ class ChoiceRow extends StatelessWidget {
                     label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 15, color: colors.onSurface),
+                    style: TextStyle(
+                      fontSize: TypeScale.body,
+                      color: colors.onSurface,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                if (trailing case final trailing?) ...[
+                  const SizedBox(width: 8),
+                  trailing,
+                ],
+                const SizedBox(width: 10),
                 Container(
                   width: 18,
                   height: 18,

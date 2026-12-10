@@ -11,10 +11,12 @@ class TaskRow extends StatelessWidget {
     required this.preview,
     required this.status,
     required this.onTap,
+    this.onLongPress,
     this.tone,
     this.time,
     this.dim = false,
     this.divider = true,
+    this.circularIcon = false,
   });
 
   final Widget icon;
@@ -31,7 +33,9 @@ class TaskRow extends StatelessWidget {
   /// Read rows without a status recede behind active ones.
   final bool dim;
   final bool divider;
+  final bool circularIcon;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   static const _avatar = 46.0;
   static const _gap = 12.0;
@@ -45,22 +49,26 @@ class TaskRow extends StatelessWidget {
         : SailryTheme.statusColor(context, tone!);
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Stack(
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 11),
             child: Row(
               children: [
-                Container(
-                  width: _avatar,
-                  height: _avatar,
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(14),
+                if (circularIcon)
+                  SizedBox(width: _avatar, height: _avatar, child: icon)
+                else
+                  Container(
+                    width: _avatar,
+                    height: _avatar,
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    alignment: Alignment.center,
+                    child: icon,
                   ),
-                  alignment: Alignment.center,
-                  child: icon,
-                ),
                 const SizedBox(width: _gap),
                 Expanded(
                   child: Column(
@@ -75,12 +83,12 @@ class TaskRow extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 15,
+                                fontSize: TypeScale.body,
                                 fontWeight: dim
-                                    ? FontWeight.w400
+                                    ? FontWeight.w500
                                     : FontWeight.w600,
                                 color: dim
-                                    ? colors.onSurface.withValues(alpha: .8)
+                                    ? colors.onSurface.withValues(alpha: .88)
                                     : colors.onSurface,
                               ),
                             ),
@@ -90,7 +98,7 @@ class TaskRow extends StatelessWidget {
                             Text(
                               time!,
                               style: TextStyle(
-                                fontSize: 13,
+                                fontSize: TypeScale.secondary,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
                                 ],
@@ -113,7 +121,7 @@ class TaskRow extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 14,
+                                fontSize: TypeScale.secondary,
                                 color: colors.onSurfaceVariant,
                               ),
                             ),

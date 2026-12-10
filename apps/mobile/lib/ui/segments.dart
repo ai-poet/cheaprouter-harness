@@ -81,14 +81,14 @@ class Segments<T> extends StatelessWidget {
     final onBrand =
         ThemeData.estimateBrightnessForColor(brand) == Brightness.dark
         ? Colors.white
-        : const Color(0xff1c1b17);
+        : SailryTheme.darkInk;
     final color = chosen ? onBrand : colors.onSurfaceVariant;
     final text = label(value);
     final content = icon == null
         ? AnimatedDefaultTextStyle(
             duration: const Duration(milliseconds: 160),
             style: TextStyle(
-              fontSize: 13,
+              fontSize: TypeScale.secondary,
               fontWeight: FontWeight.w500,
               color: color,
             ),

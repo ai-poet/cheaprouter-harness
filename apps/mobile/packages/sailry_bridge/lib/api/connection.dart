@@ -3,7 +3,7 @@ import 'commands.dart';
 import 'conversation.dart';
 import 'ports.dart';
 import 'status.dart';
-import 'terminal.dart';
+import 'topic.dart';
 import 'transfers/download.dart';
 import 'transfers/upload.dart';
 import 'usage.dart';
@@ -15,6 +15,16 @@ class Connection extends NativeHandle {
 
   Future<String> prepare({required String command}) async =>
       await invoke('prepare', {'command': command}) as String;
+
+  Future<TaskAdmission> prepareTask({required String command}) async {
+    final value = await invoke('prepare_task', {'command': command});
+    final handle = nativeHandle(value, 'task_admission');
+    return TaskAdmission.internal(
+      bridge,
+      handle,
+      (value as Map<String, dynamic>)['request'] as String,
+    );
+  }
 
   Future<String> execute({required String request}) async =>
       await invoke('execute', {'request': request}) as String;
@@ -116,11 +126,17 @@ class Connection extends NativeHandle {
     return StatusUpdates.internal(bridge, nativeHandle(value, 'status_updates'));
   }
 
-  Future<TerminalUpdates> watchTerminal({required String terminal}) async {
-    final value = await invoke('watch_terminal', {'terminal': terminal});
-    return TerminalUpdates.internal(
+  Future<TopicUpdates> watchTopic({
+    required String topic,
+    Object? data,
+  }) async {
+    final value = await invoke('watch_topic', {
+      'topic': topic,
+      'data': ?data,
+    });
+    return TopicUpdates.internal(
       bridge,
-      nativeHandle(value, 'terminal_updates'),
+      nativeHandle(value, 'topic_updates'),
     );
   }
 
@@ -130,10 +146,31 @@ class Connection extends NativeHandle {
   }
 }
 
+extension ConnectionSnapshotSeed on Connection {
+  /// Installs a locally cached snapshot before [watch] connects so the native
+  /// Client can attempt cursor-based incremental resume (`node_resume`).
+  Future<void> seedSnapshot(Map<String, dynamic> snapshot) async {
+    if (snapshot.isEmpty) return;
+    try {
+      await invoke('seed_snapshot', {'snapshot': snapshot});
+    } catch (_) {
+      // Test doubles or older native builds fall back cleanly to full sync.
+    }
+  }
+}
+
 class Updates extends NativeHandle {
   Updates.internal(super.bridge, super.handle);
 
   Future<void> close() => closeNative();
 
-  Future<String> next() async => await nextValue() as String;
+  Future<String> next() => nextObservationView(this);
+}
+
+class TaskAdmission extends NativeHandle {
+  TaskAdmission.internal(super.bridge, super.handle, this.request);
+  final String request;
+
+  Future<Map<String, dynamic>> next() async =>
+      await nextValue() as Map<String, dynamic>;
 }

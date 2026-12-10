@@ -6,6 +6,7 @@ import '../../../ui/kit.dart';
 import '../../../ui/identity_avatar.dart';
 import 'choice_row.dart';
 import 'team.dart';
+import '../../../ui/theme.dart';
 
 /// A team's appearance; the Default team and plain teams share one icon.
 class TeamIcon extends StatelessWidget {
@@ -74,7 +75,10 @@ class TeamBar extends StatelessWidget {
                         teamName(state.execution, team, context.tr),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 14, color: colors.onSurface),
+                        style: TextStyle(
+                          fontSize: TypeScale.secondary,
+                          color: colors.onSurface,
+                        ),
                       ),
                     ),
                     AppIcon(
@@ -107,7 +111,10 @@ class TeamBar extends StatelessWidget {
                     context,
                     key: ValueKey('team-member-${role['id']}'),
                     name: text(role['name']),
-                    identity: {'appearance': state.appearance(role)},
+                    identity: {
+                      'id': role['id'],
+                      'appearance': state.appearance(role),
+                    },
                     fallback: 'bot',
                     selected: member == role['id'],
                     dot: state.overridden(text(role['id'])),
@@ -193,6 +200,8 @@ class TeamList extends StatelessWidget {
     required this.state,
     required this.onBack,
     required this.onSelected,
+    this.onCreateGroup,
+    this.onEditGroup,
   });
 
   final SessionTeam state;
@@ -200,16 +209,31 @@ class TeamList extends StatelessWidget {
 
   /// Receives the stored team, or null for the Default team.
   final ValueChanged<Map<String, dynamic>?> onSelected;
+  final VoidCallback? onCreateGroup;
+  final ValueChanged<Map<String, dynamic>>? onEditGroup;
 
   @override
   Widget build(BuildContext context) {
     final current = state.team?['id'];
-    Widget row(Map<String, dynamic>? team) => ChoiceRow(
-      key: ValueKey('team-${team?['id'] ?? 'default'}'),
-      leading: TeamIcon(team: team, size: 28),
-      label: teamName('team', team, context.tr),
-      selected: state.execution == 'team' && team?['id'] == current,
-      onTap: () => onSelected(team),
+    Widget row(Map<String, dynamic>? team) => Row(
+      children: [
+        Expanded(
+          child: ChoiceRow(
+            key: ValueKey('team-${team?['id'] ?? 'default'}'),
+            leading: TeamIcon(team: team, size: 28),
+            label: teamName('team', team, context.tr),
+            selected: state.execution == 'team' && team?['id'] == current,
+            onTap: () => onSelected(team),
+          ),
+        ),
+        if (team != null && onEditGroup != null)
+          IconButton(
+            key: ValueKey('team-edit-${team['id']}'),
+            tooltip: context.tr('groupChatEdit'),
+            onPressed: () => onEditGroup!(team),
+            icon: const AppIcon('settings', size: 18),
+          ),
+      ],
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -229,10 +253,18 @@ class TeamList extends StatelessWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
-            const SizedBox(width: 48),
+            if (onCreateGroup != null)
+              IconButton(
+                key: const ValueKey('team-create-group'),
+                tooltip: context.tr('groupChatNew'),
+                onPressed: onCreateGroup,
+                icon: const AppIcon('plus', size: 18),
+              )
+            else
+              const SizedBox(width: 48),
           ],
         ),
-        row(null),
+        if (state.catalog.isNotEmpty || state.members.isNotEmpty) row(null),
         for (final team in state.teams) row(team),
       ],
     );

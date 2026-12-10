@@ -5,10 +5,8 @@ import '../../runtime/json.dart';
 import 'pair_form.dart';
 import '../../runtime/session.dart';
 import '../../ui/kit.dart';
+import 'contributions.dart';
 import 'resources_page.dart';
-import 'projects_page.dart';
-import 'ports_page.dart';
-import '../conversations/tasks_page.dart';
 import 'host/host_info_card.dart';
 import 'host/host_sheet.dart';
 import 'host/host_tabs.dart';
@@ -16,8 +14,9 @@ import 'host/metric_history.dart';
 import 'host/resource_cards.dart';
 
 class HostsPage extends StatefulWidget {
-  const HostsPage({super.key, this.onBrowse});
-  final ValueChanged<String>? onBrowse;
+  const HostsPage({super.key, this.onBrowseTasks, this.projectList});
+  final ValueChanged<TaskBrowse>? onBrowseTasks;
+  final Widget? Function(HostConnection host)? projectList;
   @override
   State<HostsPage> createState() => _HostsPageState();
 }
@@ -75,6 +74,9 @@ class _HostsPageState extends State<HostsPage> {
       });
       if (mounted && _host == host && generation == _generation) {
         final metrics = object(response['data']);
+        // Report true end-to-end transport RTT from the link telemetry rather
+        // than timing read_host_metrics (which includes host-side CPU/GPU sampling).
+        final latency = linkLatency(host.transport);
         // Node only reports rates when its previous detailed read is under
         // five seconds old. After a pause, read again shortly instead of
         // charting a gap.
@@ -83,9 +85,7 @@ class _HostsPageState extends State<HostsPage> {
           setState(() {
             _metrics = metrics;
             if (!again) {
-              _history.add(
-                MetricSample.read(metrics, linkLatency(host.transport)),
-              );
+              _history.add(MetricSample.read(metrics, latency));
             }
             _error = null;
           });
@@ -120,24 +120,18 @@ class _HostsPageState extends State<HostsPage> {
 
   void _select() => showHostSheet(context, onPair: _pair);
 
-  void _browse(String kind) {
-    final host = _host!;
-    if (kind == 'ports') {
-      pushPage(context, PortsPage(host: host));
-    } else if (kind == 'projects') {
-      pushPage(context, ProjectsPage(host: host));
-    } else if (widget.onBrowse != null) {
-      widget.onBrowse!(kind);
-    } else {
-      pushPage(
-        context,
-        TasksPage(
-          initialFilter: kind == 'terminals' ? 'terminal' : 'all',
-          sessionsOnly: kind == 'sessions',
-        ),
-      );
-    }
-  }
+  VoidCallback? _browse(HostConnection host, String kind) => switch ((
+    kind,
+    widget.projectList,
+    widget.onBrowseTasks,
+  )) {
+    ('projects', final build?, _) => () {
+      final page = build(host);
+      if (page != null) pushPage(context, page);
+    },
+    ('sessions', _, final browse?) => () => browse(const TaskBrowse.sessions()),
+    _ => null,
+  };
 
   /// Keeps the host switcher above a state so another host stays reachable.
   Widget _blocked(HostConnection host, Widget state) => Column(
@@ -218,9 +212,21 @@ class _HostsPageState extends State<HostsPage> {
             children: [
               HostBar(host: host, onTap: _select),
               const SizedBox(height: 14),
-              HostInfoCard(host: host, metrics: _metrics, history: _history),
+              ListenableBuilder(
+                listenable: Listenable.merge([host, host.transportListenable]),
+                builder: (context, _) => HostInfoCard(
+                  host: host,
+                  metrics: _metrics,
+                  history: _history,
+                  latency: linkLatency(host.transport),
+                ),
+              ),
               gap,
-              CountsCard(host: host, onOpen: _browse),
+              CountsCard(
+                host: host,
+                action: (kind) => _browse(host, kind),
+                browseTasks: widget.onBrowseTasks,
+              ),
               if (_metrics.isNotEmpty) ...[
                 gap,
                 TrendCard(history: _history),
