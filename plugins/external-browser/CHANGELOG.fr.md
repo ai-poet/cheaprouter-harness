@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.6
+
+- Ajout de l'outil en lecture seule `browser_snapshot` renvoyant le texte visible et les éléments interactifs sans modifier le DOM
+
 ## 0.1.5
 
 - Le chemin d'envoi est décrit comme relatif au worktree ; les chemins absolus n'ont jamais été acceptés

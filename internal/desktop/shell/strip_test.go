@@ -98,8 +98,8 @@ func testStripPlace(t *testing.T) {
 		if end(box) != f.Bounds.X-ButtonGap || o.Bounds.X != end(f.Bounds)+ButtonGap {
 			t.Errorf("open %v: the band is not strip %v, Find %v, overview %v", open, box, f.Bounds, o.Bounds)
 		}
-		if open && end(o.Bounds) > 1280-PanelWidth {
-			t.Errorf("the overview %v is over the panel, which starts at %v", o.Bounds, 1280-PanelWidth)
+		if open && end(o.Bounds) > 1280-a.PanelWidth {
+			t.Errorf("the overview %v is over the panel, which starts at %v", o.Bounds, 1280-a.PanelWidth)
 		}
 		// The strip's box is all of it: none is left beside the toggle,
 		// which stays where it was.
@@ -131,6 +131,7 @@ func testStripFolds(t *testing.T) {
 	a.Data.Find("sailry/release").Status = preview.Unread
 	still(tt)
 	wide, _, _ := stripButtons(tt)
+	a.PanelWidth = 560
 	a.PanelOpen = true
 	still(tt)
 	sessions, more, box := stripButtons(tt)

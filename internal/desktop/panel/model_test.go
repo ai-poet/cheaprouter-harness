@@ -362,3 +362,19 @@ func TestPassingFileTab(t *testing.T) {
 		t.Fatal("a page without a tab closed one")
 	}
 }
+
+func TestPanelDefaultWidthResolution(t *testing.T) {
+	if got := resolvePanelDefaultWidth(0.35, 500, 1200); got != 420 {
+		t.Fatalf("ratio precedence = %v, want 420", got)
+	}
+	if got := resolvePanelDefaultWidth(0, 500, 1200); got != 500 {
+		t.Fatalf("fixed width fallback = %v, want 500", got)
+	}
+	if got := resolvePanelDefaultWidth(1.2, 0, 1200); got != 0 {
+		t.Fatalf("out-of-range ratio = %v, want 0", got)
+	}
+	s := New(&viewmodel.Workspace{})
+	if got := s.ActiveDefaultWidth(1200); got != 0 {
+		t.Fatalf("empty panel ActiveDefaultWidth = %v, want 0", got)
+	}
+}

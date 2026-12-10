@@ -9,6 +9,14 @@ function prepare(action, args) {
   if (action === 'wait' && (!Number.isFinite(args.seconds) || args.seconds < 0)) {
     return {isError:true,error:{code:'invalid_request',message:'browser wait seconds must be finite and non-negative'}};
   }
+  if (action === 'snapshot') {
+    if (args.viewport_only !== undefined && typeof args.viewport_only !== 'boolean') {
+      return {isError:true,error:{code:'invalid_request',message:'browser snapshot viewport_only must be a boolean'}};
+    }
+    if (args.max_elements !== undefined && (!Number.isInteger(args.max_elements) || args.max_elements < 1)) {
+      return {isError:true,error:{code:'invalid_request',message:'browser snapshot max_elements must be a positive integer'}};
+    }
+  }
   // The Node owns URL validation, confined files, driver access and session lifetime.
   return {action, arguments:args};
 }
@@ -27,6 +35,7 @@ export function extract_attribute(args) { return prepare('extract_attribute', ar
 export function extract_links(args) { return prepare('extract_links', args); }
 export function page_info(args) { return prepare('page_info', args); }
 export function page_source(args) { return prepare('page_source', args); }
+export function snapshot(args) { return prepare('snapshot', args); }
 export function wait_for_element(args) { return prepare('wait_for_element', args); }
 export function wait(args) { return prepare('wait', args); }
 export function wait_for_page_load(args) { return prepare('wait_for_page_load', args); }

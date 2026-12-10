@@ -15,6 +15,7 @@ type Round struct {
 	StartedMs                               int64
 	Status                                  int
 	Outcome, Failure, End, Gateway          string
+	UpstreamClass, ResponseFormat           string
 	FirstUs, ElapsedUs, Output, Input, Read *uint64
 	HasUsage, AfterCompaction, DialTimeout  bool
 	Forbidden                               bool
@@ -73,6 +74,9 @@ func Diagnose(r Round, predecessor *Round) Verdict {
 			v = cache
 		}
 	}
+	if v.CauseKey == "" && validUpstreamErrorClass(r.UpstreamClass) {
+		v.CauseKey = r.UpstreamClass
+	}
 	if r.Forbidden || r.Status == 403 {
 		v.Actions = append(v.Actions, "diagnosis_action_account")
 	}
@@ -90,6 +94,17 @@ func Diagnose(r Round, predecessor *Round) Verdict {
 	}
 	v.RetryAfterMs, v.RetryDelayMs = r.RetryAfterMs, r.RetryDelayMs
 	return v
+}
+
+func validUpstreamErrorClass(value string) bool {
+	switch value {
+	case "invalid_key", "forbidden", "quota", "rate_limit", "concurrency_limit",
+		"overloaded", "context_overflow", "usage_missing", "html_gateway",
+		"stream_interrupted", "truncated", "dial_timeout", "stream_stalled":
+		return true
+	default:
+		return false
+	}
 }
 
 func diagnoseCache(r, p Round) (Verdict, bool) {

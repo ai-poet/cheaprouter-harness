@@ -66,12 +66,12 @@ func TestExternalBrowserRouting(t *testing.T) {
 	worker.steps = [][][3]string{
 		discover,
 		{{"local", tool("browser_navigate"), `{"url":"file:///etc/passwd"}`}},
-		{{"mismatch", tool("browser_wait"), `{"seconds":-1}`}},
+		{{"mismatch", tool("browser_wait"), `{"seconds":-1}`}, {"bad_snapshot", tool("browser_snapshot"), `{"max_elements":0}`}},
 		{{"close", tool("browser_close_session"), `{}`}},
 	}
 	planner.steps = [][][3]string{
-		{{"discover", "tool_search", `{"query":"select:` + tool("browser_click") + `"}`}},
-		{{"click", tool("browser_click"), `{"selector":"#submit"}`}},
+		{{"discover", "tool_search", `{"query":"select:` + tool("browser_click") + `,` + tool("browser_snapshot") + `"}`}},
+		{{"click", tool("browser_click"), `{"selector":"#submit"}`}, {"snapshot", tool("browser_snapshot"), `{"max_elements":0}`}},
 	}
 	secret := protocol.NewSecret("browser-key")
 	provider := protocol.DefaultConversationProvider()
@@ -149,6 +149,10 @@ func TestExternalBrowserRouting(t *testing.T) {
 		refused(fault, protocol.ErrorCodeInvalidRequest, "browser arguments must be an object of at most 64 KiB")
 		_, fault = use(session.ID, session.Worktree, protocol.ExternalBrowserActionEvaluateJs, `{"script":"`+strings.Repeat("a", 64*1024)+`"}`, nil)
 		refused(fault, protocol.ErrorCodeInvalidRequest, "browser arguments must be an object of at most 64 KiB")
+		_, fault = use(session.ID, session.Worktree, protocol.ExternalBrowserActionSnapshot, `{"max_elements":0}`, nil)
+		refused(fault, protocol.ErrorCodeInvalidRequest, "browser snapshot max_elements must be a positive integer")
+		_, fault = use(session.ID, session.Worktree, protocol.ExternalBrowserActionSnapshot, `{"viewport_only":"yes"}`, nil)
+		refused(fault, protocol.ErrorCodeInvalidRequest, "browser snapshot viewport_only must be a boolean")
 		_, fault = use(session.ID, protocol.NewWorktreeID(), protocol.ExternalBrowserActionCloseSession, `{}`, nil)
 		refused(fault, protocol.ErrorCodePermissionDenied, "resource session belongs to another worktree")
 		_, fault = use(protocol.NewSessionID(), session.Worktree, protocol.ExternalBrowserActionCloseSession, `{}`, nil)
@@ -197,6 +201,9 @@ func TestExternalBrowserRouting(t *testing.T) {
 		}
 		if err := check(protocol.ExternalBrowserActionPageInfo); err != nil {
 			t.Fatalf("read action needs more than the read permission: %v", err)
+		}
+		if err := check(protocol.ExternalBrowserActionSnapshot); err != nil {
+			t.Fatalf("snapshot action needs more than the read permission: %v", err)
 		}
 		var denied *protocol.Fault
 		if err := check(protocol.ExternalBrowserActionClick); !errors.As(err, &denied) || denied.Code != protocol.ErrorCodePermissionDenied {
@@ -255,7 +262,7 @@ func TestExternalBrowserRouting(t *testing.T) {
 				t.Fatalf("declared tool %s was not offered: %v", name, offered[1])
 			}
 		}
-		if len(declared) != 49 {
+		if len(declared) != 50 {
 			t.Fatalf("package declares %d tools", len(declared))
 		}
 		if !strings.Contains(results["local"], "external browser URLs must use HTTP or HTTPS without credentials") {
@@ -263,6 +270,9 @@ func TestExternalBrowserRouting(t *testing.T) {
 		}
 		if !strings.Contains(results["mismatch"], "browser wait seconds must be finite and non-negative") {
 			t.Fatalf("negative wait result = %q", results["mismatch"])
+		}
+		if !strings.Contains(results["bad_snapshot"], "browser snapshot max_elements must be a positive integer") {
+			t.Fatalf("invalid snapshot result = %q", results["bad_snapshot"])
 		}
 		// Closing is a control action: full permission approves it, and it
 		// runs through the Node's browser owner.
@@ -285,6 +295,9 @@ func TestExternalBrowserRouting(t *testing.T) {
 		planner.mu.Unlock()
 		if len(offered) != 3 || !strings.Contains(results["click"], "planning mode permits read-only tools") {
 			t.Fatalf("plan turn requests = %d, click result = %q", len(offered), results["click"])
+		}
+		if !strings.Contains(results["snapshot"], "browser snapshot max_elements must be a positive integer") {
+			t.Fatalf("plan turn should permit read-only snapshot validation, got %q", results["snapshot"])
 		}
 		if sessions := node.externalBrowser.Sessions(); len(sessions) != 0 {
 			t.Fatalf("plan turn started browser sessions %v", sessions)

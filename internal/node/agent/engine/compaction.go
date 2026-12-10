@@ -468,6 +468,8 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 				slog.String("provider", summaryBinding.Provider.ID.String()),
 				slog.String("model", summaryBinding.Config.Model),
 				slog.Int("output_bytes", len(rawText)),
+				slog.String("output_bytes_bucket", compactionSizeBucket(len(rawText))),
+				slog.String("response_format", string(model.ClassifyResponseFormat([]byte(rawText)))),
 				slog.Int("output_lines", strings.Count(rawText, "\n")+1),
 				slog.Bool("has_fence", strings.Contains(rawText, "```")),
 				slog.Bool("has_brace", strings.Contains(rawText, "{")),
@@ -477,6 +479,21 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, message))
 	}
 	return r.saveCompaction(x, binding, route, state, plan, summaryID, summary.Render(), compactedFiles(summary), plan.carry, usage, attempts)
+}
+
+func compactionSizeBucket(size int) string {
+	switch {
+	case size <= 0:
+		return "empty"
+	case size <= 128:
+		return "tiny"
+	case size <= 1024:
+		return "small"
+	case size <= 8192:
+		return "medium"
+	default:
+		return "large"
+	}
 }
 
 func compactionSummaryPreview(raw string, maxRunes int) string {

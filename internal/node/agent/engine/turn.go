@@ -358,6 +358,7 @@ func (r *Runtime) turn(x *execution) error {
 	if err != nil {
 		return err
 	}
+	x.contextLimit = model.ContextLimit(binding)
 	x.sessionRoute = model.RouteOf(languageModel, inv.Session.ID).Session
 	if err = r.captureTools(x); err != nil {
 		return err

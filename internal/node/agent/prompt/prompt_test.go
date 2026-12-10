@@ -319,3 +319,36 @@ func TestPlanModeKeepsSessionHTMLSeparateFromProjectWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptWorkflowStandardVsFlagship(t *testing.T) {
+	t.Parallel()
+	standard := Workflow(protocol.WorkModeCode, false, true)
+	if !strings.Contains(standard, "Complete focused or single-track work directly") ||
+		!strings.Contains(standard, "never duplicate or re-inspect") {
+		t.Fatalf("standard workflow missing direct-first delegation guidance: %q", standard)
+	}
+	if strings.Contains(standard, "Coordinate work in parallel like a swarm lead") ||
+		strings.Contains(standard, "default to delegating") {
+		t.Fatalf("standard workflow must not inject flagship swarm-lead prompt: %q", standard)
+	}
+
+	flagship := Workflow(protocol.WorkModeFlagship, false, true)
+	if !strings.Contains(flagship, "Active work mode: Flagship") ||
+		!strings.Contains(flagship, "Coordinate work in parallel like a swarm lead") ||
+		!strings.Contains(flagship, "do not re-search or re-inspect scope") {
+		t.Fatalf("flagship workflow missing swarm-lead or anti-duplication guidance: %q", flagship)
+	}
+
+	for _, mode := range []protocol.WorkMode{protocol.WorkModeCode, protocol.WorkModeFlagship} {
+		noDelegation := Workflow(mode, false, false)
+		if !strings.Contains(noDelegation, "Delegation is unavailable in this turn.") ||
+			strings.Contains(noDelegation, "Coordinate work in parallel like a swarm lead") {
+			t.Fatalf("mode %s without delegation gave unexpected workflow: %q", mode, noDelegation)
+		}
+	}
+
+	child := Workflow(protocol.WorkModeFlagship, true, true)
+	if !strings.Contains(child, "Delegated children cannot create or control other agents.") {
+		t.Fatalf("child workflow missing child restriction: %q", child)
+	}
+}

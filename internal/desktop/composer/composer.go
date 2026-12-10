@@ -453,8 +453,21 @@ func (s *State) toolbar(c *ui.Context, ctx *Context, actions Actions, submit fun
 	}
 	ui.Row(c.Key("toolbar")).FillWidth().MinWidth(0).MinHeight(32).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		ui.Row(c.Key("start")).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-			kit.IconButton(c.Key("attach"), icons.Plus, i18n.T(c, "composer_attachment"), 32, false).Radius(16).
-				Disabled(!s.canPickFiles(ctx)).OnClick(func() { s.openFiles(c, ctx) })
+			if ctx.AttachMenu != nil && !ctx.Readonly {
+				var pickLocal func()
+				if s.canPickFiles(ctx) {
+					pickLocal = func() { s.openFiles(c, ctx) }
+				}
+				kit.MenuButton(c.Key("attach"), s.menuID("attach"), func(b ui.Element) {
+					kit.IconLook(c, b, icons.Plus, i18n.T(c, "composer_attachment"), "", 32, false)
+					b.Radius(16).Shrink(0)
+				}, func(m *kit.Menu) {
+					ctx.AttachMenu(c, m, pickLocal)
+				}, kit.MenuOptions{At: ui.AnchorTopStart, Self: ui.AnchorBottomStart, MaxHeight: 360})
+			} else {
+				kit.IconButton(c.Key("attach"), icons.Plus, i18n.T(c, "composer_attachment"), 32, false).Radius(16).
+					Shrink(0).Disabled(!s.canPickFiles(ctx)).OnClick(func() { s.openFiles(c, ctx) })
+			}
 			if compact {
 				s.settingsButton(c, ctx, actions)
 			} else {

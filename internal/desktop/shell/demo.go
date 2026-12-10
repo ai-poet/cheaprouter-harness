@@ -30,19 +30,21 @@ import (
 // stage is the conversations a window shows and the state that belongs to
 // them.
 type stage struct {
-	data       *viewmodel.Data
-	sidebar    *sidebar.State
-	messages   *conversation.State
-	panel      *panel.State
-	projects   *panel.Projects
-	drafts     map[string]*composer.State
-	children   map[string][]conversation.Turn
-	panes      workspace
-	panels     conversationPanels
-	panelOpen  bool
-	panelWidth float32
-	shown      string
-	overview   *projectOverview
+	data           *viewmodel.Data
+	sidebar        *sidebar.State
+	messages       *conversation.State
+	panel          *panel.State
+	projects       *panel.Projects
+	drafts         map[string]*composer.State
+	children       map[string][]conversation.Turn
+	panes          workspace
+	panels         conversationPanels
+	panelOpen      bool
+	panelWidth     float32
+	panelAutoWidth float32
+	panelResized   bool
+	shown          string
+	overview       *projectOverview
 }
 
 // demoMode is the demo while it shows: the stage that waits, the language
@@ -64,13 +66,13 @@ type demoMode struct {
 func (a *App) onStage() stage {
 	return stage{data: a.Data, sidebar: a.Sidebar, messages: a.Messages, panel: a.Panel, projects: a.Projects,
 		drafts: a.drafts, children: a.children, panes: a.panes, panels: a.panels, panelOpen: a.PanelOpen,
-		panelWidth: a.PanelWidth, shown: a.shown, overview: a.overview}
+		panelWidth: a.PanelWidth, panelAutoWidth: a.panelAutoWidth, panelResized: a.panelResized, shown: a.shown, overview: a.overview}
 }
 
 func (a *App) setStage(s stage) {
 	a.Data, a.Sidebar, a.Messages, a.Panel, a.Projects = s.data, s.sidebar, s.messages, s.panel, s.projects
 	a.drafts, a.children, a.panes, a.panels = s.drafts, s.children, s.panes, s.panels
-	a.PanelOpen, a.PanelWidth, a.shown, a.overview = s.panelOpen, s.panelWidth, s.shown, s.overview
+	a.PanelOpen, a.PanelWidth, a.panelAutoWidth, a.panelResized, a.shown, a.overview = s.panelOpen, s.panelWidth, s.panelAutoWidth, s.panelResized, s.shown, s.overview
 }
 
 // Demo reports whether the window shows the demo conversations.

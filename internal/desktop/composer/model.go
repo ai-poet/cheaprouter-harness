@@ -13,7 +13,10 @@ import (
 // from the backend's data. The composer reads it and changes none of it;
 // the user's choices go to State and the backend through Actions.
 type Context struct {
-	Models []Model
+	// AttachMenu, when set, turns the "+" attach button into a host-built popup
+	// menu. pickLocal invokes the native file picker when available (nil if not).
+	AttachMenu func(c *ui.Context, m *kit.Menu, pickLocal func())
+	Models     []Model
 	// MemberModels are the models a team member may take, nil for Models:
 	// on another Node only that Node's own, since a member's choice is not
 	// forwarded with the local Node's provider as the lead's is.

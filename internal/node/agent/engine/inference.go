@@ -82,8 +82,9 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		languageModel = x.renewedModel
 	}
 	finalHandoff := budget.handoff()
+	canDelegate := capturedModel(binding).Tools && !finalHandoff && findTool(x.tools, "spawn_agent") != nil
 	parts := []prompt.Part{
-		{Key: "workflow", Text: prompt.Workflow(binding.Config.Mode, x.inv.Session.Delegation != nil)},
+		{Key: "workflow", Text: prompt.Workflow(binding.Config.Mode, x.inv.Session.Delegation != nil, canDelegate)},
 		{Key: "execution_identity", Text: fmt.Sprintf("Current execution identity\nSession ID: %s\nTurn ID: %s\nUse these IDs for this execution; copied history and summaries may refer to a source session.", x.inv.Session.ID, x.inv.Run.Turn)},
 		{Key: "delegation", Text: r.delegationContext(x, state)},
 		{Key: "skills", Text: x.skillContext},
