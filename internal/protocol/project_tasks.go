@@ -208,14 +208,5 @@ func (value TurnOrigin) MarshalJSON() ([]byte, error) {
 // requested given the session or card ceiling. A policy can restrict, never
 // elevate, and unknown permission values always fail closed.
 func ProjectTaskPermissionAllowed(ceiling, requested Permission) bool {
-	switch ceiling {
-	case PermissionFull:
-		return requested == PermissionFull || requested == PermissionProject || requested == PermissionAsk
-	case PermissionProject:
-		return requested == PermissionProject || requested == PermissionAsk
-	case PermissionAsk:
-		return requested == PermissionAsk
-	default:
-		return false
-	}
+	return ceiling.Allows(requested)
 }

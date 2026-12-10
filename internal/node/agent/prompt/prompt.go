@@ -42,12 +42,16 @@ func Policy(mode protocol.WorkMode, permission protocol.Permission, child bool) 
 	switch permission {
 	case protocol.PermissionAsk:
 		return text("ask")
+	case protocol.PermissionSmart:
+		return text("smart")
 	case protocol.PermissionProject:
 		return text("project")
 	case protocol.PermissionFull:
 		return text("full")
+	default:
+		// Unknown permission enums always fall back to the strictest policy.
+		return text("ask")
 	}
-	panic("invalid captured permission")
 }
 func Workflow(mode protocol.WorkMode, child, delegation bool) string {
 	instruction := text("direct")

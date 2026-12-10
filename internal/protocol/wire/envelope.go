@@ -208,6 +208,7 @@ type Endpoint struct {
 	Name            *string `json:"name"`
 	Platform        string  `json:"platform"`
 	HasNode         *bool   `json:"has_node,omitempty"`
+	SmartApproval   bool    `json:"smart_approval,omitempty"`
 }
 
 func (endpoint *Endpoint) UnmarshalJSON(data []byte) error {

@@ -67,3 +67,39 @@ func checkCompatibility(controllerProtocol *uint16, controllerVersion *string, h
 		},
 	}
 }
+
+// SupportsSmartApproval reports whether an inspected peer advertised opt-in
+// Smart approval support. Older peers omit this field and default to false.
+func SupportsSmartApproval(info PeerInfo) bool {
+	return info.SmartApproval
+}
+
+// NormalizePeerPermission maps any unknown permission enum received from a
+// peer (decoded under PeerData tolerance) down to PermissionAsk so an unknown
+// enum never resolves to elevated authority.
+func NormalizePeerPermission(value protocol.Permission) protocol.Permission {
+	return value.Effective()
+}
+
+// NegotiatePermissionForPeer adapts a permission value for a peer whose Smart
+// approval capability is peerSupportsSmart. Unknown values and unsupported
+// Smart requests always downgrade to PermissionAsk, never to Project or Full.
+func NegotiatePermissionForPeer(requested protocol.Permission, peerSupportsSmart bool) protocol.Permission {
+	effective := requested.Effective()
+	if effective == protocol.PermissionSmart && !peerSupportsSmart {
+		return protocol.PermissionAsk
+	}
+	return effective
+}
+
+// ValidatePermissionForPeer rejects unknown permission enums and refuses
+// sending PermissionSmart to a peer that has not advertised support.
+func ValidatePermissionForPeer(requested protocol.Permission, peerSupportsSmart bool) error {
+	if !requested.Known() {
+		return &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "unsupported permission mode"}
+	}
+	if requested == protocol.PermissionSmart && !peerSupportsSmart {
+		return &protocol.Fault{Code: protocol.ErrorCodeConflict, Message: "remote Host does not support Smart approval"}
+	}
+	return nil
+}

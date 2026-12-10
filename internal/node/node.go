@@ -80,6 +80,7 @@ type Node struct {
 	watches          *workspaceWatches
 	codeIndex        *codeIndexControls
 	projectRoot      string // canonical directory, when configured
+	smartApproval    bool   // opt-in PermissionSmart feature flag (default off)
 	computerOverlay  computer.Overlay
 	computerScreen   computer.Screen
 	computerMirror   computer.Mirror
@@ -185,6 +186,11 @@ type Options struct {
 	// ApprovalAdvice enables process-local suggestions for the Desktop controller.
 	ApprovalAdvice bool
 
+	// SmartApproval enables opt-in PermissionSmart admission, workspace
+	// auto-approval of reversible edits, automated pre-review for bounded
+	// low-risk commands, and Link capability advertisement. Defaults to false.
+	SmartApproval bool
+
 	// Scripted models opt into auxiliary requests so their turn scripts stay deterministic.
 	scriptedSuggestions bool
 	knowledge           func(*knowledgeservice.Options)
@@ -232,8 +238,8 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		_ = profile.Close()
 		return nil, err
 	}
-	nodeContext, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	value := &Node{cancel: cancel, profile: profile, projectRoot: options.ProjectRoot, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
+	nodeContext, cancel := context.WithCancel(store.WithSmartApproval(context.WithoutCancel(ctx), options.SmartApproval))
+	value := &Node{cancel: cancel, profile: profile, projectRoot: options.ProjectRoot, smartApproval: options.SmartApproval, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
 	value.modules, value.registeredModules = assembly, registered
 	if len(registered) != 0 {
 		value.moduleClock = options.DispatchClock
@@ -304,7 +310,7 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 	value.modelFactory = options.Model
 	value.mediaPoll = model.MediaVideoPoll
 	value.telemetry = newTelemetry(options.Telemetry)
-	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{FollowUps: options.Model == nil || options.scriptedSuggestions, ApprovalAdvice: options.ApprovalAdvice, Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
+	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{FollowUps: options.Model == nil || options.scriptedSuggestions, ApprovalAdvice: options.ApprovalAdvice, SmartApproval: options.SmartApproval, Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
 	if err := value.agent.Recover(ctx); err != nil {
 		cancel()
 		value.closeAuth()

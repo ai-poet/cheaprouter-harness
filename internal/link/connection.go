@@ -66,7 +66,9 @@ func newConnectionTelemetry(ctx context.Context, initial ConnectionInfo, sample 
 			if err != nil || info.Closed != nil {
 				return
 			}
-			state.publish(selectedConnectionInfo(info))
+			next := selectedConnectionInfo(info)
+			next.SmartApproval = initial.SmartApproval
+			state.publish(next)
 		}
 	}()
 	return state
@@ -113,12 +115,14 @@ func (state *connectionTelemetry) isClosed() bool {
 	return state.closed
 }
 
-func (link *Link) newSlotTelemetry(slot *outgoingSlot, connection *iroh.Connection, info iroh.ConnectionInfo) *connectionTelemetry {
+func (link *Link) newSlotTelemetry(slot *outgoingSlot, connection *iroh.Connection, info iroh.ConnectionInfo, smartApproval bool) *connectionTelemetry {
 	ticks := link.ticks
 	if ticks == nil {
 		ticks = connectionTicks
 	}
-	return newConnectionTelemetry(slot.ctx, selectedConnectionInfo(info), connection.Info, connection.WaitPath, ticks)
+	initial := selectedConnectionInfo(info)
+	initial.SmartApproval = smartApproval
+	return newConnectionTelemetry(slot.ctx, initial, connection.Info, connection.WaitPath, ticks)
 }
 
 // A failed sample retires the sampler, not necessarily the connection. Reuse
@@ -130,7 +134,7 @@ func (link *Link) refreshConnectionTelemetry(slot *outgoingSlot, connection *iro
 		slot.mu.Unlock()
 		return
 	}
-	slot.telemetry = link.newSlotTelemetry(slot, connection, info)
+	slot.telemetry = link.newSlotTelemetry(slot, connection, info, slot.info.SmartApproval)
 	slot.mu.Unlock()
 	link.notifyConnChanged()
 	if previous != nil {
@@ -235,7 +239,7 @@ func (remote *Remote) WatchConnection(ctx context.Context, callback func(Connect
 }
 
 func equalConnectionInfo(first, second ConnectionInfo) bool {
-	if first.Route == nil != (second.Route == nil) || first.RTTMS == nil != (second.RTTMS == nil) {
+	if first.Route == nil != (second.Route == nil) || first.RTTMS == nil != (second.RTTMS == nil) || first.SmartApproval != second.SmartApproval {
 		return false
 	}
 	return (first.Route == nil || *first.Route == *second.Route) && (first.RTTMS == nil || *first.RTTMS == *second.RTTMS)

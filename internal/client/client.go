@@ -79,6 +79,9 @@ func (client *Client) Dispatch(ctx context.Context, request protocol.Request) (l
 	if request.Target != client.Target() {
 		return link.Admission{}, fault(protocol.ErrorCodeWrongTarget, "request belongs to another Node")
 	}
+	if err := client.validateCommandPermission(request.Command); err != nil {
+		return link.Admission{}, err
+	}
 	client.mu.RLock()
 	observe := client.dispatched
 	client.mu.RUnlock()

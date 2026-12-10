@@ -103,6 +103,11 @@ func startProjectWorkConfig(ctx context.Context, db *sql.Conn, draft protocol.Co
 		switch *input.Permission {
 		case protocol.PermissionAsk, protocol.PermissionProject, protocol.PermissionFull:
 			permission = *input.Permission
+		case protocol.PermissionSmart:
+			if !SmartApprovalEnabled(ctx) {
+				return protocol.SessionConfig{}, fault(protocol.ErrorCodePermissionDenied, "smart approval is disabled")
+			}
+			permission = *input.Permission
 		default:
 			return protocol.SessionConfig{}, invalid("unsupported project task permission")
 		}
