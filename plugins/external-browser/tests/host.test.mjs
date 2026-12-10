@@ -9,12 +9,12 @@ const host = await import(`data:text/javascript;base64,${Buffer.from(source).toS
 
 // Preserve the native adapter's approval groups, including cookie reads and captures.
 const read = new Set(`navigate back forward refresh extract_text extract_attribute extract_links
-page_info page_source wait_for_element wait wait_for_page_load wait_for_text list_windows
+page_info page_source snapshot wait_for_element wait wait_for_page_load wait_for_text list_windows
 switch_window switch_to_frame switch_to_parent_frame switch_to_default_content downloads`.split(/\s+/));
 
 test('all browser tools dispatch through their declared approval group', () => {
-  assert.equal(extension.tools.length, 49);
-  assert.equal(new Set(extension.tools.map(tool => tool.name)).size, 49);
+  assert.equal(extension.tools.length, 50);
+  assert.equal(new Set(extension.tools.map(tool => tool.name)).size, 50);
   assert.deepEqual(new Set(extension.host.handlers), new Set(Object.keys(host)));
   for (const tool of extension.tools) {
     const action = tool.name.slice('browser_'.length);
@@ -68,4 +68,25 @@ test('wait declarations preserve requested durations and cancellation semantics'
   const wait=extension.tools.find(tool=>tool.handler.name==='wait');
   assert.equal(wait.handler.parameters.properties.seconds.maximum,undefined);
   assert.match(wait.handler.parameters.properties.seconds.description,/deadline or cancellation/);
+});
+
+test('snapshot validates optional arguments and stays read-only', () => {
+  const tool = extension.tools.find(entry => entry.name === 'browser_snapshot');
+  assert.ok(tool);
+  assert.equal(tool.handler.name, 'snapshot');
+  assert.equal(tool.handler.operation, 'external_browser.read');
+  assert.deepEqual(host.snapshot({}), {action:'snapshot', arguments:{}});
+  assert.deepEqual(host.snapshot({viewport_only:true, max_elements:50}), {action:'snapshot', arguments:{viewport_only:true, max_elements:50}});
+  for (const viewport_only of ['true', 1, null, {}]) {
+    assert.deepEqual(host.snapshot({viewport_only}), {
+      isError:true,
+      error:{code:'invalid_request',message:'browser snapshot viewport_only must be a boolean'}
+    });
+  }
+  for (const max_elements of [0, -1, 1.5, '10', true, null, NaN, Infinity]) {
+    assert.deepEqual(host.snapshot({max_elements}), {
+      isError:true,
+      error:{code:'invalid_request',message:'browser snapshot max_elements must be a positive integer'}
+    });
+  }
 });
