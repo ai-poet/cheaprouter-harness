@@ -22,13 +22,21 @@ type ConversationState struct {
 	// InventoryVersion changes when the Node's canonical asset inventory may
 	// have changed. It is a local cache key, not the structural page revision.
 	InventoryVersion uint64 `json:"-"`
-	viewSnapshot     *byte
+	entryEpoch       *byte
+	viewVersion      uint64
+	transcript       uint64
+	liveStart        *uint64
+}
+
+// LiveEntry reports whether a canonical sequence belongs to the live tail.
+func (s ConversationState) LiveEntry(sequence uint64) bool {
+	return s.liveStart != nil && sequence >= *s.liveStart
 }
 
 type conversationWatch struct {
 	session         protocol.SessionID
 	projection      *ConversationProjection
-	viewSnapshot    *byte
+	viewVersion     uint64
 	state           ConversationState
 	ctx             context.Context
 	generationCtx   context.Context
@@ -52,7 +60,8 @@ type conversationBookmark struct {
 func (w *conversationWatch) discardHistory() {
 	w.projection.snapshot = nil
 	w.projection.statsVersion = nextConversationStatsVersion.Add(1)
-	w.viewSnapshot = nil
+	w.projection.draftText.Reset()
+	w.projection.entryEpoch = nil
 	w.projection.liveStart = nil
 	w.projection.statisticsErr = nil
 	w.projection.hidden, w.projection.revealed = nil, nil
@@ -98,17 +107,11 @@ func (c *Client) ConversationStatistics(session protocol.SessionID) (uint64, *pr
 	return w.projection.snapshot.Page.Revision, &stats, true
 }
 
-// ConversationView returns a detached read-only snapshot, which may share the
-// previous view's payload. Callers that need a mutable copy use Conversation.
+// ConversationView returns a detached snapshot for a read-only presentation.
+// Passing its previous unmodified result reuses immutable canonical entries.
+// Ordinary Conversation callers continue to receive independently mutable copies.
 func (c *Client) ConversationView(session protocol.SessionID, previous ConversationState) (ConversationState, bool) {
 	return c.readConversationState(session, &previous)
-}
-
-// SameViewSnapshot compares complete read-only payloads, not watch status,
-// history revision or stream sequence alone. Paging can change the payload
-// without changing the latter two.
-func (s ConversationState) SameViewSnapshot(other ConversationState) bool {
-	return s.viewSnapshot != nil && s.viewSnapshot == other.viewSnapshot
 }
 
 func (c *Client) readConversationState(session protocol.SessionID, previous *ConversationState) (ConversationState, bool) {
@@ -118,22 +121,78 @@ func (c *Client) readConversationState(session protocol.SessionID, previous *Con
 	if w == nil {
 		return ConversationState{}, false
 	}
+	return w.readState(previous), true
+}
+
+// readState runs under conversationMu, allowing observers to capture their
+// delivery cursors and read-only view from one projection state.
+func (w *conversationWatch) readState(previous *ConversationState) ConversationState {
 	s := w.state
 	s.StatisticsErr = w.projection.statisticsErr
-	if snapshot := w.projection.snapshot; snapshot != nil {
-		if previous != nil {
-			if w.viewSnapshot == nil {
-				w.viewSnapshot = new(byte)
-			}
-			s.viewSnapshot = w.viewSnapshot
-			if s.SameViewSnapshot(*previous) {
-				s.Snapshot = previous.Snapshot
-				return s, true
-			}
-		}
-		s.Snapshot = copyValue(*snapshot)
+	snapshot := w.projection.snapshot
+	if snapshot == nil {
+		return s
 	}
-	return s, true
+	s.liveStart = w.projection.liveStart
+	if previous != nil {
+		if w.projection.entryEpoch == nil {
+			w.projection.entryEpoch = new(byte)
+		}
+		s.entryEpoch, s.viewVersion, s.transcript = w.projection.entryEpoch, w.viewVersion, w.projection.transcript
+		if s.SameViewSnapshot(*previous) {
+			s.Snapshot = previous.Snapshot
+			return s
+		}
+		if s.SameViewTranscript(*previous) {
+			s.Snapshot = previous.Snapshot
+			s.Snapshot.Sequence = snapshot.Sequence
+			s.Snapshot.Statistics = copyValue(snapshot.Statistics)
+			return s
+		}
+		if previous.entryEpoch == s.entryEpoch {
+			s.Snapshot = copySnapshotWithEntries(*snapshot, previous.Snapshot.Page.Entries)
+			return s
+		}
+	}
+	s.Snapshot = copyValue(*snapshot)
+	return s
+}
+
+// SameViewSnapshot reports whether two read-only views share the complete
+// detached snapshot, independently of watch status such as LoadingOlder.
+func (s ConversationState) SameViewSnapshot(other ConversationState) bool {
+	return s.entryEpoch != nil && s.entryEpoch == other.entryEpoch && s.viewVersion == other.viewVersion
+}
+
+// SameViewTranscript reports whether read-only views differ only in the
+// stream sequence, statistics or watch state, not their transcript data.
+func (s ConversationState) SameViewTranscript(other ConversationState) bool {
+	return s.entryEpoch != nil && s.entryEpoch == other.entryEpoch && s.transcript == other.transcript
+}
+
+// Within an entry epoch, streaming and pagination only insert records in
+// canonical sequence order. Mutable snapshot fields still need detached copies.
+func copySnapshotWithEntries(snapshot protocol.ConversationSnapshot, previous []protocol.ConversationEntry) protocol.ConversationSnapshot {
+	entries := snapshot.Page.Entries
+	snapshot.Page.Entries = nil
+	result := copyValue(snapshot)
+	if len(entries) == 0 {
+		result.Page.Entries = slices.Clone(entries)
+		return result
+	}
+	if len(previous) == len(entries) {
+		result.Page.Entries = previous
+		return result
+	}
+	result.Page.Entries = make([]protocol.ConversationEntry, len(entries))
+	for i, entry := range entries {
+		if len(previous) > 0 && previous[0].Sequence == entry.Sequence {
+			result.Page.Entries[i], previous = previous[0], previous[1:]
+		} else {
+			result.Page.Entries[i] = copyValue(entry)
+		}
+	}
+	return result
 }
 
 // WatchConversation shares a single subscription and reduction owner per session.
@@ -462,7 +521,7 @@ func (c *Client) applyConversationUpdate(w *conversationWatch, generation uint64
 	}
 	applied, err := w.projection.Apply(generation, update)
 	if err == nil && applied == Applied {
-		w.viewSnapshot = nil
+		w.viewVersion++
 		if changesConversationInventory(update) {
 			c.conversationInventory++
 			w.state.InventoryVersion = c.conversationInventory

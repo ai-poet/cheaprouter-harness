@@ -38,6 +38,7 @@ type Client struct {
 	revision                uint64
 	feed                    activityFeed
 	connected               bool
+	noResume                bool
 	activeObservation       uint64
 	connection              link.ConnectionInfo
 	connectionDone          chan struct{}
