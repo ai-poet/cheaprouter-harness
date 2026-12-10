@@ -82,7 +82,9 @@ type row struct {
 	Status    int                    `json:"status"`
 	Purpose   string                 `json:"purpose,omitempty"`
 	Failure   *struct {
-		Kind string `json:"kind"`
+		Kind           string `json:"kind"`
+		UpstreamClass  string `json:"upstream_error_class,omitempty"`
+		ResponseFormat string `json:"response_format,omitempty"`
 	} `json:"failure,omitempty"`
 	Bytes struct {
 		Req          int64 `json:"req"`
@@ -397,7 +399,7 @@ trace.jsonl contains one captured HTTP attempt per line:
   session, turn, request_id, attempt: correlation keys; attempt is one-based within a request.
   ts: start time in Unix milliseconds. purpose and provider identify the route.
   status, outcome, response.end: HTTP status (0 if unavailable), model outcome, and transport end.
-  failure, retry: observed failure kind and resend decision (delay_ms in milliseconds).
+  failure, retry: observed failure kind, upstream error class, response format, and resend decision (delay_ms in milliseconds).
   timing: offsets from dispatch preparation to the reported milestones, in microseconds.
   usage: reported input, output, reasoning, cache read/write tokens (not inferred costs).
   bytes, digest: original captured byte counts, truncation flags and SHA-256 digests.

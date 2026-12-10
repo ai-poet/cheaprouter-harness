@@ -19,10 +19,12 @@ func TestRunRequestObservation(t *testing.T) {
 		status     int
 		failure    FailureKind
 		retryAfter string
+		body       string
 	}
 	ok := reply{status: http.StatusOK}
 	unauthorized := reply{status: http.StatusUnauthorized, failure: Authentication}
 	busy := reply{status: http.StatusServiceUnavailable, failure: Unavailable}
+	busyHTML := reply{status: http.StatusBadGateway, failure: Unavailable, body: "<html><body>502 Bad Gateway</body></html>"}
 	limited := reply{status: http.StatusTooManyRequests, failure: RateLimited}
 	dial := reply{failure: Network}
 	storeErr := errors.New("fixture attempt storage failed")
@@ -42,28 +44,32 @@ func TestRunRequestObservation(t *testing.T) {
 		{name: "first attempt success", script: []reply{ok}},
 		{
 			name: "permanent failure after HTTP resend", script: []reply{unauthorized, unauthorized}, waits: 1,
-			want: RequestObservation{Outcome: RequestFailed, Attempts: 2, Failure: Authentication, Status: http.StatusUnauthorized},
+			want: RequestObservation{Outcome: RequestFailed, Attempts: 2, Failure: Authentication, Status: http.StatusUnauthorized, ResponseFormat: ResponseFormatJSON},
 		},
 		{name: "permanent failure without observer", script: []reply{unauthorized, unauthorized}, waits: 1, noObserver: true},
 		{
 			name: "attempts exhausted", script: slices.Repeat([]reply{busy}, MainRetries+1), waits: MainRetries, exhausted: true,
-			want: RequestObservation{Outcome: RequestFailed, Attempts: MainRetries + 1, Failure: Unavailable, Status: http.StatusServiceUnavailable},
+			want: RequestObservation{Outcome: RequestFailed, Attempts: MainRetries + 1, Failure: Unavailable, Status: http.StatusServiceUnavailable, ResponseFormat: ResponseFormatJSON},
+		},
+		{
+			name: "html gateway outage classifies format and class", script: []reply{busyHTML, ok}, waits: 1,
+			want: RequestObservation{Outcome: RequestRecovered, Attempts: 2, Failure: Unavailable, Status: http.StatusBadGateway, ResponseFormat: ResponseFormatHTML, UpstreamClass: UpstreamErrorHTMLGateway},
 		},
 		{
 			name: "wait exhausted", script: []reply{{status: http.StatusTooManyRequests, failure: RateLimited, retryAfter: "3600"}}, waitExhausted: true,
-			want: RequestObservation{Outcome: RequestFailed, Attempts: 1, Failure: RateLimited, Status: http.StatusTooManyRequests},
+			want: RequestObservation{Outcome: RequestFailed, Attempts: 1, Failure: RateLimited, Status: http.StatusTooManyRequests, ResponseFormat: ResponseFormatJSON, UpstreamClass: UpstreamErrorRateLimit},
 		},
 		{
 			name: "different failures then success", script: []reply{busy, limited, ok}, waits: 2,
-			want: RequestObservation{Outcome: RequestRecovered, Attempts: 3, Failure: RateLimited, Status: http.StatusTooManyRequests},
+			want: RequestObservation{Outcome: RequestRecovered, Attempts: 3, Failure: RateLimited, Status: http.StatusTooManyRequests, ResponseFormat: ResponseFormatJSON, UpstreamClass: UpstreamErrorRateLimit},
 		},
 		{
 			name: "no stale status from an earlier failure", script: []reply{limited, dial, ok}, waits: 2,
-			want: RequestObservation{Outcome: RequestRecovered, Attempts: 3, Failure: Network},
+			want: RequestObservation{Outcome: RequestRecovered, Attempts: 3, Failure: Network, UpstreamClass: UpstreamErrorDialTimeout},
 		},
 		{
 			name: "retry ends with a different permanent failure", script: []reply{busy, unauthorized, unauthorized}, waits: 2,
-			want: RequestObservation{Outcome: RequestFailed, Attempts: 3, Failure: Authentication, Status: http.StatusUnauthorized},
+			want: RequestObservation{Outcome: RequestFailed, Attempts: 3, Failure: Authentication, Status: http.StatusUnauthorized, ResponseFormat: ResponseFormatJSON},
 		},
 		{name: "cancel during retry wait", script: []reply{busy}, waits: 1, cancelInWait: true},
 		{name: "cancel during replay", script: []reply{busy, {failure: Cancelled}}, waits: 1},
@@ -107,6 +113,12 @@ func TestRunRequestObservation(t *testing.T) {
 						return nil, fixtureTCPDialTimeout()
 					}
 					body, mediaType := `{"error":{"message":"scripted provider failure"}}`, "application/json"
+					if step.body != "" {
+						body = step.body
+						if strings.HasPrefix(strings.TrimSpace(body), "<") {
+							mediaType = "text/html"
+						}
+					}
 					if step.status == http.StatusOK {
 						body, mediaType = success, "text/event-stream"
 					}

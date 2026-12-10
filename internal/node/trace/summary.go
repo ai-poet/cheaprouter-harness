@@ -19,6 +19,45 @@ func safeFailure(s string) string {
 	return "unknown"
 }
 
+func safeUpstreamErrorClass(s string) string {
+	switch s {
+	case "invalid_key", "forbidden", "quota", "rate_limit", "concurrency_limit",
+		"overloaded", "context_overflow", "usage_missing", "html_gateway",
+		"stream_interrupted", "truncated", "dial_timeout", "stream_stalled":
+		return s
+	}
+	return ""
+}
+
+func safeResponseFormat(s string) string {
+	switch s {
+	case "empty", "json", "html", "plain_text":
+		return s
+	}
+	return ""
+}
+
+func rowUpstreamErrorClass(r row) string {
+	if r.Failure != nil {
+		if class := safeUpstreamErrorClass(r.Failure.UpstreamClass); class != "" {
+			return class
+		}
+	}
+	if r.Verdict != nil {
+		if class := safeUpstreamErrorClass(r.Verdict.CauseKey); class != "" {
+			return class
+		}
+	}
+	return ""
+}
+
+func rowResponseFormat(r row) string {
+	if r.Failure != nil {
+		return safeResponseFormat(r.Failure.ResponseFormat)
+	}
+	return ""
+}
+
 // Report only captured evidence. An HTTP status or missing usage isn't proof of
 // a particular upstream account, cache eviction, or unreported token loss.
 func conclusion(r row) string {
@@ -55,6 +94,7 @@ func summary(rows []row) []byte {
 	var order []protocol.TurnID
 	dist := map[string]int{}
 	lost := map[string]uint64{}
+	upstreamClasses := map[string]int{}
 	var failures strings.Builder
 	var times []uint64
 	failed, retries, succeeded := 0, 0, 0
@@ -81,7 +121,15 @@ func summary(rows []row) []byte {
 		if r.failed() {
 			failed++
 			t.failed++
-			fmt.Fprintf(&failures, "- Turn %s, attempt %d: %s (HTTP %s)\n", r.Turn, r.Attempt, label, httpStatus(r.Status))
+			detail := "HTTP " + httpStatus(r.Status)
+			if class := rowUpstreamErrorClass(r); class != "" {
+				upstreamClasses[class]++
+				detail += ", class: " + class
+			}
+			if format := rowResponseFormat(r); format != "" {
+				detail += ", format: " + format
+			}
+			fmt.Fprintf(&failures, "- Turn %s, attempt %d: %s (%s)\n", r.Turn, r.Attempt, label, detail)
 		}
 		if r.Timing.Elapsed != nil {
 			t.elapsed = append(t.elapsed, *r.Timing.Elapsed)
@@ -95,6 +143,12 @@ func summary(rows []row) []byte {
 	b.WriteString("## Conclusion distribution\n\n")
 	for _, s := range slices.Sorted(maps.Keys(dist)) {
 		fmt.Fprintf(&b, "- %s: %d; estimated lost tokens: %d\n", s, dist[s], lost[s])
+	}
+	if len(upstreamClasses) > 0 {
+		b.WriteString("\n## Upstream error classes\n\n")
+		for _, class := range slices.Sorted(maps.Keys(upstreamClasses)) {
+			fmt.Fprintf(&b, "- %s: %d\n", class, upstreamClasses[class])
+		}
 	}
 	b.WriteString("\n## Turns\n\n| Turn | Attempts | Failed | Retry attempts | Elapsed p50 (us) |\n|---|---:|---:|---:|---:|\n")
 	for _, id := range order {
