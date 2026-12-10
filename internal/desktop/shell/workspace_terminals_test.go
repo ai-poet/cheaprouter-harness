@@ -55,7 +55,7 @@ func TestWorkspaceTerminalSameConversationSelection(t *testing.T) {
 	selected := a.Sidebar.Selected
 	a.OpenWorkspaceTerminal("terminal", "Project shell")
 	tt.Frame()
-	click(t, tt, "Virtualized transcript stress test")
+	clickSidebarRow(t, tt, "Virtualized transcript stress test")
 	if a.panes.Active != session(selected) || a.FocusedConversation() != selected || !a.HasWorkspaceTerminal("terminal") {
 		t.Fatalf("same-row selection: active %v, terminals %v", a.panes.Active, a.WorkspaceTerminalIDs())
 	}
