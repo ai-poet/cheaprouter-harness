@@ -180,6 +180,12 @@ jobs:
               exit 1
             fi
           done
+          extra_abis=$(grep -E '^lib/' <<<"$listing" | grep -v '^lib/arm64-v8a/' || true)
+          if [ -n "$extra_abis" ]; then
+            echo "::error::the arm64 APK ships unexpected non-arm64-v8a native libraries:"
+            printf '%s\n' "$extra_abis"
+            exit 1
+          fi
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

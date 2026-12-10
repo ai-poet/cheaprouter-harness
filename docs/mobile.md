@@ -6,15 +6,23 @@ backed by the Go Client and Link runtime via a C ABI (`cmd/sailry-mobile` ->
 
 The mobile app has **no account or cloud login** (no CheapRouter login, no
 Sailry cloud login, no subscription/billing UI, and no cloud update check).
-It connects directly to paired Hosts via iroh pairing tickets or 6-digit
-pairing codes to browse sessions, send messages, inspect execution timelines,
-handle approvals/questions, and open remote terminals and workspaces.
+It connects directly to paired Hosts via iroh pairing tickets, 6-digit pairing
+codes, or desktop pairing QR codes to browse sessions, send messages, inspect
+execution timelines, handle approvals/questions, participate in group chats,
+search cached transcripts offline (via Drift SQLite), and forward remote ports.
+Interactive mobile terminal (`xterm2_core`) and mobile Files/Git views were
+retired upstream and are not part of `apps/mobile` (Desktop terminal remains
+unaffected).
 
 ## Identifiers
 
 - **Display name**: `CheapRouter Harness`
 - **Android `applicationId` / `namespace`**: `cc.cheaprouter.harness`
 - **iOS `PRODUCT_BUNDLE_IDENTIFIER`**: `cc.cheaprouter.harness`
+- **iOS `DEVELOPMENT_TEAM`**: placeholder constant `CHEAPROUTER_APPLE_TEAM_ID`
+  in `apps/mobile/ios/Flutter/Sailry.xcconfig` (replace with CheapRouter's Apple
+  Developer Team ID before signing a device or App Store release)
+- **Version**: `0.3.0+32` (`apps/mobile/pubspec.yaml`; Android `versionCode` >= 32)
 - **Icon source**: `assets/branding/cheaprouter.png` (1024x1024 RGBA)
 
 ## Prerequisites
@@ -31,13 +39,18 @@ handle approvals/questions, and open remote terminals and workspaces.
 ## Android Builds
 
 Gradle (`apps/mobile/android/app/build.gradle.kts`) automatically invokes
-`cmd/sailry-mobile/build.sh android <abi>` during `preBuild` to compile
-`libsailry_mobile.so` (Go) and `libsailry_iroh.so` (Rust) into
+`apps/mobile/tool/build_native.sh` -> `cmd/sailry-mobile/build.sh android <abi>`
+during `preBuild` to compile `libsailry_mobile.so` (Go + Dart Native Port DL
+API in `cmd/sailry-mobile/dart/`) and `libsailry_iroh.so` (Rust) into
 `.runtime/native/android-mobile-jni/<abi>/`. Both ship in the APK: Link has no
-transport without iroh. `MainActivity` calls `ai.sailry.bridge.Native` to load
-them and hand iroh the application context, and the Dart bridge's `initialize`
-loads iroh into the Go runtime before a controller opens. The package name
+transport without iroh. `MainActivity` extends `PairingScannerActivity` and
+calls `ai.sailry.bridge.Native.initialize(applicationContext)` to load them and
+hand iroh the application context, and the Dart bridge's `initialize` loads
+iroh into the Go runtime before a controller opens. The package name
 `ai.sailry.bridge` is fixed by the JNI symbol exported from `native/iroh`.
+When `--target-platform android-arm64` is passed, Gradle's `ndk.abiFilters`
+restricts packaged native libraries (including `drift_flutter` /
+`sqlite3_flutter_libs` and `rustls-platform-verifier`) to `arm64-v8a` only.
 
 ### Debug APK (arm64-v8a)
 
@@ -89,9 +102,10 @@ Supported ABIs: `arm64-v8a`, `armeabi-v7a`, `x86_64`.
 
 iOS builds require macOS with Xcode and CocoaPods. The Xcode project
 (`apps/mobile/ios/Runner.xcodeproj`) has a build phase (`Build Sailry Native`)
-that runs `apps/mobile/ios/build_native.sh` -> `cmd/sailry-mobile/build.sh ios`
-to build and `lipo` `libsailry_mobile.a` and `SailryIroh.framework` into
-`$(BUILT_PRODUCTS_DIR)/SailryNative`, then embeds the framework in the app.
+that runs `apps/mobile/ios/build_native.sh` -> `apps/mobile/tool/build_native.sh`
+-> `cmd/sailry-mobile/build.sh ios` to build and `lipo` `libsailry_mobile.a`
+and `SailryIroh.framework` into `$(BUILT_PRODUCTS_DIR)/SailryNative`, then
+embeds and signs the framework in the app.
 
 ### Simulator Build
 
@@ -103,11 +117,13 @@ flutter build ios --simulator --debug
 
 ### Device / Archive Build
 
-1. Open `apps/mobile/ios/Runner.xcworkspace` in Xcode.
-2. Select the `Runner` target -> **Signing & Capabilities**.
-3. Choose your Apple Developer Team and verify Bundle Identifier
-   `cc.cheaprouter.harness` (and provisioning profile).
-4. Build from Xcode or via Flutter:
+1. Replace `CHEAPROUTER_APPLE_TEAM_ID` in `apps/mobile/ios/Flutter/Sailry.xcconfig`
+   with CheapRouter's Apple Developer Team ID (or pass it via `xcodebuild`).
+2. Open `apps/mobile/ios/Runner.xcworkspace` in Xcode.
+3. Select the `Runner` target -> **Signing & Capabilities**.
+4. Verify Bundle Identifier `cc.cheaprouter.harness`, the CheapRouter Apple
+   Developer Team, and the provisioning profile.
+5. Build from Xcode or via Flutter:
 
 ```sh
 cd apps/mobile
