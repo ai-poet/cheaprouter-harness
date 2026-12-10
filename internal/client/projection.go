@@ -24,6 +24,7 @@ type Projection struct {
 	snapshot      *protocol.Snapshot
 	recovery      bool
 	changes       pluginChangeCursors
+	admissions    map[chan protocol.TurnSummary]protocol.RequestID
 	credential    uint64
 	resources     uint64
 	directory     uint64
@@ -133,6 +134,12 @@ func (projection *Projection) Apply(generation uint64, update protocol.Update) (
 		// A snapshot does not include knowledge or the direct-host directory.
 		if previous := projection.snapshot; previous != nil && snapshot.Cursor > previous.Cursor && snapshot.Cursor-previous.Cursor > 1 {
 			projection.invalidateResourceObservations()
+		}
+		for _, turn := range snapshot.Turns {
+			if len(projection.admissions) == 0 {
+				break
+			}
+			projection.observeAdmission(turn)
 		}
 		projection.snapshot, projection.recovery = &snapshot, false
 		projection.credential++
@@ -339,6 +346,7 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 				break
 			}
 		}
+		pruneSessionTurns(snapshot, change.Session, *change.Activity)
 	case "task_started":
 		change, err := payload[protocol.EventTaskStartedPayload](event.Data)
 		if err != nil {
@@ -347,6 +355,7 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 		if change.Session == nil {
 			return false, fault(protocol.ErrorCodeInvalidRequest, "task update is missing its session")
 		}
+		projection.observeAdmission(turnSummary(change.Turn))
 		if !slices.ContainsFunc(snapshot.Worktrees, func(item protocol.Worktree) bool { return item.ID == change.Session.Worktree }) {
 			return true, nil
 		}
@@ -360,6 +369,7 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 		if change.Activity == nil {
 			return false, fault(protocol.ErrorCodeInvalidRequest, "queued turn update is missing its activity")
 		}
+		projection.observeAdmission(turnSummary(change.Turn))
 		for index := range snapshot.Sessions {
 			if snapshot.Sessions[index].ID == change.Turn.Session {
 				snapshot.Sessions[index].Activity = *change.Activity
@@ -371,6 +381,7 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 		if err != nil {
 			return false, err
 		}
+		projection.observeAdmission(turnSummary(change.Turn))
 		updateSession(snapshot, change.Session)
 		updateTurn(snapshot, change.Turn)
 	case "notification_changed":
@@ -577,6 +588,40 @@ func updateSession(snapshot *protocol.Snapshot, session protocol.Session) {
 func updateTurn(snapshot *protocol.Snapshot, turn protocol.QueuedTurn) {
 	snapshot.Turns = slices.DeleteFunc(snapshot.Turns, func(item protocol.TurnSummary) bool { return item.ID == turn.ID })
 	snapshot.Turns = append(snapshot.Turns, protocol.TurnSummary{ID: turn.ID, Session: turn.Session, Request: turn.Request})
+}
+
+func pruneSessionTurns(snapshot *protocol.Snapshot, session protocol.SessionID, activity protocol.ActivitySummary) {
+	if activity.Queued > 0 || len(snapshot.Turns) == 0 {
+		return
+	}
+	activeTurn := protocol.TurnID{}
+	keepActive := false
+	if activity.Run != nil {
+		switch activity.Run.Status {
+		case protocol.ConversationStatusRunning, protocol.ConversationStatusStopping, protocol.ConversationStatusQueued:
+			activeTurn = activity.Run.Turn
+			keepActive = true
+		}
+	}
+	snapshot.Turns = slices.DeleteFunc(snapshot.Turns, func(item protocol.TurnSummary) bool {
+		if item.Session != session {
+			return false
+		}
+		return !keepActive || item.ID != activeTurn
+	})
+}
+
+func (projection *Projection) observeAdmission(turn protocol.TurnSummary) {
+	for result, request := range projection.admissions {
+		if request == turn.Request {
+			result <- turn
+			delete(projection.admissions, result)
+		}
+	}
+}
+
+func turnSummary(turn protocol.QueuedTurn) protocol.TurnSummary {
+	return protocol.TurnSummary{ID: turn.ID, Session: turn.Session, Request: turn.Request}
 }
 
 func replaceTeam(snapshot *protocol.Snapshot, team protocol.TeamProfile) {

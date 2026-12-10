@@ -29,12 +29,24 @@ func (owner *connection) invoke(ctx context.Context, runtime *Runtime, handle ui
 		return nil, err
 	}
 	switch method {
-	case "prepare":
+	case "prepare", "prepare_task":
 		var command protocol.Command
 		if err := json.Unmarshal([]byte(values.Command), &command); err != nil {
 			return nil, invalid("invalid command")
 		}
-		return encode(owner.client.Prepare(command))
+		request := owner.client.Prepare(command)
+		prepared, err := encode(request)
+		if err != nil || method == "prepare" {
+			return prepared, err
+		}
+		turn, release := owner.client.WatchTaskAdmission(request.ID)
+		lifetime, cancel, detach := runtime.lifetime(ctx, handle)
+		detach()
+		watch, err := runtime.add(handle, "task_admission", &taskAdmission{turn, release}, lifetime, cancel)
+		if err != nil {
+			return nil, err
+		}
+		return preparedTask{watch, prepared}, nil
 	case "execute", "resolve":
 		// execute sends a request once and looks an unobserved result up;
 		// resolve only asks what became of a request sent earlier. "released"
@@ -63,6 +75,14 @@ func (owner *connection) invoke(ctx context.Context, runtime *Runtime, handle ui
 			return encode(map[string]any{"Err": failed})
 		}
 		return encode(map[string]any{"Ok": output})
+	case "seed_snapshot":
+		var payload struct {
+			Snapshot protocol.Snapshot `json:"snapshot"`
+		}
+		if err := json.Unmarshal(data, &payload); err != nil {
+			return nil, invalid("invalid snapshot payload")
+		}
+		return nil, owner.client.SeedSnapshot(payload.Snapshot)
 	case "prepare_status":
 		request, err := owner.client.PrepareStatusJSON(json.RawMessage(values.Scope), json.RawMessage(values.Entry))
 		if err != nil {
@@ -108,15 +128,18 @@ func (owner *connection) invoke(ctx context.Context, runtime *Runtime, handle ui
 		return owner.transfer(ctx, runtime, handle, method, values)
 	case "open_command_detail":
 		return owner.openCommandDetail(ctx, runtime, handle, values.Query)
-	case "watch", "watch_commands", "watch_conversation", "watch_status", "watch_terminal", "watch_usage":
+	case "watch", "watch_commands", "watch_conversation", "watch_status", "watch_topic", "watch_usage":
 		var argument json.RawMessage = json.RawMessage("null")
 		switch method {
 		case "watch_commands":
 			argument, _ = json.Marshal(values.Session)
 		case "watch_conversation":
 			argument, _ = json.Marshal(conversation.Session)
-		case "watch_terminal":
-			argument, _ = json.Marshal(values.Terminal)
+		case "watch_topic":
+			argument, _ = json.Marshal(struct {
+				Kind string          `json:"kind"`
+				Data json.RawMessage `json:"data,omitempty"`
+			}{Kind: values.Topic, Data: values.Data})
 		case "watch_status":
 			argument = json.RawMessage(values.Scope)
 		case "watch_usage":
@@ -145,7 +168,7 @@ func (owner *connection) invoke(ctx context.Context, runtime *Runtime, handle ui
 		kind := map[string]string{
 			"watch": "updates", "watch_commands": "command_updates",
 			"watch_conversation": "conversation_updates", "watch_status": "status_updates",
-			"watch_terminal": "terminal_updates", "watch_usage": "usage_updates",
+			"watch_topic": "topic_updates", "watch_usage": "usage_updates",
 		}[method]
 		return runtime.add(handle, kind, &observation{observer: observer, connection: owner, notices: method == "watch"}, lifetime, cancel)
 	}
@@ -190,6 +213,33 @@ func (owner *connection) close() error {
 	return owner.client.Close()
 }
 
+type preparedTask struct {
+	Handle
+	Request string `json:"request"`
+}
+
+type taskAdmission struct {
+	turn    <-chan protocol.TurnSummary
+	release func()
+}
+
+func (owner *taskAdmission) invoke(ctx context.Context, _ *Runtime, _ uint64, method string, _ json.RawMessage) (any, error) {
+	if method != "next" {
+		return nil, invalid("unknown task admission operation")
+	}
+	select {
+	case turn := <-owner.turn:
+		return turn, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (owner *taskAdmission) close() error {
+	owner.release()
+	return nil
+}
+
 type observation struct {
 	observer   *client.Observer
 	connection *connection
@@ -206,14 +256,21 @@ func (owner *observation) invoke(ctx context.Context, _ *Runtime, _ uint64, meth
 		}
 		if owner.notices && owner.connection != nil && owner.connection.controller != nil {
 			var state struct {
-				Snapshot *json.RawMessage `json:"snapshot"`
+				Snapshot          *json.RawMessage `json:"snapshot"`
+				SnapshotUnchanged bool             `json:"snapshot_unchanged"`
 			}
 			if err := json.Unmarshal(view, &state); err != nil {
 				return nil, err
 			}
-			if state.Snapshot != nil {
+			if state.Snapshot != nil || state.SnapshotUnchanged {
 				owner.connection.controller.inbox(owner.connection.client.Route()).Merge(owner.connection.client.Target(), owner.connection.client.Notices())
 			}
+		}
+		var options struct {
+			RawView bool `json:"raw_view"`
+		}
+		if len(data) != 0 && json.Unmarshal(data, &options) == nil && options.RawView {
+			return rawObservation(view), nil
 		}
 		return string(view), nil
 	case "load_older", "load_through", "track_tools", "refresh":
