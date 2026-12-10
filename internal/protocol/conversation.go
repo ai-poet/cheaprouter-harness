@@ -427,6 +427,7 @@ type ConversationRun struct {
 	Joined       *TurnID                        `json:"joined,omitempty"`
 	Notice       bool                           `json:"notice"`
 	Module       string                         `json:"module,omitempty"`
+	TurnOrigin   *TurnOrigin                    `json:"turn_origin,omitempty"`
 	Speaker      *ConversationSpeaker           `json:"speaker,omitempty"`
 	InputSpeaker *ConversationSpeaker           `json:"input_speaker,omitempty"`
 	Silent       bool                           `json:"silent,omitempty"`

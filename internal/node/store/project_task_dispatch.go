@@ -196,6 +196,11 @@ func StartProjectTask(ctx context.Context, db *sql.Conn, node protocol.NodeID, p
 		return work, nil, err
 	}
 	settings.turn.InputSpeaker = &protocol.ConversationSpeaker{Kind: protocol.ConversationSpeakerSystem, ID: "system:project-task"}
+	settings.turnOrigin = &protocol.TurnOrigin{
+		Module:         projectTasksModuleID,
+		Label:          "Project task",
+		TaskPermission: settings.turn.Config.Permission,
+	}
 	turn, err := insertAgentTurn(ctx, db, caller, request, session, settings, true)
 	if err != nil {
 		return work, nil, err

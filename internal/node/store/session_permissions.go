@@ -4,16 +4,8 @@ import "github.com/ai-poet/cheaprouter-harness/internal/protocol"
 
 // withinSessionPermissions applies the same ceiling to reused children and
 // sessions created by callbacks captured from an existing conversation.
+// Unknown permission values always fail closed.
 func withinSessionPermissions(source, target protocol.SessionConfig) bool {
-	permission := func(value protocol.Permission) int {
-		switch value {
-		case protocol.PermissionAsk:
-			return 0
-		case protocol.PermissionProject:
-			return 1
-		default:
-			return 2
-		}
-	}
-	return (source.Mode != protocol.WorkModePlan || target.Mode == protocol.WorkModePlan) && permission(target.Permission) <= permission(source.Permission)
+	return (source.Mode != protocol.WorkModePlan || target.Mode == protocol.WorkModePlan) &&
+		allowsTaskTurnPermission(source.Permission, target.Permission)
 }

@@ -121,6 +121,9 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 		if target.Speaker != nil || target.Silent {
 			return protocol.Output{}, nil, invalid("discussion and silent turns do not accept guidance")
 		}
+		if isolatedTaskInput(target) {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "guidance belongs to another execution scope")
+		}
 		origin, err := readDelegation(ctx, db, target.Turn)
 		if err != nil {
 			return protocol.Output{}, nil, err
@@ -252,7 +255,7 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
-		if run.InputReadOnly() || run.Kind != protocol.ConversationRunKindTask {
+		if run.InputReadOnly() || run.Kind != protocol.ConversationRunKindTask || isolatedTaskInput(run) {
 			return protocol.Output{}, nil, fault(protocol.ErrorCodePermissionDenied, "queued maintenance input is read-only")
 		}
 		if err = validateAgentInput(v.Message); err != nil {

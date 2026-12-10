@@ -95,12 +95,13 @@ func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (p
 	value := protocol.DefaultQueuedTurn()
 	value.ID = turn
 	var session, request, kind string
-	var config, roles, plugins, speaker, inputSpeaker []byte
+	var config, roles, plugins, speaker, inputSpeaker, turnOrigin []byte
 	var silent bool
 	err := db.QueryRowContext(ctx, `SELECT t.session,t.request,t.revision,r.config,t.kind,t.roles,t.plugins,
-		json_extract(a.body,'$.speaker'),json_extract(a.body,'$.input_speaker'),coalesce(json_extract(a.body,'$.silent'),0)
+		json_extract(a.body,'$.speaker'),json_extract(a.body,'$.input_speaker'),coalesce(json_extract(a.body,'$.silent'),0),
+		json_extract(a.body,'$.turn_origin')
 		FROM turns t JOIN session_revisions r ON r.session=t.session AND r.revision=t.revision
-		JOIN agent_runs a ON a.turn=t.id WHERE t.id=?1`, turn.String()).Scan(&session, &request, &value.Revision, &config, &kind, &roles, &plugins, &speaker, &inputSpeaker, &silent)
+		JOIN agent_runs a ON a.turn=t.id WHERE t.id=?1`, turn.String()).Scan(&session, &request, &value.Revision, &config, &kind, &roles, &plugins, &speaker, &inputSpeaker, &silent, &turnOrigin)
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, fault(protocol.ErrorCodeNotFound, "turn capture does not exist")
 	}
@@ -118,6 +119,15 @@ func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (p
 		return value, err
 	}
 	value.Config.Silent = value.Config.Silent || silent
+	if len(turnOrigin) != 0 {
+		var origin protocol.TurnOrigin
+		if err = json.Unmarshal(turnOrigin, &origin); err != nil {
+			return value, err
+		}
+		if origin.TaskPermission != "" {
+			value.Config.Permission = origin.TaskPermission
+		}
+	}
 	if len(roles) > 0 {
 		if err = json.Unmarshal(roles, &value.Roles); err != nil {
 			return value, err
@@ -159,6 +169,7 @@ type turnSettings struct {
 	compaction uint8
 	media      []byte
 	module     string
+	turnOrigin *protocol.TurnOrigin
 }
 
 func admitAgentTurn(ctx context.Context, db *sql.Conn, node, caller protocol.NodeID, request protocol.Request, session protocol.Session, kind protocol.ConversationRunKind, ready bool) (protocol.QueuedTurn, error) {
@@ -320,7 +331,14 @@ func readTurnSettings(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (
 	if err != nil {
 		return settings, err
 	}
-	err = db.QueryRowContext(ctx, "SELECT provider,hooks,compaction_percent,media FROM agent_runs WHERE turn=?1", turn.String()).Scan(&settings.provider, &settings.hooks, &settings.compaction, &settings.media)
+	var turnOrigin []byte
+	err = db.QueryRowContext(ctx, "SELECT provider,hooks,compaction_percent,media,json_extract(body,'$.turn_origin') FROM agent_runs WHERE turn=?1", turn.String()).Scan(&settings.provider, &settings.hooks, &settings.compaction, &settings.media, &turnOrigin)
+	if err == nil && len(turnOrigin) != 0 {
+		var origin protocol.TurnOrigin
+		if err = json.Unmarshal(turnOrigin, &origin); err == nil {
+			settings.turnOrigin = &origin
+		}
+	}
 	return settings, err
 }
 
@@ -391,7 +409,7 @@ func insertAgentTurn(ctx context.Context, db *sql.Conn, caller protocol.NodeID, 
 	run.Revision = value.Revision
 	run.Status = protocol.ConversationStatusQueued
 	run.Speaker, run.InputSpeaker = value.Speaker, value.InputSpeaker
-	run.Silent, run.Module = value.Config.Silent, settings.module
+	run.Silent, run.Module, run.TurnOrigin = value.Config.Silent, settings.module, settings.turnOrigin
 	body, err := encode(run)
 	if err != nil {
 		return value, err

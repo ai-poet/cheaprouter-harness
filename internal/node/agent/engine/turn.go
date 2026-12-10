@@ -347,6 +347,13 @@ func (r *Runtime) turn(x *execution) error {
 	if inv.AuthorizationFailure != nil {
 		return inv.AuthorizationFailure
 	}
+	if origin := inv.Run.TurnOrigin; origin != nil && origin.TaskPermission != "" {
+		if err := r.db.Read(x.ctx, func(db *sql.Conn) error {
+			return store.CheckTaskTurnPermission(x.ctx, db, inv)
+		}); err != nil {
+			return err
+		}
+	}
 	if inv.Provider == nil {
 		return &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "captured model provider is unavailable"}
 	}

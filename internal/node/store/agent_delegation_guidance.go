@@ -90,7 +90,7 @@ func settleOrphanedChildGuidance(ctx context.Context, db *sql.Conn, now time.Tim
 // guideDelegatedTurn admits controller guidance with the recipient's capture.
 // Child settings are immutable even if its main session has changed meanwhile.
 func guideDelegatedTurn(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request protocol.Request, target protocol.ConversationRun, input protocol.CommandGuideTurnPayload, now time.Time) (protocol.Output, []protocol.Event, error) {
-	if target.Kind != protocol.ConversationRunKindTask {
+	if target.Kind != protocol.ConversationRunKindTask || isolatedTaskInput(target) {
 		return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "guidance requires an active task recipient")
 	}
 	if err := checkRevision(target.Revision, input.ExpectedRevision); err != nil {
