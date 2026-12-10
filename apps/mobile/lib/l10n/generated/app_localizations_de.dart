@@ -11,34 +11,6 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get guidanceWithdraw => 'Anweisung zurückziehen';
 
-  @override
-  String get updatesVersion => 'Version';
-
-  @override
-  String get updatesCheck => 'Nach Updates suchen';
-
-  @override
-  String get updatesChecking => 'Wird geprüft';
-
-  @override
-  String updatesAvailable(String version) {
-    return 'Version $version ist verfügbar';
-  }
-
-  @override
-  String get updatesDownload => 'Update herunterladen';
-
-  @override
-  String get updatesCurrent => 'Sie sind auf dem Laufenden';
-
-  @override
-  String get updatesUnpublished => 'Noch keine mobile Version';
-
-  @override
-  String get updatesCheckFailed => 'Konnte nicht nach Updates suchen';
-
-  @override
-  String get updatesOpenFailed => 'Der Download konnte nicht geöffnet werden';
 
   @override
   String get welcomeTitle => 'Woran möchten Sie heute arbeiten?';
@@ -924,7 +896,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get archiveEmpty => 'Keine archivierten Chats';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => 'Mobiler Arbeitsbereich';
@@ -1256,6 +1228,18 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pairInvalid => 'Scanne einen Desktop-Kopplungscode.';
+
+  @override
+  String get pairCode => 'Pairing Code';
+
+  @override
+  String get pairCodeInvalid => '6 Ziffern eingeben';
+
+  @override
+  String get pairTicket => 'Kopplungsticket';
+
+  @override
+  String get pairTicketInvalid => 'Kopplungsticket eingeben';
 
   @override
   String get workspace => 'Arbeitsbereich';

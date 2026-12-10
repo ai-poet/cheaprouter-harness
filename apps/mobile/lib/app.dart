@@ -7,8 +7,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'features/notifications/delivery.dart';
 import 'features/resources/contributions.dart';
-import 'features/updates/presentation.dart';
-import 'features/updates/service.dart';
 import 'l10n/language.dart';
 import 'l10n/strings.dart';
 import 'runtime/preferences.dart';
@@ -32,14 +30,12 @@ class SailryApp extends StatefulWidget {
     required this.assembly,
     this.session,
     this.preferences,
-    this.updates,
     this.assets,
   });
 
   final MobileAssembly assembly;
   final AppSession? session;
   final SharedPreferencesAsync? preferences;
-  final AppUpdates? updates;
   final AssetBundle? assets;
 
   @override
@@ -48,7 +44,6 @@ class SailryApp extends StatefulWidget {
 
 class _SailryAppState extends State<SailryApp> {
   late final AppSession _session;
-  late final AppUpdates? _updates;
   final _navigator = GlobalKey<NavigatorState>();
   late final _preferences = AppPreferences(
     preferences: widget.preferences,
@@ -59,9 +54,6 @@ class _SailryAppState extends State<SailryApp> {
   @override
   void initState() {
     super.initState();
-    _updates =
-        widget.updates ??
-        (widget.session == null ? widget.assembly.createUpdates?.call() : null);
     _session =
         widget.session ?? AppSession(createDemo: widget.assembly.createDemo);
     if (widget.session == null) unawaited(_session.start());
@@ -85,7 +77,6 @@ class _SailryAppState extends State<SailryApp> {
     _preferences.dispose();
     FToast().removeQueuedCustomToasts();
     if (widget.session == null) _session.dispose();
-    if (widget.updates == null) _updates?.dispose();
     super.dispose();
   }
 
@@ -138,22 +129,16 @@ class _SailryAppState extends State<SailryApp> {
     );
   }
 
-  Widget _home() {
-    final home = NotificationDelivery(
-      session: _session,
-      enabled:
-          _preferences.notifications &&
-          (!_persist ||
-              _preferences.loaded ||
-              _preferences.notificationsEdited),
-      child: MobileShell(
-        assembly: widget.assembly,
-        preferences: _preferences,
-        updates: _updates,
-      ),
-    );
-    return _updates == null
-        ? home
-        : UpdateDelivery(updates: _updates, child: home);
-  }
+  Widget _home() => NotificationDelivery(
+    session: _session,
+    enabled:
+        _preferences.notifications &&
+        (!_persist ||
+            _preferences.loaded ||
+            _preferences.notificationsEdited),
+    child: MobileShell(
+      assembly: widget.assembly,
+      preferences: _preferences,
+    ),
+  );
 }

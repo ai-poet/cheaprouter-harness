@@ -1,22 +1,6 @@
 {
   "@@locale": "fr",
   "guidanceWithdraw": "Retirer la consigne",
-  "updatesVersion": "Version",
-  "updatesCheck": "Vérifier les mises à jour",
-  "updatesChecking": "Vérification en cours",
-  "updatesAvailable": "La version {version} est disponible",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "Télécharger la mise à jour",
-  "updatesCurrent": "Vous êtes à jour",
-  "updatesUnpublished": "Aucune version mobile pour le moment",
-  "updatesCheckFailed": "Impossible de vérifier les mises à jour",
-  "updatesOpenFailed": "Impossible d'ouvrir le téléchargement",
   "welcomeTitle": "Sur quoi aimeriez-vous travailler aujourd’hui?",
   "welcomeExplore": "Découvrir un projet",
   "welcomeExploreDetail": "Comprendre sa structure et ses points d’entrée",
@@ -344,7 +328,7 @@
   "restored": "Restauré à la maison",
   "restore": "Restaurer",
   "archiveEmpty": "Aucun chat archivé",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "Espace de travail mobile",
   "preview": "Aperçu",
   "mixed": "Lumière et obscurité",
@@ -473,6 +457,10 @@
   "retry": "Réessayer",
   "pairTitle": "Connecter le bureau par QR code",
   "pairInvalid": "Scannez le QR code de jumelage du bureau.",
+  "pairCode": "Code d'appairage",
+  "pairCodeInvalid": "Entrez 6 chiffres",
+  "pairTicket": "Ticket de jumelage",
+  "pairTicketInvalid": "Saisissez un ticket de jumelage",
   "workspace": "Espace de travail",
   "selectHost": "Choisir un appareil",
   "confirm": "Confirmer",

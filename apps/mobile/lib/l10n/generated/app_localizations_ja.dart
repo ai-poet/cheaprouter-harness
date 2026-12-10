@@ -11,34 +11,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get guidanceWithdraw => '指示を取り消す';
 
-  @override
-  String get updatesVersion => 'バージョン';
-
-  @override
-  String get updatesCheck => '更新をチェック';
-
-  @override
-  String get updatesChecking => '確認中';
-
-  @override
-  String updatesAvailable(String version) {
-    return 'バージョン$versionが利用可能です';
-  }
-
-  @override
-  String get updatesDownload => 'アップデートをダウンロード';
-
-  @override
-  String get updatesCurrent => 'あなたは最新の';
-
-  @override
-  String get updatesUnpublished => 'モバイル版はまだありません';
-
-  @override
-  String get updatesCheckFailed => '更新をチェックできませんでした';
-
-  @override
-  String get updatesOpenFailed => 'ダウンロードを開けませんでした';
 
   @override
   String get welcomeTitle => '今日は何に取り組みたいですか。';
@@ -895,7 +867,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get archiveEmpty => 'アーカイブされたチャットはありません';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => 'モバイルワークスペース';
@@ -1225,6 +1197,18 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get pairInvalid => 'デスクトップのペアリング QR コードをスキャンしてください。';
+
+  @override
+  String get pairCode => 'ペアリングコード';
+
+  @override
+  String get pairCodeInvalid => '6 桁を入力';
+
+  @override
+  String get pairTicket => 'ペアリングチケット';
+
+  @override
+  String get pairTicketInvalid => 'ペアリングチケットを入力してください';
 
   @override
   String get workspace => 'ワークスペース';

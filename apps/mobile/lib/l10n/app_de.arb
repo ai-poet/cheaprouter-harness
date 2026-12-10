@@ -1,22 +1,6 @@
 {
   "@@locale": "de",
   "guidanceWithdraw": "Anweisung zurückziehen",
-  "updatesVersion": "Version",
-  "updatesCheck": "Nach Updates suchen",
-  "updatesChecking": "Wird geprüft",
-  "updatesAvailable": "Version {version} ist verfügbar",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "Update herunterladen",
-  "updatesCurrent": "Sie sind auf dem Laufenden",
-  "updatesUnpublished": "Noch keine mobile Version",
-  "updatesCheckFailed": "Konnte nicht nach Updates suchen",
-  "updatesOpenFailed": "Der Download konnte nicht geöffnet werden",
   "welcomeTitle": "Woran möchten Sie heute arbeiten?",
   "welcomeExplore": "Ein Projekt durchsuchen",
   "welcomeExploreDetail": "Struktur und Einstiegspunkte verstehen",
@@ -344,7 +328,7 @@
   "restored": "Zu Hause wiederhergestellt",
   "restore": "Wiederherstellen",
   "archiveEmpty": "Keine archivierten Chats",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "Mobiler Arbeitsbereich",
   "preview": "Vorschau",
   "mixed": "Hell und dunkel",
@@ -473,6 +457,10 @@
   "retry": "Erneut versuchen",
   "pairTitle": "Desktop per QR-Code verbinden",
   "pairInvalid": "Scanne einen Desktop-Kopplungscode.",
+  "pairCode": "Pairing Code",
+  "pairCodeInvalid": "6 Ziffern eingeben",
+  "pairTicket": "Kopplungsticket",
+  "pairTicketInvalid": "Kopplungsticket eingeben",
   "workspace": "Arbeitsbereich",
   "selectHost": "Gerät auswählen",
   "confirm": "Bestätigen",

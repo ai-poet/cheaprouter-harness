@@ -120,59 +120,6 @@ abstract class AppLocalizations {
   /// **'Withdraw guidance'**
   String get guidanceWithdraw;
 
-  /// No description provided for @updatesVersion.
-  ///
-  /// In en, this message translates to:
-  /// **'Version'**
-  String get updatesVersion;
-
-  /// No description provided for @updatesCheck.
-  ///
-  /// In en, this message translates to:
-  /// **'Check for updates'**
-  String get updatesCheck;
-
-  /// No description provided for @updatesChecking.
-  ///
-  /// In en, this message translates to:
-  /// **'Checking'**
-  String get updatesChecking;
-
-  /// No description provided for @updatesAvailable.
-  ///
-  /// In en, this message translates to:
-  /// **'Version {version} is available'**
-  String updatesAvailable(String version);
-
-  /// No description provided for @updatesDownload.
-  ///
-  /// In en, this message translates to:
-  /// **'Download update'**
-  String get updatesDownload;
-
-  /// No description provided for @updatesCurrent.
-  ///
-  /// In en, this message translates to:
-  /// **'You\'re up to date'**
-  String get updatesCurrent;
-
-  /// No description provided for @updatesUnpublished.
-  ///
-  /// In en, this message translates to:
-  /// **'No mobile release yet'**
-  String get updatesUnpublished;
-
-  /// No description provided for @updatesCheckFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not check for updates'**
-  String get updatesCheckFailed;
-
-  /// No description provided for @updatesOpenFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Could not open the download'**
-  String get updatesOpenFailed;
 
   /// No description provided for @welcomeTitle.
   ///
@@ -1851,7 +1798,7 @@ abstract class AppLocalizations {
   /// No description provided for @brand.
   ///
   /// In en, this message translates to:
-  /// **'Sailry'**
+  /// **'CheapRouter Harness'**
   String get brand;
 
   /// No description provided for @mobile.
@@ -2495,6 +2442,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Scan a desktop pairing QR code'**
   String get pairInvalid;
+
+  /// No description provided for @pairCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing code'**
+  String get pairCode;
+
+  /// No description provided for @pairCodeInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter 6 digits'**
+  String get pairCodeInvalid;
+
+  /// No description provided for @pairTicket.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing ticket'**
+  String get pairTicket;
+
+  /// No description provided for @pairTicketInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a pairing ticket'**
+  String get pairTicketInvalid;
 
   /// No description provided for @workspace.
   ///

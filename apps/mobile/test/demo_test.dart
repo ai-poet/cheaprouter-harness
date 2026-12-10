@@ -19,8 +19,6 @@ import 'package:sailry_mobile/l10n/strings.dart';
 import 'package:sailry_mobile/runtime/json.dart';
 import 'package:sailry_mobile/runtime/session.dart';
 
-import 'support/updates.dart' as update_fixture;
-
 class _Preferences extends Fake implements SharedPreferencesAsync {
   final values = <String, bool>{};
   @override
@@ -546,39 +544,23 @@ void main() {
     },
   );
 
-  testWidgets('local host uses normal presentation without update requests', (
-    tester,
-  ) async {
-    var checks = 0;
-    final updates = update_fixture.updates(
-      request: (_) async {
-        checks++;
-        throw StateError('Demo made an update request');
-      },
-    );
+  testWidgets('local host uses normal presentation', (tester) async {
     final session = AppSession.test(
       ready: false,
       savedPeers: (_) async => false,
       initialize: () async => fail('Demo initialized native transport'),
     );
     await tester.pumpWidget(
-      SailryApp(assembly: harnessAssembly, session: session, updates: updates),
+      SailryApp(assembly: harnessAssembly, session: session),
     );
     await session.start(path: '/isolated/controller');
     await tester.pumpAndSettle();
-    expect(checks, 0);
     await tester.tap(find.byKey(const ValueKey('tab-hosts')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(tr('pair')));
     await tester.pumpAndSettle();
     expect(find.byType(PairForm), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(PairForm),
-        matching: find.byType(EditableText),
-      ),
-      findsNothing,
-    );
+    expect(find.byKey(const ValueKey('pair-ticket-input')), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, tr('pairDemo')));
     // The running sample terminal keeps its status pulse active.
     await tester.pump();
@@ -613,10 +595,8 @@ void main() {
     );
     expect(find.byKey(const ValueKey('demo-notice')), findsNothing);
     expect(tester.takeException(), isNull);
-    expect(checks, 0);
     await tester.pumpWidget(const SizedBox.shrink());
     await session.close();
     session.dispose();
-    updates.dispose();
   });
 }

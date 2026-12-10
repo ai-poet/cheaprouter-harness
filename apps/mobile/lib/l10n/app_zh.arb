@@ -1,22 +1,6 @@
 {
   "@@locale": "zh",
   "guidanceWithdraw": "撤回引导",
-  "updatesVersion": "版本",
-  "updatesCheck": "检查更新",
-  "updatesChecking": "检查中",
-  "updatesAvailable": "有新版本 {version}",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "下载更新",
-  "updatesCurrent": "已是最新版本",
-  "updatesUnpublished": "暂无移动端发布版本",
-  "updatesCheckFailed": "无法检查更新",
-  "updatesOpenFailed": "无法打开下载链接",
   "welcomeTitle": "今天，想一起做点什么？",
   "welcomeExplore": "探索项目",
   "welcomeExploreDetail": "了解结构与关键入口",
@@ -455,7 +439,7 @@
   "restored": "已恢复到首页",
   "restore": "恢复",
   "archiveEmpty": "暂无归档",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "移动工作台",
   "preview": "预览",
   "mixed": "深浅对照",
@@ -584,6 +568,10 @@
   "retry": "重试",
   "pairTitle": "扫码连接桌面",
   "pairInvalid": "请扫描桌面端的配对二维码",
+  "pairCode": "配对码",
+  "pairCodeInvalid": "请输入 6 位数字",
+  "pairTicket": "配对凭据",
+  "pairTicketInvalid": "请输入配对凭据",
   "workspace": "工作空间",
   "selectHost": "选择设备",
   "confirm": "确认",

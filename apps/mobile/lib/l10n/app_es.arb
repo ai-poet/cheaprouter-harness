@@ -1,22 +1,6 @@
 {
   "@@locale": "es",
   "guidanceWithdraw": "Retirar indicación",
-  "updatesVersion": "Versión",
-  "updatesCheck": "Buscar actualizaciones",
-  "updatesChecking": "Comprobando",
-  "updatesAvailable": "La versión {version} está disponible",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "Descargar la actualización",
-  "updatesCurrent": "Estás al día",
-  "updatesUnpublished": "No hay lanzamiento móvil todavía",
-  "updatesCheckFailed": "No se pudo buscar actualizaciones",
-  "updatesOpenFailed": "No se pudo abrir la descarga",
   "welcomeTitle": "¿En qué te gustaría trabajar hoy?",
   "welcomeExplore": "Explorar un proyecto",
   "welcomeExploreDetail": "Comprender su estructura y puntos de entrada",
@@ -344,7 +328,7 @@
   "restored": "Restaurado a casa",
   "restore": "Restaurar",
   "archiveEmpty": "No hay chats archivados",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "Espacio de trabajo móvil",
   "preview": "Vista previa",
   "mixed": "Luz y oscuridad",
@@ -473,6 +457,10 @@
   "retry": "Reintentar",
   "pairTitle": "Escanear para conectar al escritorio",
   "pairInvalid": "Escanea el QR de enlace del escritorio.",
+  "pairCode": "Código de emparejamiento",
+  "pairCodeInvalid": "Ingrese 6 dígitos",
+  "pairTicket": "Ticket de emparejamiento",
+  "pairTicketInvalid": "Introduce un ticket de emparejamiento",
   "workspace": "Espacio de trabajo",
   "selectHost": "Elegir dispositivo",
   "confirm": "Confirmar",

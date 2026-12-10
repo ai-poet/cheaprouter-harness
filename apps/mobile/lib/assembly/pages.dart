@@ -55,7 +55,6 @@ final settingsPage = MobilePage(
   build: (page) {
     final preferences = page.preferences;
     return SettingsPage(
-      updates: page.updates,
       language: preferences.language,
       onLanguageChanged: preferences.setLanguage,
       themeMode: preferences.mode,

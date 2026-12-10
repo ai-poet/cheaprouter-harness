@@ -11,34 +11,6 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get guidanceWithdraw => 'Retirar orientação';
 
-  @override
-  String get updatesVersion => 'Versão';
-
-  @override
-  String get updatesCheck => 'Verifique se há atualizações';
-
-  @override
-  String get updatesChecking => 'Verificando';
-
-  @override
-  String updatesAvailable(String version) {
-    return 'A versão $version está disponível';
-  }
-
-  @override
-  String get updatesDownload => 'Baixar a atualização';
-
-  @override
-  String get updatesCurrent => 'Você está atualizado';
-
-  @override
-  String get updatesUnpublished => 'Nenhum lançamento móvel ainda';
-
-  @override
-  String get updatesCheckFailed => 'Não foi possível verificar atualizações';
-
-  @override
-  String get updatesOpenFailed => 'Não foi possível abrir o download';
 
   @override
   String get welcomeTitle => 'O que você gostaria de trabalhar hoje?';
@@ -917,7 +889,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get archiveEmpty => 'Sem chats arquivados';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => 'Espaço de trabalho móvel';
@@ -1247,6 +1219,18 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get pairInvalid => 'Leia o código QR de emparelhamento do computador.';
+
+  @override
+  String get pairCode => 'Código de emparelhamento';
+
+  @override
+  String get pairCodeInvalid => 'Digite 6 dígitos';
+
+  @override
+  String get pairTicket => 'Ticket de emparelhamento';
+
+  @override
+  String get pairTicketInvalid => 'Digite um ticket de emparelhamento';
 
   @override
   String get workspace => 'Espaço de trabalho';

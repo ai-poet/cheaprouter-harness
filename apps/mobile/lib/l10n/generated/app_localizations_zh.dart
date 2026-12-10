@@ -11,34 +11,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get guidanceWithdraw => '撤回引导';
 
-  @override
-  String get updatesVersion => '版本';
-
-  @override
-  String get updatesCheck => '检查更新';
-
-  @override
-  String get updatesChecking => '检查中';
-
-  @override
-  String updatesAvailable(String version) {
-    return '有新版本 $version';
-  }
-
-  @override
-  String get updatesDownload => '下载更新';
-
-  @override
-  String get updatesCurrent => '已是最新版本';
-
-  @override
-  String get updatesUnpublished => '暂无移动端发布版本';
-
-  @override
-  String get updatesCheckFailed => '无法检查更新';
-
-  @override
-  String get updatesOpenFailed => '无法打开下载链接';
 
   @override
   String get welcomeTitle => '今天，想一起做点什么？';
@@ -892,7 +864,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get archiveEmpty => '暂无归档';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => '移动工作台';
@@ -1220,6 +1192,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pairInvalid => '请扫描桌面端的配对二维码';
+
+  @override
+  String get pairCode => '配对码';
+
+  @override
+  String get pairCodeInvalid => '请输入 6 位数字';
+
+  @override
+  String get pairTicket => '配对凭据';
+
+  @override
+  String get pairTicketInvalid => '请输入配对凭据';
 
   @override
   String get workspace => '工作空间';
@@ -2443,34 +2427,6 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   @override
   String get guidanceWithdraw => '撤回引導';
 
-  @override
-  String get updatesVersion => '版本';
-
-  @override
-  String get updatesCheck => '檢查更新';
-
-  @override
-  String get updatesChecking => '檢查中';
-
-  @override
-  String updatesAvailable(String version) {
-    return '有新版本 $version';
-  }
-
-  @override
-  String get updatesDownload => '下載更新';
-
-  @override
-  String get updatesCurrent => '已是最新版本';
-
-  @override
-  String get updatesUnpublished => '暫無移動端釋出版本';
-
-  @override
-  String get updatesCheckFailed => '無法檢查更新';
-
-  @override
-  String get updatesOpenFailed => '無法開啟下載連結';
 
   @override
   String get welcomeTitle => '今天，想一起做點什麼？';
@@ -3324,7 +3280,7 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get archiveEmpty => '尚無已歸檔對話';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => '行動工作區';
@@ -3652,6 +3608,18 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get pairInvalid => '請掃描桌面端的配對 QR 碼';
+
+  @override
+  String get pairCode => '配對碼';
+
+  @override
+  String get pairCodeInvalid => '請輸入 6 位數字';
+
+  @override
+  String get pairTicket => '配對憑證';
+
+  @override
+  String get pairTicketInvalid => '請輸入配對憑證';
 
   @override
   String get workspace => '工作區';

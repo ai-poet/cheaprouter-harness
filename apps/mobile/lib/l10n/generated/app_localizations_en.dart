@@ -11,34 +11,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get guidanceWithdraw => 'Withdraw guidance';
 
-  @override
-  String get updatesVersion => 'Version';
-
-  @override
-  String get updatesCheck => 'Check for updates';
-
-  @override
-  String get updatesChecking => 'Checking';
-
-  @override
-  String updatesAvailable(String version) {
-    return 'Version $version is available';
-  }
-
-  @override
-  String get updatesDownload => 'Download update';
-
-  @override
-  String get updatesCurrent => 'You\'re up to date';
-
-  @override
-  String get updatesUnpublished => 'No mobile release yet';
-
-  @override
-  String get updatesCheckFailed => 'Could not check for updates';
-
-  @override
-  String get updatesOpenFailed => 'Could not open the download';
 
   @override
   String get welcomeTitle => 'What would you like to work on today?';
@@ -912,7 +884,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get archiveEmpty => 'No archived chats';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => 'Mobile workspace';
@@ -1242,6 +1214,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pairInvalid => 'Scan a desktop pairing QR code';
+
+  @override
+  String get pairCode => 'Pairing code';
+
+  @override
+  String get pairCodeInvalid => 'Enter 6 digits';
+
+  @override
+  String get pairTicket => 'Pairing ticket';
+
+  @override
+  String get pairTicketInvalid => 'Enter a pairing ticket';
 
   @override
   String get workspace => 'Workspace';

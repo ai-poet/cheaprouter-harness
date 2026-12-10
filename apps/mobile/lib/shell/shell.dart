@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../features/updates/service.dart';
 import '../l10n/strings.dart';
 import '../runtime/preferences.dart';
 import '../runtime/session.dart';
@@ -14,12 +13,10 @@ class MobileShell extends StatefulWidget {
     super.key,
     required this.assembly,
     required this.preferences,
-    required this.updates,
   });
 
   final MobileAssembly assembly;
   final AppPreferences preferences;
-  final AppUpdates? updates;
 
   @override
   State<MobileShell> createState() => _MobileShellState();
@@ -57,7 +54,6 @@ class _MobileShellState extends State<MobileShell> {
       page.build(
         MobilePageContext(
           preferences: widget.preferences,
-          updates: widget.updates,
           hasPage: widget.assembly.hasPage,
           openTab: _openTab,
           buildPage: _buildPage,

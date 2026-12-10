@@ -11,34 +11,6 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get guidanceWithdraw => 'Отозвать указание';
 
-  @override
-  String get updatesVersion => 'Версия';
-
-  @override
-  String get updatesCheck => 'Проверка на наличие обновлений';
-
-  @override
-  String get updatesChecking => 'Проверка';
-
-  @override
-  String updatesAvailable(String version) {
-    return 'Версия $version доступна';
-  }
-
-  @override
-  String get updatesDownload => 'Загрузить обновление';
-
-  @override
-  String get updatesCurrent => 'Вы в курсе событий';
-
-  @override
-  String get updatesUnpublished => 'Мобильного релиза пока нет';
-
-  @override
-  String get updatesCheckFailed => 'Не удалось проверить наличие обновлений';
-
-  @override
-  String get updatesOpenFailed => 'Не удалось открыть загрузочный файл';
 
   @override
   String get welcomeTitle => 'Над чем бы ты хотела поработать сегодня?';
@@ -917,7 +889,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get archiveEmpty => 'Нет архивированных чатов';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => 'Мобильная рабочая зона';
@@ -1247,6 +1219,18 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get pairInvalid => 'Отсканируйте QR-код подключения с компьютера.';
+
+  @override
+  String get pairCode => 'Парный код';
+
+  @override
+  String get pairCodeInvalid => 'Введите 6 цифр';
+
+  @override
+  String get pairTicket => 'Тикет сопряжения';
+
+  @override
+  String get pairTicketInvalid => 'Введите тикет сопряжения';
 
   @override
   String get workspace => 'Рабочее пространство';

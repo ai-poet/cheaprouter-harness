@@ -1,22 +1,6 @@
 {
   "@@locale": "ru",
   "guidanceWithdraw": "Отозвать указание",
-  "updatesVersion": "Версия",
-  "updatesCheck": "Проверка на наличие обновлений",
-  "updatesChecking": "Проверка",
-  "updatesAvailable": "Версия {version} доступна",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "Загрузить обновление",
-  "updatesCurrent": "Вы в курсе событий",
-  "updatesUnpublished": "Мобильного релиза пока нет",
-  "updatesCheckFailed": "Не удалось проверить наличие обновлений",
-  "updatesOpenFailed": "Не удалось открыть загрузочный файл",
   "welcomeTitle": "Над чем бы ты хотела поработать сегодня?",
   "welcomeExplore": "Исследовать проект",
   "welcomeExploreDetail": "Понимание его структуры и входных точек",
@@ -344,7 +328,7 @@
   "restored": "Возвращение домой",
   "restore": "Восстановить",
   "archiveEmpty": "Нет архивированных чатов",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "Мобильная рабочая зона",
   "preview": "Предварительный просмотр",
   "mixed": "Свет и темнота",
@@ -473,6 +457,10 @@
   "retry": "Повторить",
   "pairTitle": "Подключить компьютер по QR-коду",
   "pairInvalid": "Отсканируйте QR-код подключения с компьютера.",
+  "pairCode": "Парный код",
+  "pairCodeInvalid": "Введите 6 цифр",
+  "pairTicket": "Тикет сопряжения",
+  "pairTicketInvalid": "Введите тикет сопряжения",
   "workspace": "Рабочее пространство",
   "selectHost": "Выбрать устройство",
   "confirm": "Подтвердить",

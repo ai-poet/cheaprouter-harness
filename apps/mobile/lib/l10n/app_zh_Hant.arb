@@ -1,22 +1,6 @@
 {
   "@@locale": "zh_Hant",
   "guidanceWithdraw": "撤回引導",
-  "updatesVersion": "版本",
-  "updatesCheck": "檢查更新",
-  "updatesChecking": "檢查中",
-  "updatesAvailable": "有新版本 {version}",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "下載更新",
-  "updatesCurrent": "已是最新版本",
-  "updatesUnpublished": "暫無移動端釋出版本",
-  "updatesCheckFailed": "無法檢查更新",
-  "updatesOpenFailed": "無法開啟下載連結",
   "welcomeTitle": "今天，想一起做點什麼？",
   "welcomeExplore": "探索專案",
   "welcomeExploreDetail": "瞭解結構與關鍵入口",
@@ -455,7 +439,7 @@
   "restored": "已恢復到首頁",
   "restore": "恢復",
   "archiveEmpty": "尚無已歸檔對話",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "行動工作區",
   "preview": "預覽",
   "mixed": "深淺對照",
@@ -584,6 +568,10 @@
   "retry": "重試",
   "pairTitle": "掃碼連線桌面",
   "pairInvalid": "請掃描桌面端的配對 QR 碼",
+  "pairCode": "配對碼",
+  "pairCodeInvalid": "請輸入 6 位數字",
+  "pairTicket": "配對憑證",
+  "pairTicketInvalid": "請輸入配對憑證",
   "workspace": "工作區",
   "selectHost": "選擇裝置",
   "confirm": "確認",

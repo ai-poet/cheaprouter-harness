@@ -11,34 +11,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get guidanceWithdraw => 'Retirer la consigne';
 
-  @override
-  String get updatesVersion => 'Version';
-
-  @override
-  String get updatesCheck => 'Vérifier les mises à jour';
-
-  @override
-  String get updatesChecking => 'Vérification en cours';
-
-  @override
-  String updatesAvailable(String version) {
-    return 'La version $version est disponible';
-  }
-
-  @override
-  String get updatesDownload => 'Télécharger la mise à jour';
-
-  @override
-  String get updatesCurrent => 'Vous êtes à jour';
-
-  @override
-  String get updatesUnpublished => 'Aucune version mobile pour le moment';
-
-  @override
-  String get updatesCheckFailed => 'Impossible de vérifier les mises à jour';
-
-  @override
-  String get updatesOpenFailed => 'Impossible d\'ouvrir le téléchargement';
 
   @override
   String get welcomeTitle => 'Sur quoi aimeriez-vous travailler aujourd’hui?';
@@ -925,7 +897,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get archiveEmpty => 'Aucun chat archivé';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => 'Espace de travail mobile';
@@ -1258,6 +1230,18 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get pairInvalid => 'Scannez le QR code de jumelage du bureau.';
+
+  @override
+  String get pairCode => 'Code d\'appairage';
+
+  @override
+  String get pairCodeInvalid => 'Entrez 6 chiffres';
+
+  @override
+  String get pairTicket => 'Ticket de jumelage';
+
+  @override
+  String get pairTicketInvalid => 'Saisissez un ticket de jumelage';
 
   @override
   String get workspace => 'Espace de travail';

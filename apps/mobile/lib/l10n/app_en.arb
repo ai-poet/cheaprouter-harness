@@ -1,22 +1,6 @@
 {
   "@@locale": "en",
   "guidanceWithdraw": "Withdraw guidance",
-  "updatesVersion": "Version",
-  "updatesCheck": "Check for updates",
-  "updatesChecking": "Checking",
-  "updatesAvailable": "Version {version} is available",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "Download update",
-  "updatesCurrent": "You're up to date",
-  "updatesUnpublished": "No mobile release yet",
-  "updatesCheckFailed": "Could not check for updates",
-  "updatesOpenFailed": "Could not open the download",
   "welcomeTitle": "What would you like to work on today?",
   "welcomeExplore": "Explore a project",
   "welcomeExploreDetail": "Understand its structure and entry points",
@@ -351,7 +335,7 @@
   "restored": "Restored to home",
   "restore": "Restore",
   "archiveEmpty": "No archived chats",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "Mobile workspace",
   "preview": "Preview",
   "mixed": "Light and dark",
@@ -480,6 +464,10 @@
   "retry": "Retry",
   "pairTitle": "Scan to connect to desktop",
   "pairInvalid": "Scan a desktop pairing QR code",
+  "pairCode": "Pairing code",
+  "pairCodeInvalid": "Enter 6 digits",
+  "pairTicket": "Pairing ticket",
+  "pairTicketInvalid": "Enter a pairing ticket",
   "workspace": "Workspace",
   "selectHost": "Choose device",
   "confirm": "Confirm",
@@ -659,7 +647,11 @@
   "hostOriginDirect": "Direct pairing",
   "hostOriginSource": "Via {name}",
   "@hostOriginSource": {
-    "placeholders": {"name": {"type": "String"}}
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
   },
   "hostRemoveFailed": "Could not remove host",
   "hostMetricsFailed": "Cannot read host status",
@@ -1132,7 +1124,13 @@
   "desktopOffline": "Desktop is offline",
   "executorOffline": "Executor is offline",
   "computerScreenWait": "The executor’s screen is in use by “{owner}”. Waiting in line",
-  "@computerScreenWait": {"placeholders": {"owner": {"type": "String"}}},
+  "@computerScreenWait": {
+    "placeholders": {
+      "owner": {
+        "type": "String"
+      }
+    }
+  },
   "roleName": "Bot name",
   "roleNameHint": "e.g. Code Reviewer",
   "roleDescription": "Description",
@@ -1143,7 +1141,13 @@
   "roleInheritModel": "Follow default model",
   "groupChatMembersAndLead": "Members & group lead",
   "groupChatSelectedCount": "{count} selected",
-  "@groupChatSelectedCount": {"placeholders": {"count": {"type": "String"}}},
+  "@groupChatSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
   "groupChatSetLead": "Set lead",
   "generalAssistant": "General Assistant",
   "generalAssistantWelcome": "Send a message to assign work or @ mention a project or group"

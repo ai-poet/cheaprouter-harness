@@ -12,6 +12,7 @@ class Controller extends NativeHandle {
     String? bind,
     String? softwareVersion,
   }) async {
+    await initializeNativeBridge();
     final bridge = nativeBridge;
     final value = await bridge.invoke(0, 'open', {
       'path': path,

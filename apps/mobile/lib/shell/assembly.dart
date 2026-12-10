@@ -2,7 +2,6 @@ import 'package:flutter/widgets.dart';
 
 import '../demo/connection.dart';
 import '../features/resources/contributions.dart';
-import '../features/updates/service.dart';
 import '../runtime/preferences.dart';
 import '../runtime/session.dart';
 
@@ -10,7 +9,7 @@ class MobileAssembly {
   MobileAssembly({
     required Iterable<MobilePage> pages,
     required this.defaultRoute,
-    this.displayName = 'Sailry',
+    this.displayName = 'CheapRouter Harness',
     Iterable<ProjectResourceFeature> resources = const [],
     Map<String, String> legacyBotPortraits = const {},
     this.draftWorkspace,
@@ -20,7 +19,6 @@ class MobileAssembly {
     this.groupChatAssociation,
     this.hideSession,
     this.createDemo = DemoConnection.new,
-    this.createUpdates,
   }) : pages = List.unmodifiable(pages),
        legacyBotPortraits = Map.unmodifiable(legacyBotPortraits),
        projectResources = ProjectResources(resources) {
@@ -68,7 +66,6 @@ class MobileAssembly {
   /// pre-review or approval sessions) that should stay hidden from task lists.
   final bool Function(Map<String, dynamic> session)? hideSession;
   final DemoConnectionFactory createDemo;
-  final AppUpdates Function()? createUpdates;
 
   MobilePage? page(String? id) =>
       pages.where((page) => page.id == id).firstOrNull;
@@ -146,7 +143,6 @@ typedef BuildPage = Widget? Function(String id, {Object? arguments});
 class MobilePageContext {
   const MobilePageContext({
     required this.preferences,
-    required this.updates,
     required this.hasPage,
     required this.openTab,
     required this.buildPage,
@@ -155,7 +151,6 @@ class MobilePageContext {
   });
 
   final AppPreferences preferences;
-  final AppUpdates? updates;
   final bool Function(String) hasPage;
   final OpenTab openTab;
   final BuildPage buildPage;

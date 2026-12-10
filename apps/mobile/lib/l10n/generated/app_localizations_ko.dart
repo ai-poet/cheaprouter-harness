@@ -11,34 +11,6 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get guidanceWithdraw => '지침 철회';
 
-  @override
-  String get updatesVersion => '버전';
-
-  @override
-  String get updatesCheck => '업데이트 확인';
-
-  @override
-  String get updatesChecking => '확인 중';
-
-  @override
-  String updatesAvailable(String version) {
-    return '버전 $version을 사용할 수 있습니다';
-  }
-
-  @override
-  String get updatesDownload => '업데이트 다운로드';
-
-  @override
-  String get updatesCurrent => '당신은 최신 상태입니다';
-
-  @override
-  String get updatesUnpublished => '아직 모바일 릴리스 없음';
-
-  @override
-  String get updatesCheckFailed => '업데이트를 확인할 수 없음';
-
-  @override
-  String get updatesOpenFailed => '다운로드를 열 수 없습니다';
 
   @override
   String get welcomeTitle => '오늘 뭘 하시겠어요?';
@@ -896,7 +868,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get archiveEmpty => '보관된 채팅 없음';
 
   @override
-  String get brand => 'Sailry';
+  String get brand => 'CheapRouter Harness';
 
   @override
   String get mobile => '모바일 작업 공간';
@@ -1226,6 +1198,18 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get pairInvalid => '데스크톱의 연결 QR 코드를 스캔하세요.';
+
+  @override
+  String get pairCode => '연결 코드';
+
+  @override
+  String get pairCodeInvalid => '6자리를 입력하십시오';
+
+  @override
+  String get pairTicket => '페어링 티켓';
+
+  @override
+  String get pairTicketInvalid => '페어링 티켓을 입력하세요';
 
   @override
   String get workspace => '작업 공간';

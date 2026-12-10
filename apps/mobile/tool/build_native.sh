@@ -27,33 +27,41 @@ shift 2
 case "$platform" in
     android)
         sh "$builder" android "$target"
-        source="$root/.runtime/native/android-mobile-jni/$target/libsailry_mobile.so"
-        product="$native/$target/libsailry_mobile.so"
-        if [ ! "$source" -ef "$product" ]; then
-            mkdir -p "$native/$target"
-            cp "$source" "$product"
-        fi
+        for library in libsailry_mobile.so libsailry_iroh.so; do
+            source="$root/.runtime/native/android-mobile-jni/$target/$library"
+            product="$native/$target/$library"
+            if [ ! "$source" -ef "$product" ]; then
+                mkdir -p "$native/$target"
+                cp "$source" "$product"
+            fi
+        done
         ;;
     ios)
         [ "$#" -gt 0 ] || { printf '%s\n' 'An iOS architecture is required' >&2; exit 1; }
-        # Xcode links a target-wide archive, with all requested simulator slices.
-        for architecture do
-            case "$target/$architecture" in
-                iphoneos/arm64) slice=ios-arm64 ;;
-                iphonesimulator/arm64) slice=ios-simulator-arm64 ;;
-                iphonesimulator/x86_64) slice=ios-simulator-amd64 ;;
-                *) printf '%s\n' 'Unsupported iOS slice' >&2; exit 1 ;;
-            esac
+        architectures=$*
+        for architecture in $architectures; do
             sh "$builder" ios "$target" "$architecture"
-            shift
-            set -- "$@" "$root/.runtime/native/$slice/libsailry_mobile.a"
         done
-        mkdir -p "$native"
-        if [ "$#" -eq 1 ]; then
-            cp "$1" "$native/libsailry_mobile.a"
-        else
-            xcrun lipo -create "$@" -output "$native/libsailry_mobile.a"
-        fi
+        # Xcode links target-wide products, with all requested simulator slices.
+        for artifact in libsailry_mobile.a SailryIroh.framework/SailryIroh; do
+            set --
+            for architecture in $architectures; do
+                case "$target/$architecture" in
+                    iphoneos/arm64) slice=ios-arm64 ;;
+                    iphonesimulator/arm64) slice=ios-simulator-arm64 ;;
+                    iphonesimulator/x86_64) slice=ios-simulator-amd64 ;;
+                    *) printf '%s\n' 'Unsupported iOS slice' >&2; exit 1 ;;
+                esac
+                set -- "$@" "$root/.runtime/native/$slice/$artifact"
+            done
+            mkdir -p "$(dirname -- "$native/$artifact")"
+            if [ "$#" -eq 1 ]; then
+                cp "$1" "$native/$artifact"
+            else
+                xcrun lipo -create "$@" -output "$native/$artifact"
+            fi
+        done
+        cp "$(dirname -- "$1")/Info.plist" "$native/SailryIroh.framework/Info.plist"
         ;;
     *) printf '%s\n' 'Unsupported Sailry Mobile platform' >&2; exit 1 ;;
 esac

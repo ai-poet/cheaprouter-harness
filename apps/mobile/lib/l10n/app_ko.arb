@@ -1,22 +1,6 @@
 {
   "@@locale": "ko",
   "guidanceWithdraw": "지침 철회",
-  "updatesVersion": "버전",
-  "updatesCheck": "업데이트 확인",
-  "updatesChecking": "확인 중",
-  "updatesAvailable": "버전 {version}을 사용할 수 있습니다",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "업데이트 다운로드",
-  "updatesCurrent": "당신은 최신 상태입니다",
-  "updatesUnpublished": "아직 모바일 릴리스 없음",
-  "updatesCheckFailed": "업데이트를 확인할 수 없음",
-  "updatesOpenFailed": "다운로드를 열 수 없습니다",
   "welcomeTitle": "오늘 뭘 하시겠어요?",
   "welcomeExplore": "프로젝트 탐색하기",
   "welcomeExploreDetail": "구조 및 입력 지점 이해",
@@ -344,7 +328,7 @@
   "restored": "홈으로 복원",
   "restore": "복원",
   "archiveEmpty": "보관된 채팅 없음",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "모바일 작업 공간",
   "preview": "미리 보기",
   "mixed": "빛과 어둠",
@@ -473,6 +457,10 @@
   "retry": "다시 시도",
   "pairTitle": "스캔하여 데스크톱 연결",
   "pairInvalid": "데스크톱의 연결 QR 코드를 스캔하세요.",
+  "pairCode": "연결 코드",
+  "pairCodeInvalid": "6자리를 입력하십시오",
+  "pairTicket": "페어링 티켓",
+  "pairTicketInvalid": "페어링 티켓을 입력하세요",
   "workspace": "작업 공간",
   "selectHost": "기기 선택",
   "confirm": "확인",

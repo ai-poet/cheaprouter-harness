@@ -1,22 +1,6 @@
 {
   "@@locale": "ja",
   "guidanceWithdraw": "指示を取り消す",
-  "updatesVersion": "バージョン",
-  "updatesCheck": "更新をチェック",
-  "updatesChecking": "確認中",
-  "updatesAvailable": "バージョン{version}が利用可能です",
-  "@updatesAvailable": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
-  "updatesDownload": "アップデートをダウンロード",
-  "updatesCurrent": "あなたは最新の",
-  "updatesUnpublished": "モバイル版はまだありません",
-  "updatesCheckFailed": "更新をチェックできませんでした",
-  "updatesOpenFailed": "ダウンロードを開けませんでした",
   "welcomeTitle": "今日は何に取り組みたいですか。",
   "welcomeExplore": "プロジェクトを探索",
   "welcomeExploreDetail": "構造と入り口を理解する",
@@ -344,7 +328,7 @@
   "restored": "帰国",
   "restore": "復元",
   "archiveEmpty": "アーカイブされたチャットはありません",
-  "brand": "Sailry",
+  "brand": "CheapRouter Harness",
   "mobile": "モバイルワークスペース",
   "preview": "プレビュー",
   "mixed": "ライト・アンド・ダーク",
@@ -473,6 +457,10 @@
   "retry": "再試行",
   "pairTitle": "スキャンしてデスクトップに接続",
   "pairInvalid": "デスクトップのペアリング QR コードをスキャンしてください。",
+  "pairCode": "ペアリングコード",
+  "pairCodeInvalid": "6 桁を入力",
+  "pairTicket": "ペアリングチケット",
+  "pairTicketInvalid": "ペアリングチケットを入力してください",
   "workspace": "ワークスペース",
   "selectHost": "デバイスを選択",
   "confirm": "確認",
