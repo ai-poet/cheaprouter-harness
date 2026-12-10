@@ -2,15 +2,19 @@ import 'package:flutter/material.dart';
 
 import '../../../l10n/strings.dart';
 import '../../../runtime/notices.dart';
+import '../../../ui/brand_icons.dart';
 import '../../../ui/kit.dart';
 import '../../../ui/theme.dart';
 import '../../../ui/toast.dart';
 import 'rules.dart';
 
-TextStyle dimText(BuildContext context, [double size = 13]) => TextStyle(
-  fontSize: size,
-  color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: .65),
-);
+TextStyle dimText(BuildContext context, [double size = TypeScale.secondary]) =>
+    TextStyle(
+      fontSize: size,
+      color: Theme.of(
+        context,
+      ).colorScheme.onSurfaceVariant.withValues(alpha: .65),
+    );
 
 /// Runs a Node edit and reports a failure as a toast.
 Future<bool> attempt(
@@ -58,7 +62,7 @@ class SectionCard extends StatelessWidget {
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 15,
+                  fontSize: TypeScale.body,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -114,7 +118,7 @@ class FieldRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 48),
         child: Row(
           children: [
-            Text(label, style: const TextStyle(fontSize: 15)),
+            Text(label, style: const TextStyle(fontSize: TypeScale.body)),
             const SizedBox(width: 16),
             Expanded(
               child: Text(
@@ -123,7 +127,7 @@ class FieldRow extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: TypeScale.secondary,
                   color: colors.onSurfaceVariant,
                   fontFamily: mono ? 'monospace' : null,
                 ),
@@ -168,7 +172,9 @@ class SwitchRow extends StatelessWidget {
           ),
           const SizedBox(width: 10),
         ],
-        Expanded(child: Text(label, style: const TextStyle(fontSize: 15))),
+        Expanded(
+          child: Text(label, style: const TextStyle(fontSize: TypeScale.body)),
+        ),
         AppSwitch(value: value, onChanged: onChanged),
       ],
     ),
@@ -237,23 +243,21 @@ class DefaultTag extends StatelessWidget {
       ),
       child: Text(
         context.tr('providerDefault'),
-        style: TextStyle(fontSize: 11, color: color),
+        style: TextStyle(fontSize: TypeScale.caption, color: color),
       ),
     );
   }
 }
 
-/// Round initial-letter avatar of a provider.
+/// Round brand-mark or initial avatar of a provider.
 class ProviderAvatar extends StatelessWidget {
-  const ProviderAvatar(this.name, {super.key});
+  const ProviderAvatar(this.name, {super.key, this.slug});
   final String name;
+  final String? slug;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final initial = name.trim().isEmpty
-        ? '?'
-        : String.fromCharCode(name.trim().runes.first).toUpperCase();
     return Container(
       width: 34,
       height: 34,
@@ -262,9 +266,11 @@ class ProviderAvatar extends StatelessWidget {
         color: colors.surfaceContainerHigh,
         shape: BoxShape.circle,
       ),
-      child: Text(
-        initial,
-        style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      child: BrandIcon(
+        name: name,
+        slug: slug,
+        size: 18,
+        color: colors.onSurface,
       ),
     );
   }
@@ -296,7 +302,7 @@ class ActionCard extends StatelessWidget {
       child: Text(
         label,
         textAlign: TextAlign.center,
-        style: TextStyle(fontSize: 15, color: color),
+        style: TextStyle(fontSize: TypeScale.body, color: color),
       ),
     );
   }

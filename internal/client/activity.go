@@ -210,6 +210,9 @@ func (feed *activityFeed) observe(snapshot protocol.Snapshot) {
 		}
 		kind := "input"
 		if *activity.Waiting == protocol.ActivityWaitingApproval {
+			if session.Config.Permission == protocol.PermissionSmart {
+				continue
+			}
 			kind = "approval"
 		}
 		discussion, botApproval := discussionApproval(session)

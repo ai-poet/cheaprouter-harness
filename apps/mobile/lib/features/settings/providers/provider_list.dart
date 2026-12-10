@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../../l10n/strings.dart';
@@ -11,6 +14,20 @@ import 'field_sheet.dart';
 import 'parts.dart';
 import 'provider_page.dart';
 import 'rules.dart';
+import '../../../ui/theme.dart';
+
+List<Json> _decodeProviders(String raw) {
+  final decoded = jsonDecode(raw);
+  if (decoded is! List) {
+    throw const FormatException('cached providers are not a list');
+  }
+  return objects(decoded);
+}
+
+List<Json> _sanitizeProviders(List<Json> providers) => [
+  for (final provider in providers)
+    Map<String, dynamic>.of(provider)..remove('secret'),
+];
 
 /// Model services of one Node, including Desktop presets and logins.
 class ProvidersPage extends StatefulWidget {
@@ -25,17 +42,56 @@ class _ProvidersPageState extends State<ProvidersPage> {
   List<Json>? _providers;
   Object? _error;
   bool _loading = false;
+  bool _liveLoaded = false;
+
+  String get _cacheKey => '${widget.host.cacheScope}settings/providers';
 
   @override
   void initState() {
     super.initState();
+    _seedCached();
     _load();
+  }
+
+  void _seedCached() {
+    final cache = widget.host.cache;
+    if (!widget.host.isDemo && cache != null) {
+      final cached = cache.peek<List<Json>>(_cacheKey);
+      if (cached != null) {
+        _providers = cached;
+        return;
+      }
+    }
+    final snapshotProviders = objects(widget.host.snapshot['providers']);
+    if (snapshotProviders.isNotEmpty) {
+      _providers = snapshotProviders;
+      return;
+    }
+    if (!widget.host.isDemo && cache != null) {
+      unawaited(
+        cache.read(_cacheKey, _decodeProviders).then((stored) {
+          if (stored == null || !mounted || _liveLoaded || _providers != null) {
+            return;
+          }
+          setState(() => _providers = stored);
+        }),
+      );
+    }
   }
 
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
       final providers = await ProviderController.list(widget.host);
+      _liveLoaded = true;
+      if (!widget.host.isDemo) {
+        final sanitized = _sanitizeProviders(providers);
+        widget.host.cache?.put(
+          _cacheKey,
+          sanitized,
+          raw: jsonEncode(sanitized),
+        );
+      }
       if (mounted) {
         setState(() {
           _providers = providers;
@@ -84,7 +140,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
     final providers = _providers;
     return PageFrame(
       title: context.tr('providers'),
-      loading: _loading,
+      loading: _loading && providers == null,
+      onRefresh: _load,
       actions: [
         if (providers != null)
           RoundButton(
@@ -127,7 +184,7 @@ class _ProvidersPageState extends State<ProvidersPage> {
               child: Text(
                 context.tr('providerDesktopHint'),
                 textAlign: TextAlign.center,
-                style: dimText(context, 12),
+                style: dimText(context, TypeScale.caption),
               ),
             ),
           ],
@@ -152,10 +209,7 @@ class _ProviderRow extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final name = text(provider['name']);
     final count = models(provider).length;
-    final detail = [
-      endpointHost(text(provider['endpoint'])),
-      apiLabel(context, text(provider['api'])),
-    ].where((part) => part.isNotEmpty).join(' · ');
+    final detail = apiLabel(context, text(provider['api']));
     return Opacity(
       opacity: provider['enabled'] == false ? .45 : 1,
       child: InkWell(
@@ -181,19 +235,19 @@ class _ProviderRow extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 15,
+                          fontSize: TypeScale.body,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-                      // No detail line when there is none (an account
-                      // login has no endpoint), so the name centers.
+                      // No protocol line when there is none, so the name
+                      // centers.
                       if (detail.isNotEmpty) ...[
                         const SizedBox(height: 2),
                         Text(
                           detail,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: dimText(context, 12),
+                          style: dimText(context, TypeScale.caption),
                         ),
                       ],
                     ],
@@ -205,7 +259,7 @@ class _ProviderRow extends StatelessWidget {
                       .tr('providerModelCount')
                       .replaceAll('{count}', '$count'),
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: TypeScale.secondary,
                     color: colors.onSurfaceVariant,
                   ),
                 ),

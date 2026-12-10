@@ -44,6 +44,10 @@ type Options struct {
 	RequestObserver    func(model.RequestObservation)
 	FollowUps          bool
 	ApprovalAdvice     bool
+	// SmartApproval enables opt-in PermissionSmart automated review for bounded
+	// low-risk approvals. Defaults to false; high-risk operations always fall
+	// back to manual human approval even when enabled.
+	SmartApproval bool
 	// Working, when set, brackets every running turn.
 	Working func() func()
 	// StopCommands, when set, stops a session's background commands. The
@@ -69,6 +73,7 @@ type Runtime struct {
 	stopCommands      func(protocol.SessionID)
 	stopTransient     func(protocol.SessionID)
 	followUps         bool
+	smartApproval     bool
 	db                *store.Handle
 	node              protocol.NodeID
 	profile           string
@@ -178,8 +183,9 @@ func New(db *store.Handle, node protocol.NodeID, profile string, frames *feed.Hu
 	if options.Model == nil {
 		options.Model = model.New
 	}
-	ctx, cancel := context.WithCancel(model.WithRequestObserver(store.WithPluginAvailability(context.Background(), options.PluginAvailability), options.RequestObserver))
-	r := &Runtime{followUps: options.FollowUps, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
+	baseCtx := store.WithSmartApproval(store.WithPluginAvailability(context.Background(), options.PluginAvailability), options.SmartApproval)
+	ctx, cancel := context.WithCancel(model.WithRequestObserver(baseCtx, options.RequestObserver))
+	r := &Runtime{followUps: options.FollowUps, smartApproval: options.SmartApproval, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
 	if options.ApprovalAdvice {
 		r.approvalAdvice = &approvalAdviser{changed: make(chan struct{}), pending: make(map[approvalReviewKey]*approvalReview)}
 	}

@@ -172,3 +172,41 @@ type ProjectTaskProposal struct {
 	Title     string     `json:"title,omitempty"`
 	CreatedAt int64      `json:"created_at,omitempty"`
 }
+
+// TurnOrigin records Node-owned task policy provenance on a turn run.
+// TaskPermission is stamped by Node, never taken from caller input.
+type TurnOrigin struct {
+	Module         string            `json:"module,omitempty"`
+	Label          string            `json:"label,omitempty"`
+	Locales        map[string]string `json:"locales,omitempty"`
+	TaskPermission Permission        `json:"task_permission,omitempty"`
+}
+
+func DefaultTurnOrigin() TurnOrigin {
+	return TurnOrigin{}
+}
+
+func (value *TurnOrigin) UnmarshalJSON(data []byte) error { return Decode(data, value) }
+
+func (value *TurnOrigin) DecodeJSON(decoder *Decoder) error {
+	type plain TurnOrigin
+	decoded := plain{}
+	if err := decoder.Object(&decoded, nil, false); err != nil {
+		return err
+	}
+	*value = TurnOrigin(decoded)
+	return nil
+}
+
+func (value TurnOrigin) MarshalJSON() ([]byte, error) {
+	type plain TurnOrigin
+	encoded := plain(value)
+	return json.Marshal(encoded)
+}
+
+// ProjectTaskPermissionAllowed reports whether a task policy may run under
+// requested given the session or card ceiling. A policy can restrict, never
+// elevate, and unknown permission values always fail closed.
+func ProjectTaskPermissionAllowed(ceiling, requested Permission) bool {
+	return ceiling.Allows(requested)
+}

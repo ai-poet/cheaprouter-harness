@@ -62,8 +62,9 @@ const (
 )
 
 type ConnectionInfo struct {
-	Route *Route  `json:"route"`
-	RTTMS *uint64 `json:"rtt_ms"`
+	Route         *Route  `json:"route"`
+	RTTMS         *uint64 `json:"rtt_ms"`
+	SmartApproval bool    `json:"smart_approval,omitempty"`
 }
 
 // FaultError carries a protocol fault through an ordinary Go error boundary.

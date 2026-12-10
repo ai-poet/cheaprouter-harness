@@ -221,6 +221,17 @@ func waitingNotice(ctx context.Context, db *sql.Conn, session protocol.SessionID
 	if !waiting || told {
 		return events, nil
 	}
+	if kind == protocol.NotificationKindWarning && SmartApprovalEnabled(ctx) {
+		perm := protocol.Permission("")
+		if settings, serr := readTurnSettings(ctx, db, summary.Run.Turn); serr == nil && settings.turn.Config.Permission != "" {
+			perm = settings.turn.Config.Permission
+		} else if sess, rerr := ReadSession(ctx, db, session); rerr == nil {
+			perm = sess.Config.Permission
+		}
+		if perm == protocol.PermissionSmart {
+			return events, nil
+		}
+	}
 	var dispatched bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM dispatch_jobs j JOIN requests r ON r.id=json_extract(j.body,'$.request')
 		WHERE j.status='running' AND r.status='completed' AND json_extract(r.result,'$.Ok.kind')='queued_turn'
@@ -237,6 +248,45 @@ func waitingNotice(ctx context.Context, db *sql.Conn, session protocol.SessionID
 		return nil, err
 	}
 	return append(events, protocol.Event{Kind: "notification_changed", Data: notice}), nil
+}
+
+// NotifyWaitingApproval records a durable approval notice when Smart approval
+// falls back to manual human review (for high-risk operations or inconclusive
+// automated pre-review).
+func NotifyWaitingApproval(ctx context.Context, db *sql.Conn, session protocol.SessionID, turn protocol.TurnID, now time.Time) ([]protocol.Event, error) {
+	sess, err := ReadSession(ctx, db, session)
+	if err != nil || sess.Config.Silent {
+		return nil, err
+	}
+	summary, err := readActivity(ctx, db, session)
+	if err != nil {
+		return nil, err
+	}
+	if summary.Run == nil || summary.Run.Turn != turn || summary.Run.Status != protocol.ConversationStatusRunning ||
+		summary.Waiting == nil || *summary.Waiting != protocol.ActivityWaitingApproval {
+		return nil, nil
+	}
+	open, err := readBodies[protocol.NotificationNotice](ctx, db, `SELECT body FROM notifications
+		WHERE json_extract(body,'$.content.session')=?1 AND json_extract(body,'$.content.details.type')='task'
+		AND json_extract(body,'$.content.details.data.status')='running' AND json_extract(body,'$.content.details.data.finished_ms') IS NULL`, session.String())
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range open {
+		if task, ok := dispatchValue[protocol.NotificationDetailsTask](n.Content.Details.Data); ok && task.Turn == turn && n.Content.Kind == protocol.NotificationKindWarning {
+			return nil, nil
+		}
+	}
+	notice, err := insertNotice(ctx, db, "", protocol.NotificationDraft{
+		Title: summary.Title, Kind: protocol.NotificationKindWarning, Session: &session,
+		Details: &protocol.NotificationDetails{Kind: "task", Data: &protocol.NotificationDetailsTask{
+			Turn: turn, Status: protocol.ConversationStatusRunning, StartedMs: summary.Run.StartedMs,
+		}},
+	}, now.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	return []protocol.Event{{Kind: "notification_changed", Data: notice}}, nil
 }
 
 // dispatchNotice reports a callback that failed or whose outcome is unknown,

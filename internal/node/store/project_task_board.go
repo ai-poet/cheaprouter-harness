@@ -174,6 +174,13 @@ func BindProjectTaskTurn(ctx context.Context, db *sql.Conn, work protocol.Projec
 	if !available {
 		return protocol.ProjectTaskWork{}, fault(protocol.ErrorCodeConflict, "turn is unavailable for this project task")
 	}
+	capture, err := readTurnCapture(ctx, db, *work.Turn)
+	if err != nil {
+		return protocol.ProjectTaskWork{}, err
+	}
+	if !allowsTaskTurnPermission(work.Permission, capture.Config.Permission) {
+		return protocol.ProjectTaskWork{}, fault(protocol.ErrorCodePermissionDenied, "bound turn permission exceeds project task policy")
+	}
 	card.Worktree, card.Session, card.Turn = work.Worktree, work.Session, work.Turn
 	card.Team, card.Role, card.Source, card.SourceTurn = work.Team, work.Role, work.Source, work.SourceTurn
 	card.Mode, card.Permission = work.Mode, work.Permission
@@ -246,4 +253,22 @@ func transitionProjectTaskTurn(ctx context.Context, db *sql.Conn, events []proto
 		return nil, err
 	}
 	return append(events, ProjectTaskChanged(work.Project)), nil
+}
+
+// isProjectTaskSession reports whether sessionID has any turn bound to a card
+// in the single project_task_cards table.
+func isProjectTaskSession(ctx context.Context, db *sql.Conn, sessionID protocol.SessionID) (bool, error) {
+	var exists bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM project_task_cards c
+		JOIN turns t ON t.id=c.turn
+		WHERE t.session=?1
+	)`, sessionID.String()).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
+func readProjectTaskCardByTurn(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (*protocol.ProjectTaskWork, error) {
+	return readBody[protocol.ProjectTaskWork](ctx, db, `SELECT body FROM project_task_cards WHERE turn=?1`, turn.String())
 }

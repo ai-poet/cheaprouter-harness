@@ -3,11 +3,34 @@
 package main
 
 /*
+#cgo CFLAGS: -I${SRCDIR}/dart
 #include <stdint.h>
 #include <stdlib.h>
-typedef void (*sailry_callback)(uint64_t request, uint8_t *data, uint64_t length);
-static inline void sailry_complete(sailry_callback callback, uint64_t request, uint8_t *data, uint64_t length) {
-	callback(request, data, length);
+#include "dart_api_dl.h"
+
+// Posts [request, bytes] to the bridge's port. Dart copies the bytes before
+// returning, and a port whose isolate has exited reports false instead of
+// running code that no longer exists.
+static inline int sailry_post(int64_t port, uint64_t request, uint8_t *data, uint64_t length) {
+	Dart_CObject id, bytes, message;
+	Dart_CObject *items[2] = {&id, &bytes};
+	id.type = Dart_CObject_kInt64;
+	id.value.as_int64 = (int64_t)request;
+	bytes.type = Dart_CObject_kTypedData;
+	bytes.value.as_typed_data.type = Dart_TypedData_kUint8;
+	bytes.value.as_typed_data.length = (intptr_t)length;
+	bytes.value.as_typed_data.values = data;
+	message.type = Dart_CObject_kArray;
+	message.value.as_array.length = 2;
+	message.value.as_array.values = items;
+	return Dart_PostCObject_DL(port, &message);
+}
+
+// Reports whether the port's isolate still receives messages.
+static inline int sailry_alive(int64_t port) {
+	Dart_CObject message;
+	message.type = Dart_CObject_kNull;
+	return Dart_PostCObject_DL(port, &message);
 }
 */
 import "C"
@@ -18,29 +41,63 @@ import (
 
 	"github.com/ai-poet/cheaprouter-harness/internal/mobile"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
-	"github.com/ai-poet/cheaprouter-harness/internal/protocol/wire"
 )
+
+type bridge struct {
+	runtime *mobile.Runtime
+	port    C.int64_t
+	closing chan struct{}
+}
 
 var bridges = struct {
 	sync.Mutex
-	next   uint64
-	values map[uint64]*mobile.Runtime
-}{values: map[uint64]*mobile.Runtime{}}
+	apiInitialized bool
+	next           uint64
+	values         map[uint64]*bridge
+}{values: map[uint64]*bridge{}}
 
+// sailry_open starts a bridge whose results are posted to a Dart port.
+//
+// A Flutter engine can exit without closing its bridge, for example when
+// Android finishes the activity, while the process and this runtime live on.
+// Results for an exited isolate are dropped, and its runtime is closed when a
+// post fails or the next bridge opens, so its controller and connections do
+// not outlive their owner.
+//
 //export sailry_open
-func sailry_open(callback C.sailry_callback) C.uint64_t {
-	if callback == nil {
+func sailry_open(api unsafe.Pointer, port C.int64_t) C.uint64_t {
+	if api == nil {
 		return 0
 	}
-	runtime := mobile.New(func(request uint64, data []byte) {
-		buffer := C.CBytes(data)
-		C.sailry_complete(callback, C.uint64_t(request), (*C.uint8_t)(buffer), C.uint64_t(len(data)))
-	})
 	bridges.Lock()
+	defer bridges.Unlock()
+	if !bridges.apiInitialized {
+		if C.Dart_InitializeApiDL(api) != 0 {
+			return 0
+		}
+		bridges.apiInitialized = true
+	}
+	var predecessors []<-chan struct{}
+	for id, existing := range bridges.values {
+		if existing.closing == nil && C.sailry_alive(existing.port) == 0 {
+			existing.closeLocked(id, 0)
+		}
+		if existing.closing != nil {
+			predecessors = append(predecessors, existing.closing)
+		}
+	}
 	bridges.next++
 	handle := bridges.next
-	bridges.values[handle] = runtime
-	bridges.Unlock()
+	runtime := mobile.New(func(request uint64, data []byte) {
+		var bytes *C.uint8_t
+		if len(data) > 0 {
+			bytes = (*C.uint8_t)(unsafe.Pointer(&data[0]))
+		}
+		if C.sailry_post(port, C.uint64_t(request), bytes, C.uint64_t(len(data))) == 0 {
+			closeBridge(handle, 0)
+		}
+	}, predecessors...)
+	bridges.values[handle] = &bridge{runtime: runtime, port: port}
 	return C.uint64_t(handle)
 }
 
@@ -54,12 +111,7 @@ func sailry_invoke(bridge, handle C.uint64_t, method *C.char, input *C.uint8_t, 
 		return 0
 	}
 	name := C.GoString(method)
-	limit := C.uint64_t(protocol.MAX_FRAME_BYTES)
-	if handle == 0 && name == mobile.SessionLanesMethod {
-		// A session list comes from a paged snapshot and can exceed one frame.
-		limit = wire.MaxSnapshotBytes
-	}
-	data, valid := copyInput(input, length, limit)
+	data, valid := copyInput(input, length, C.uint64_t(protocol.MAX_FRAME_BYTES))
 	if !valid {
 		return 0
 	}
@@ -100,20 +152,41 @@ func sailry_free(data *C.uint8_t) {
 }
 
 //export sailry_close
-func sailry_close(bridge, request C.uint64_t) {
+func sailry_close(handle, request C.uint64_t) {
+	closeBridge(uint64(handle), uint64(request))
+}
+
+func closeBridge(handle, request uint64) {
 	bridges.Lock()
-	runtime := bridges.values[uint64(bridge)]
-	delete(bridges.values, uint64(bridge))
-	bridges.Unlock()
-	if runtime != nil {
-		go runtime.Close(uint64(request))
+	if entry := bridges.values[handle]; entry != nil {
+		entry.closeLocked(handle, request)
 	}
+	bridges.Unlock()
+}
+
+// Keep closing entries visible until their profile locks are released.
+func (entry *bridge) closeLocked(handle, request uint64) {
+	if entry.closing != nil {
+		return
+	}
+	done := make(chan struct{})
+	entry.closing = done
+	go func() {
+		entry.runtime.Close(request)
+		bridges.Lock()
+		delete(bridges.values, handle)
+		close(done)
+		bridges.Unlock()
+	}()
 }
 
 func getBridge(handle C.uint64_t) *mobile.Runtime {
 	bridges.Lock()
 	defer bridges.Unlock()
-	return bridges.values[uint64(handle)]
+	if entry := bridges.values[uint64(handle)]; entry != nil && entry.closing == nil {
+		return entry.runtime
+	}
+	return nil
 }
 
 func copyInput(data *C.uint8_t, length, limit C.uint64_t) ([]byte, bool) {

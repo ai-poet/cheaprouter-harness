@@ -126,7 +126,8 @@ class PageFrame extends StatelessWidget {
   const PageFrame({
     super.key,
     required this.title,
-    required this.child,
+    this.child = const SizedBox.shrink(),
+    this.sliver,
     this.actions = const [],
     this.scroll = true,
     this.loading = false,
@@ -143,6 +144,7 @@ class PageFrame extends StatelessWidget {
   final String title;
   final List<Widget> actions;
   final Widget child;
+  final Widget? sliver;
   final bool scroll;
   final bool loading;
   final EdgeInsetsGeometry padding;
@@ -244,7 +246,7 @@ class PageFrame extends StatelessWidget {
                           ),
                           child: failure,
                         )
-                      : empty != null
+                      : empty != null || sliver != null
                       ? refreshable(
                           top,
                           CustomScrollView(
@@ -253,18 +255,25 @@ class PageFrame extends StatelessWidget {
                                 ScrollViewKeyboardDismissBehavior.onDrag,
                             slivers: [
                               SliverPadding(
-                                padding: padding.add(EdgeInsets.only(top: top)),
-                                sliver: SliverToBoxAdapter(child: child),
-                              ),
-                              SliverFillRemaining(
-                                hasScrollBody: false,
-                                child: Padding(
-                                  padding: padding.add(
-                                    EdgeInsets.only(bottom: bottomInset),
+                                padding: padding.add(
+                                  EdgeInsets.only(
+                                    top: top,
+                                    bottom: empty == null ? bottomInset : 0,
                                   ),
-                                  child: empty,
                                 ),
+                                sliver:
+                                    sliver ?? SliverToBoxAdapter(child: child),
                               ),
+                              if (empty != null)
+                                SliverFillRemaining(
+                                  hasScrollBody: false,
+                                  child: Padding(
+                                    padding: padding.add(
+                                      EdgeInsets.only(bottom: bottomInset),
+                                    ),
+                                    child: empty,
+                                  ),
+                                ),
                             ],
                           ),
                         )
@@ -404,7 +413,7 @@ Future<T?> showAppDialog<T>({
   required WidgetBuilder builder,
 }) => showDialog<T>(
   context: context,
-  barrierColor: const Color(0x52000000),
+  barrierColor: SailryTheme.modalBarrier,
   builder: (context) => BackdropFilter(
     filter: SailryTheme.glassFilter(context, SurfaceKind.sheet),
     child: builder(context),
@@ -424,91 +433,88 @@ Future<T?> showAppSheet<T>(
   isDismissible: true,
   enableDrag: true,
   constraints: const BoxConstraints(maxWidth: 520),
-  barrierColor: const Color(0x52000000),
-  builder: (sheetContext) => BackdropFilter(
-    filter: SailryTheme.sheetBackdrop,
-    child: Padding(
-      padding: EdgeInsets.fromLTRB(
-        12,
-        0,
-        12,
-        12 +
-            MediaQuery.paddingOf(sheetContext).bottom +
-            MediaQuery.viewInsetsOf(sheetContext).bottom,
-      ),
-      child: LayoutBuilder(
-        builder: (sheetContext, constraints) => Surface(
-          kind: SurfaceKind.sheet,
-          radius: 28,
-          padding: EdgeInsets.zero,
-          child: ListTileTheme.merge(
-            dense: true,
-            minTileHeight: 48,
-            minVerticalPadding: 8,
-            minLeadingWidth: 20,
-            horizontalTitleGap: 10,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: constraints.maxHeight * .78,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+  barrierColor: SailryTheme.modalBarrier,
+  builder: (sheetContext) => Padding(
+    padding: EdgeInsets.fromLTRB(
+      12,
+      0,
+      12,
+      12 +
+          MediaQuery.paddingOf(sheetContext).bottom +
+          MediaQuery.viewInsetsOf(sheetContext).bottom,
+    ),
+    child: LayoutBuilder(
+      builder: (sheetContext, constraints) => Surface(
+        kind: SurfaceKind.sheet,
+        radius: 28,
+        padding: EdgeInsets.zero,
+        child: ListTileTheme.merge(
+          dense: true,
+          minTileHeight: 48,
+          minVerticalPadding: 8,
+          minLeadingWidth: 20,
+          horizontalTitleGap: 10,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: constraints.maxHeight * .78,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Center(
+                    child: Container(
+                      width: 32,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(2),
+                        color: Theme.of(
+                          sheetContext,
+                        ).colorScheme.onSurfaceVariant.withValues(alpha: .35),
+                      ),
+                    ),
+                  ),
+                ),
+                if (actions.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Center(
-                      child: Container(
-                        width: 32,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(2),
-                          color: Theme.of(
-                            sheetContext,
-                          ).colorScheme.onSurfaceVariant.withValues(alpha: .35),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [...actions, const Divider(height: 12)],
+                    ),
+                  ),
+                Flexible(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final content = FailureViewport(
+                        height: (constraints.maxHeight - 24).clamp(
+                          0,
+                          double.infinity,
                         ),
-                      ),
-                    ),
-                  ),
-                  if (actions.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [...actions, const Divider(height: 12)],
-                      ),
-                    ),
-                  Flexible(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final content = FailureViewport(
-                          height: (constraints.maxHeight - 24).clamp(
-                            0,
-                            double.infinity,
+                        child: Semantics(
+                          namesRoute: true,
+                          label: title,
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: child,
                           ),
-                          child: Semantics(
-                            namesRoute: true,
-                            label: title,
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: child,
-                            ),
-                          ),
-                        );
-                        const padding = EdgeInsets.fromLTRB(20, 8, 20, 16);
-                        return scroll
-                            ? SingleChildScrollView(
-                                padding: padding,
-                                child: content,
-                              )
-                            : Padding(padding: padding, child: content);
-                      },
-                    ),
+                        ),
+                      );
+                      const padding = EdgeInsets.fromLTRB(20, 8, 20, 16);
+                      return scroll
+                          ? SingleChildScrollView(
+                              padding: padding,
+                              child: content,
+                            )
+                          : Padding(padding: padding, child: content);
+                    },
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -521,18 +527,20 @@ Future<T?> pushPage<T>(BuildContext context, Widget page) => Navigator.of(
   context,
 ).push<T>(CupertinoPageRoute<T>(builder: (_) => AppBackground(child: page)));
 
+typedef NavigationItem = ({String id, String icon, String label});
+
 class FloatingNavigation extends StatelessWidget {
   const FloatingNavigation({
     super.key,
+    required this.items,
     required this.selected,
     required this.onSelected,
   });
-  final int selected;
-  final ValueChanged<int> onSelected;
+  final List<NavigationItem> items;
+  final String selected;
+  final ValueChanged<String> onSelected;
   @override
   Widget build(BuildContext context) {
-    const icons = ['chat', 'server', 'folder', 'settings'];
-    const labels = ['chat', 'hosts', 'projects', 'settings'];
     final colors = Theme.of(context).colorScheme;
     final brand = SailryTheme.brand(context);
     return SafeArea(
@@ -548,71 +556,75 @@ class FloatingNavigation extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 52),
             child: Row(
               spacing: 3,
-              children: List.generate(
-                labels.length,
-                (index) => Expanded(
-                  // Each tab names itself under its icon; the selected one
-                  // takes the brand color.
-                  child: Semantics(
-                    selected: selected == index,
-                    label: context.tr(labels[index]),
-                    excludeSemantics: true,
-                    child: TextButton(
-                      key: ValueKey('tab-$index'),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 5,
-                        ),
-                        visualDensity: VisualDensity.standard,
-                        alignment: Alignment.center,
-                        minimumSize: const Size(0, 52),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        backgroundColor: selected == index
-                            ? brand.selection
-                            : Colors.transparent,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.horizontal(
-                            left: Radius.circular(index == 0 ? 26 : 18),
-                            right: Radius.circular(
-                              index == labels.length - 1 ? 26 : 18,
+              children: [
+                for (final (index, item) in items.indexed)
+                  Expanded(
+                    // Each tab names itself under its icon; the selected one
+                    // takes the brand color.
+                    child: Semantics(
+                      selected: selected == item.id,
+                      label: hasLocalization(item.label)
+                          ? context.tr(item.label)
+                          : item.label,
+                      excludeSemantics: true,
+                      child: TextButton(
+                        key: ValueKey('tab-${item.id}'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 2,
+                            vertical: 5,
+                          ),
+                          visualDensity: VisualDensity.standard,
+                          alignment: Alignment.center,
+                          minimumSize: const Size(0, 52),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          backgroundColor: selected == item.id
+                              ? brand.selection
+                              : Colors.transparent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.horizontal(
+                              left: Radius.circular(index == 0 ? 26 : 18),
+                              right: Radius.circular(
+                                index == items.length - 1 ? 26 : 18,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      onPressed: () => onSelected(index),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 2,
-                        children: [
-                          AppIcon(
-                            icons[index],
-                            size: 20,
-                            color: selected == index
-                                ? brand.color
-                                : colors.onSurfaceVariant,
-                          ),
-                          Text(
-                            context.tr(labels[index]),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1.2,
-                              fontWeight: selected == index
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: selected == index
+                        onPressed: () => onSelected(item.id),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 2,
+                          children: [
+                            AppIcon(
+                              item.icon,
+                              size: 20,
+                              color: selected == item.id
                                   ? brand.color
                                   : colors.onSurfaceVariant,
                             ),
-                          ),
-                        ],
+                            Text(
+                              hasLocalization(item.label)
+                                  ? context.tr(item.label)
+                                  : item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: TypeScale.caption,
+                                height: 1.2,
+                                fontWeight: selected == item.id
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                                color: selected == item.id
+                                    ? brand.color
+                                    : colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ),
+              ],
             ),
           ),
         ),

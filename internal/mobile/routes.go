@@ -137,6 +137,22 @@ func (owner *controller) peers(ctx context.Context) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	for i := range catalogs {
+		catalog := &catalogs[i]
+		if catalog.failure == nil || terminalPeerFault(catalog.failure.Code) {
+			continue
+		}
+		// A cold controller has no previous routes to report during an outage.
+		// The app can retain their cached views until this entry lists its routes.
+		var direct map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(catalog.direct), &direct); err != nil {
+			return nil, err
+		}
+		direct["resource_routes_incomplete"] = json.RawMessage(`true`)
+		if catalog.direct, err = encode(direct); err != nil {
+			return nil, err
+		}
+	}
 	return owner.commitPeerCatalogs(generation, catalogs)
 }
 
@@ -181,6 +197,14 @@ func (owner *controller) commitPeerCatalogs(generation uint64, catalogs []peerCa
 // resourceRoutes reads one controller's view. Directory members remain routes
 // through that controller and never become additional trusted Link peers.
 func (owner *controller) resourceRoutes(ctx context.Context, entry link.EndpointAddress) ([]string, error) {
+	// If the primary Client for this entry is already registered and still
+	// establishing its connection, do not compete for its Link dial slot.
+	owner.mu.Lock()
+	primary := owner.clients[protocol.RouteKey{Entry: entry.ID, Target: entry.ID}]
+	owner.mu.Unlock()
+	if primary != nil && !primary.Connected() {
+		return nil, unavailable("entry Node is still connecting")
+	}
 	target := client.New(owner.endpoint.Remote(entry))
 	defer target.Close()
 	catalog, err := target.ReadResourceCatalog(ctx)

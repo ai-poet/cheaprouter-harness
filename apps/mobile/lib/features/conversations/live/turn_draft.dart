@@ -3,11 +3,14 @@ import 'package:flutter/widgets.dart';
 import '../../../runtime/session.dart';
 import '../../../runtime/json.dart';
 import 'attachments.dart';
+import 'member_mentions.dart';
+import 'team.dart';
 
 typedef PendingMessage = ({
   String request,
   String text,
   List<PickedAttachment> attachments,
+  List<Map<String, dynamic>> references,
   bool composer,
   // Identifies a completed review using this page-owned send for feedback.
   String? question,
@@ -26,7 +29,7 @@ class TurnDraft extends ChangeNotifier {
     required this.session,
     String text = '',
     List<PickedAttachment> attachments = const [],
-  }) : input = TextEditingController(text: text),
+  }) : input = MemberMentionInput(text: text),
        attachments = List.of(attachments);
 
   static final _drafts = Expando<Map<String, TurnDraft>>();
@@ -55,8 +58,9 @@ class TurnDraft extends ChangeNotifier {
 
   final HostConnection host;
   final String session;
-  final TextEditingController input;
+  final MemberMentionInput input;
   final List<PickedAttachment> attachments;
+  List<Map<String, dynamic>> get references => input.references;
   PendingMessage? _pending;
   GuidancePreview? _guidance;
   bool _sending = false;
@@ -73,30 +77,49 @@ class TurnDraft extends ChangeNotifier {
     String? question,
     ({String turn, int revision})? recipient,
     bool delegated = false,
+    bool busy = false,
+    SessionTeam? mentionTeam,
   }) async {
     final composer = message == null;
     final text = message ?? input.text;
     final files = composer ? List.of(attachments) : <PickedAttachment>[];
     if (sending || pending != null || !host.connected) return;
     if (composer && text.trim().isEmpty && files.isEmpty) return;
+    final refs = !composer || references.isEmpty
+        ? const <Map<String, dynamic>>[]
+        : mentionTeam == null
+        ? references
+        : input.checkedReferences(
+            mentionTeam.mentionMembers(directory: mentionTeam.directoryGroup),
+          );
+    if (refs.length > 1 && mentionTeam?.directoryGroup == false) {
+      throw const CommandFailure('conflict');
+    }
+    final queue = refs.isNotEmpty && (busy || recipient != null);
     _sending = true;
-    _guidance = recipient == null
+    _guidance = recipient == null || queue
         ? null
         : (turn: null, text: text, attachments: files);
     notifyListeners();
     try {
       final output = await host.command(
-        recipient == null ? 'submit_turn' : 'guide_turn',
+        queue
+            ? 'queue_turn'
+            : recipient == null
+            ? 'submit_turn'
+            : 'guide_turn',
         {
-          if (recipient == null) 'session': session,
-          if (recipient != null) 'recipient': recipient.turn,
+          if (queue || recipient == null) 'session': session,
+          if (queue) 'auto_start': true,
+          if (recipient != null && !queue) 'recipient': recipient.turn,
           // Child guidance keeps its capture; ordinary input uses live config.
-          'expected_revision': delegated && recipient != null
+          'expected_revision': delegated && recipient != null && !queue
               ? recipient.revision
               : revision,
           'message': {
             'text': text,
             'attachments': files.map((item) => item.attachment['id']).toList(),
+            if (refs.isNotEmpty) 'references': refs,
           },
         },
       );
@@ -110,6 +133,7 @@ class TurnDraft extends ChangeNotifier {
           request: error.request!,
           text: text,
           attachments: files,
+          references: refs,
           composer: composer,
           question: question,
         );
@@ -136,7 +160,9 @@ class TurnDraft extends ChangeNotifier {
       final output = await host.check(captured.request);
       if (_disposed) return false;
       _admitted(output);
-      if (captured.composer) _clear(captured.text, captured.attachments);
+      if (captured.composer) {
+        _clear(captured.text, captured.attachments);
+      }
       _pending = null;
       return true;
     } catch (error) {

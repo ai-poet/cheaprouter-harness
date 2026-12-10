@@ -3,13 +3,12 @@ import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
 import 'bindings.g.dart';
 import 'envelope.dart';
-
-typedef _Completion = Void Function(Uint64, Pointer<Uint8>, Uint64);
 
 NativeBridge? _shared;
 Future<void>? _initialization;
@@ -66,9 +65,11 @@ abstract class NativeHandle {
     return bridge.invoke(handle, method, arguments ?? const {});
   }
 
-  Future<Object?> nextValue() {
+  Future<Object?> nextValue() => _nextValue(const {});
+
+  Future<Object?> _nextValue(Map<String, Object?> arguments) {
     if (_disposed) return Future.error(StateError('native handle is disposed'));
-    return bridge.invoke(handle, 'next', const {}, subscribe: true);
+    return bridge.invoke(handle, 'next', arguments, subscribe: true);
   }
 
   Future<void> closeNative() async {
@@ -83,6 +84,9 @@ abstract class NativeHandle {
   }
 }
 
+Future<String> nextObservationView(NativeHandle observer) async =>
+    await observer._nextValue(const {'raw_view': true}) as String;
+
 int nativeHandle(Object? value, String kind) {
   if (value is! Map<String, dynamic> || value['kind'] != kind) {
     throw const FormatException('native result has an unexpected handle kind');
@@ -93,21 +97,28 @@ int nativeHandle(Object? value, String kind) {
 class NativeBridge {
   NativeBridge(DynamicLibrary? library) {
     bindings = SailryBindings(library ?? _library());
-    _callback = NativeCallable<_Completion>.listener(_complete);
-    identifier = bindings.sailry_open(_callback.nativeFunction);
+    // Results arrive as port messages rather than native callbacks: once this
+    // isolate exits, the native side's posts fail instead of calling code
+    // that no longer exists, and it closes the orphaned runtime.
+    _results.listen(_receive);
+    identifier = bindings.sailry_open(
+      NativeApi.initializeApiDLData,
+      _results.sendPort.nativePort,
+    );
     if (identifier == 0) {
-      _callback.close();
+      _results.close();
       throw StateError('native bridge could not be opened');
     }
   }
 
   late final SailryBindings bindings;
-  late final NativeCallable<_Completion> _callback;
+  final _results = ReceivePort('sailry bridge');
   late final int identifier;
   final Map<int, Completer<Object?>> _pending = {};
   final Set<int> _handles = {};
   int _request = 0;
   int _received = 0;
+  int _encoding = 0;
   int? _finalCount;
   bool _closing = false;
   bool _closed = false;
@@ -134,19 +145,69 @@ class NativeBridge {
     bool subscribe = false,
   }) {
     if (_closing) return Future.error(StateError('native bridge is closed'));
+    if (method == 'seed_snapshot') {
+      return _invokeEncodedAsync(
+        handle,
+        method,
+        arguments,
+        subscribe: subscribe,
+      );
+    }
+    return _invokeEncoded(
+      handle,
+      method,
+      utf8.encode(jsonEncode(arguments)),
+      subscribe: subscribe,
+    );
+  }
+
+  // Static, so the worker closure captures only the arguments map (not `this`).
+  static Future<Uint8List> _encodeLarge(Map<String, Object?> arguments) =>
+      Isolate.run(() => utf8.encode(jsonEncode(arguments)));
+
+  Future<Object?> _invokeEncodedAsync(
+    int handle,
+    String method,
+    Map<String, Object?> arguments, {
+    required bool subscribe,
+  }) async {
+    _encoding++;
+    try {
+      final data = await _encodeLarge(arguments);
+      if (_closing) throw StateError('native bridge is closed');
+      if (handle != 0 && !_handles.contains(handle)) {
+        throw StateError('native handle is disposed');
+      }
+      return await _invokeEncoded(handle, method, data, subscribe: subscribe);
+    } finally {
+      _encoding--;
+      _closeIfUnused();
+    }
+  }
+
+  Future<Object?> _invokeEncoded(
+    int handle,
+    String method,
+    Uint8List data, {
+    bool subscribe = false,
+  }) {
+    if (_closing) return Future.error(StateError('native bridge is closed'));
     if (handle == 0 && (method == 'open' || method == 'new')) {
       _disposeRequested = true;
     }
     final request = _nextRequest();
     final completer = Completer<Object?>();
     _pending[request] = completer;
-    final operation = method.toNativeUtf8();
-    final data = utf8.encode(jsonEncode(arguments));
-    final input = calloc<Uint8>(data.length);
-    input.asTypedList(data.length).setAll(0, data);
-    final immediate = calloc<Pointer<Uint8>>();
-    final immediateLength = calloc<Uint64>();
+    Pointer<Utf8>? operation;
+    Pointer<Uint8>? input;
+    Pointer<Pointer<Uint8>>? immediate;
+    Pointer<Uint64>? immediateLength;
     try {
+      operation = method.toNativeUtf8();
+      input = calloc<Uint8>(data.length);
+      input.asTypedList(data.length).setAll(0, data);
+      immediate = calloc<Pointer<Uint8>>();
+      immediateLength = calloc<Uint64>();
       final accepted = subscribe
           ? bindings.sailry_subscribe(
               identifier,
@@ -168,7 +229,10 @@ class NativeBridge {
             );
       if (immediate.value != nullptr) {
         try {
-          _resolve(request, _decode(immediate.value, immediateLength.value));
+          _resolve(
+            request,
+            _decode(immediate.value.asTypedList(immediateLength.value)),
+          );
         } finally {
           bindings.sailry_free(immediate.value);
         }
@@ -182,23 +246,27 @@ class NativeBridge {
       _pending.remove(request);
       if (!completer.isCompleted) completer.completeError(error, stack);
     } finally {
-      calloc.free(operation);
-      calloc.free(input);
-      calloc.free(immediate);
-      calloc.free(immediateLength);
+      if (operation != null) calloc.free(operation);
+      if (input != null) calloc.free(input);
+      if (immediate != null) calloc.free(immediate);
+      if (immediateLength != null) calloc.free(immediateLength);
     }
     return completer.future;
   }
 
   Object? invokeSync(String method, Map<String, Object?> arguments) {
     if (_closing) throw StateError('native bridge is closed');
-    final operation = method.toNativeUtf8();
-    final data = utf8.encode(jsonEncode(arguments));
-    final input = calloc<Uint8>(data.length);
-    input.asTypedList(data.length).setAll(0, data);
-    final immediate = calloc<Pointer<Uint8>>();
-    final immediateLength = calloc<Uint64>();
+    Pointer<Utf8>? operation;
+    Pointer<Uint8>? input;
+    Pointer<Pointer<Uint8>>? immediate;
+    Pointer<Uint64>? immediateLength;
     try {
+      final data = JsonUtf8Encoder().convert(arguments);
+      operation = method.toNativeUtf8();
+      input = calloc<Uint8>(data.length);
+      input.asTypedList(data.length).setAll(0, data);
+      immediate = calloc<Pointer<Uint8>>();
+      immediateLength = calloc<Uint64>();
       final accepted = bindings.sailry_invoke(
         identifier,
         0,
@@ -212,18 +280,22 @@ class NativeBridge {
       if (accepted != 0 || immediate.value == nullptr) {
         throw StateError('native synchronous result is unavailable');
       }
-      final result = _decode(immediate.value, immediateLength.value);
+      final result = _decode(
+        immediate.value.asTypedList(immediateLength.value),
+      );
       if (!result.ok) {
         throw result.error ??
             StateError('native operation failed without an error');
       }
       return result.value;
     } finally {
-      if (immediate.value != nullptr) bindings.sailry_free(immediate.value);
-      calloc.free(operation);
-      calloc.free(input);
-      calloc.free(immediate);
-      calloc.free(immediateLength);
+      if (immediate != null && immediate.value != nullptr) {
+        bindings.sailry_free(immediate.value);
+      }
+      if (operation != null) calloc.free(operation);
+      if (input != null) calloc.free(input);
+      if (immediate != null) calloc.free(immediate);
+      if (immediateLength != null) calloc.free(immediateLength);
     }
   }
 
@@ -256,11 +328,18 @@ class NativeBridge {
     return _shutdown!.future;
   }
 
-  void _complete(int request, Pointer<Uint8> data, int length) async {
+  void _receive(Object? message) {
+    // A null message only probes that this port is alive.
+    if (message case [final int request, final Uint8List data]) {
+      unawaited(_complete(request, data));
+    }
+  }
+
+  Future<void> _complete(int request, Uint8List data) async {
     try {
-      final result = length < 32 * 1024
-          ? _decode(data, length)
-          : await _decodeLarge(data.address, length);
+      final result = data.length < 32 * 1024
+          ? _decode(data)
+          : await _decodeLarge(data);
       if (result.closed) {
         _finalCount = int.parse(result.count!);
       } else {
@@ -272,23 +351,28 @@ class NativeBridge {
         waiting.completeError(error, stack);
       }
     } finally {
-      bindings.sailry_free(data);
       _received++;
       _finishShutdown();
       if (_disposeRequested) _closeIfUnused();
     }
   }
 
-  // The native callback transfers ownership of its buffer until sailry_free.
-  // Only its address and length enter the worker; shutdown counts it after use.
-  static Future<CompletionEnvelope> _decodeLarge(int address, int length) =>
-      Isolate.run(() => _decode(Pointer<Uint8>.fromAddress(address), length));
+  // Static, so the worker closure captures only the bytes.
+  static Future<CompletionEnvelope> _decodeLarge(Uint8List data) =>
+      Isolate.run(() => _decode(data));
 
-  static CompletionEnvelope _decode(Pointer<Uint8> data, int length) =>
-      CompletionEnvelope.fromJson(
-        jsonDecode(utf8.decode(data.asTypedList(length)))
-            as Map<String, dynamic>,
+  static CompletionEnvelope _decode(Uint8List data) {
+    // A leading zero byte marks a raw UTF-8 value rather than an envelope.
+    if (data.isNotEmpty && data[0] == 0) {
+      return CompletionEnvelope(
+        ok: true,
+        value: utf8.decode(Uint8List.sublistView(data, 1)),
       );
+    }
+    return CompletionEnvelope.fromJson(
+      jsonDecode(utf8.decode(data)) as Map<String, dynamic>,
+    );
+  }
 
   void _resolve(int request, CompletionEnvelope result) {
     final waiting = _pending.remove(request);
@@ -309,7 +393,7 @@ class NativeBridge {
   }
 
   void _closeIfUnused() {
-    if (_handles.isEmpty && _pending.isEmpty && !_closing) {
+    if (_handles.isEmpty && _pending.isEmpty && _encoding == 0 && !_closing) {
       unawaited(shutdown());
     }
   }
@@ -317,7 +401,7 @@ class NativeBridge {
   void _finishShutdown() {
     if (_closed || _finalCount == null || _received != _finalCount) return;
     _closed = true;
-    _callback.close();
+    _results.close();
     for (final waiting in _pending.values) {
       if (!waiting.isCompleted) {
         waiting.completeError(StateError('native bridge is closed'));

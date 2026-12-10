@@ -299,7 +299,7 @@ func (link *Link) UpdatePeer(ctx context.Context, address EndpointAddress) error
 }
 
 func (link *Link) publishConnection(slot *outgoingSlot, address EndpointAddress, connection *iroh.Connection, info PeerInfo, certified iroh.ConnectionInfo) {
-	telemetry := link.newSlotTelemetry(slot, connection, certified)
+	telemetry := link.newSlotTelemetry(slot, connection, certified, info.SmartApproval)
 	slot.mu.Lock()
 	previous, previousTelemetry := slot.connection, slot.telemetry
 	slot.connection, slot.address, slot.info, slot.telemetry = connection, cloneAddress(address), info, telemetry
@@ -359,6 +359,6 @@ func (link *Link) inspectConnection(ctx context.Context, connection *iroh.Connec
 	return PeerInfo{
 		Execution: endpoint.Execution, Name: endpoint.Name, Platform: endpoint.Platform,
 		SoftwareVersion: endpoint.SoftwareVersion, Protocol: endpoint.Protocol, Zstd: endpoint.Zstd,
-		Latency: time.Since(started), HasNode: endpoint.HasNode,
+		Latency: time.Since(started), HasNode: endpoint.HasNode, SmartApproval: endpoint.SmartApproval,
 	}, nil
 }

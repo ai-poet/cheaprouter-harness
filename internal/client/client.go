@@ -38,6 +38,7 @@ type Client struct {
 	revision                uint64
 	feed                    activityFeed
 	connected               bool
+	noResume                bool
 	activeObservation       uint64
 	connection              link.ConnectionInfo
 	connectionDone          chan struct{}
@@ -77,6 +78,9 @@ func (client *Client) Prepare(command protocol.Command) protocol.Request {
 func (client *Client) Dispatch(ctx context.Context, request protocol.Request) (link.Admission, error) {
 	if request.Target != client.Target() {
 		return link.Admission{}, fault(protocol.ErrorCodeWrongTarget, "request belongs to another Node")
+	}
+	if err := client.validateCommandPermission(request.Command); err != nil {
+		return link.Admission{}, err
 	}
 	client.mu.RLock()
 	observe := client.dispatched
@@ -222,6 +226,24 @@ func (client *Client) Err() error {
 	client.mu.RLock()
 	defer client.mu.RUnlock()
 	return client.err
+}
+
+// WatchTaskAdmission keeps the matching turn admission receipt for the caller,
+// even if the task finishes or the projection is replaced before it is read.
+// Register before dispatching the request and release when its owner settles or closes.
+func (client *Client) WatchTaskAdmission(request protocol.RequestID) (<-chan protocol.TurnSummary, func()) {
+	result := make(chan protocol.TurnSummary, 1)
+	client.mu.Lock()
+	if client.project.admissions == nil {
+		client.project.admissions = make(map[chan protocol.TurnSummary]protocol.RequestID)
+	}
+	client.project.admissions[result] = request
+	client.mu.Unlock()
+	return result, func() {
+		client.mu.Lock()
+		delete(client.project.admissions, result)
+		client.mu.Unlock()
+	}
 }
 
 // OnChange callbacks schedule presentation updates; they run outside Client locks.

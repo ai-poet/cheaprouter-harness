@@ -10,6 +10,7 @@ class Controller extends NativeHandle {
     required bool internet,
     required List<String> relays,
     String? bind,
+    String? softwareVersion,
   }) async {
     await initializeNativeBridge();
     final bridge = nativeBridge;
@@ -18,6 +19,7 @@ class Controller extends NativeHandle {
       'internet': internet,
       'relays': relays,
       'bind': ?bind,
+      'software_version': ?softwareVersion,
     });
     return Controller.internal(bridge, nativeHandle(value, 'controller'));
   }

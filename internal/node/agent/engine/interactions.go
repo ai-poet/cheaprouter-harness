@@ -4,9 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
@@ -63,7 +66,32 @@ func (r *Runtime) approval(x *execution, call canonical.ToolRequest, tool *Tool)
 		r.RefreshCommitted((*x.inv.Session.Delegation).Session, x.inv.Run.Turn)
 	}
 	publication()
-	if cancelAdvice := r.startApprovalReview(x, value, call, tool); cancelAdvice != nil {
+	if r.smartApproval && value.State == protocol.ConversationApprovalStatePending && x.inv.Turn.Config.Permission == protocol.PermissionSmart {
+		approval := value
+		callCopy := call
+		callCopy.Arguments = append(json.RawMessage(nil), call.Arguments...)
+		obsCtx := x.ctx
+		r.workers.Add(1)
+		go func() {
+			defer r.workers.Done()
+			handled := func() (ok bool) {
+				defer func() {
+					if rec := recover(); rec != nil {
+						logging.Emit(slog.LevelError, slog.String("area", "agent"), slog.String("operation", "smart_approval_review"), slog.String("phase", logging.Failed),
+							slog.String("session", approval.Session.String()), slog.String("turn", approval.Turn.String()), slog.String("exception", fmt.Sprintf("panic: %v", rec)))
+						ok = false
+					}
+				}()
+				return r.reviewSmartApproval(x, approval, callCopy, tool)
+			}()
+			if handled || obsCtx.Err() != nil {
+				return
+			}
+			// High-risk operation or inconclusive pre-review: surface a manual
+			// approval notice so the human decides.
+			r.notifyManualApprovalFallback(x, approval)
+		}()
+	} else if cancelAdvice := r.startApprovalReview(x, value, call, tool); cancelAdvice != nil {
 		defer cancelAdvice()
 	}
 	expired, cancel := r.deadline(x.ctx, 300*time.Second)

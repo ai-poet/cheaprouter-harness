@@ -12,14 +12,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get guidanceWithdraw => 'Withdraw guidance';
 
 
-
-
-
-
-
-
-
-
   @override
   String get welcomeTitle => 'What would you like to work on today?';
 
@@ -102,10 +94,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get conversationReconnectingHint => 'Waiting for the host to respond';
 
   @override
-  String get conversationUnavailableHint => 'Couldn\'t load messages';
+  String get connectionFailureNetwork => 'The network is unreachable';
 
   @override
-  String get connectionDetails => 'Details';
+  String get connectionFailureHost => 'The host did not respond in time';
+
+  @override
+  String get connectionFailureAuthentication => 'Host authentication failed';
+
+  @override
+  String get connectionFailureUnknown => 'Couldn’t determine the cause';
 
   @override
   String get conversationFailed => 'Operation failed; retry';
@@ -167,11 +165,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get conversationWaiting => 'Awaiting confirmation';
 
   @override
-  String get conversationWaitingChild => 'Waiting for 1 subagent';
+  String get conversationWaitingChild => 'Waiting for 1 Bot';
 
   @override
   String conversationWaitingChildren(String count) {
-    return 'Waiting for $count subagents';
+    return 'Waiting for $count Bots';
   }
 
   @override
@@ -658,15 +656,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tool_handle_alert => 'Handle page alert';
 
   @override
-  String get tool_database_catalog => 'Browse database';
-
-  @override
-  String get tool_database_query => 'Query database';
-
-  @override
-  String get tool_database_execute => 'Execute database operation';
-
-  @override
   String get tool_search_memory => 'Search memory';
 
   @override
@@ -694,7 +683,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tool_update_goal => 'Update goal';
 
   @override
-  String get tool_spawn_agent => 'Subagent';
+  String get tool_spawn_agent => 'Bot';
 
   @override
   String get tool_browser_tabs => 'Browser tabs';
@@ -749,12 +738,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tool_browser_screenshot => 'Capture page';
-
-  @override
-  String get tool_ssh_run => 'Run SSH command';
-
-  @override
-  String get tool_ssh_transfer => 'Transfer SSH file';
 
   @override
   String get tool_list_worktrees => 'List worktrees';
@@ -958,7 +941,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chat => 'Chat';
 
   @override
-  String get hosts => 'Hosts';
+  String get hosts => 'Devices';
 
   @override
   String get resources => 'Resources';
@@ -1008,13 +991,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get projectRemovalMayHaveClosedTerminals =>
-      'Some project terminals may already be closed.';
+      'Some project terminals may already be closed';
 
   @override
   String get worktree => 'Worktree';
 
   @override
-  String get allHosts => 'All hosts';
+  String get allHosts => 'All devices';
 
   @override
   String get all => 'All';
@@ -1194,7 +1177,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stoppedStatus => 'Stopped';
 
   @override
-  String get pair => 'Connect host';
+  String get pair => 'Scan to connect to desktop';
 
   @override
   String get online => 'Online';
@@ -1227,13 +1210,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get retry => 'Retry';
 
   @override
-  String get pairTitle => 'Connect a host';
+  String get pairTitle => 'Scan to connect to desktop';
+
+  @override
+  String get pairInvalid => 'Scan a desktop pairing QR code';
 
   @override
   String get pairCode => 'Pairing code';
 
   @override
-  String get pairInvalid => 'Enter 6 digits';
+  String get pairCodeInvalid => 'Enter 6 digits';
 
   @override
   String get pairTicket => 'Pairing ticket';
@@ -1245,7 +1231,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get workspace => 'Workspace';
 
   @override
-  String get selectHost => 'Choose host';
+  String get selectHost => 'Choose device';
 
   @override
   String get confirm => 'Confirm';
@@ -1493,13 +1479,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get modelPicker => 'Choose model';
 
   @override
-  String get team => 'Team';
+  String get team => 'Squad';
 
   @override
   String get executionModel => 'Model only';
 
   @override
-  String get teamDefault => 'Default team';
+  String get teamDefault => 'Default squad';
 
   @override
   String get teamLead => 'Lead';
@@ -1517,7 +1503,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get required => 'Describe your task first';
 
   @override
-  String get hostConnectPrompt => 'Connect a host';
+  String get hostConnectPrompt => 'Connect to your desktop';
 
   @override
   String get hostDisconnected => 'Host is offline';
@@ -1587,7 +1573,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get startupFailed => 'Startup failed';
 
   @override
-  String get pairAction => 'Connect';
+  String get pairAction => 'Scan QR code';
 
   @override
   String get pairFailed => 'Connection failed; retry';
@@ -1674,6 +1660,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get failureUnavailable => 'Host not connected';
+
+  @override
+  String get failureNotConfigured => 'Feature unavailable on this host';
 
   @override
   String get failureBusy => 'Service busy; retry later';
@@ -2038,6 +2027,59 @@ class AppLocalizationsEn extends AppLocalizations {
   String get conversationStep => '1 step';
 
   @override
+  String get conversationExploring => 'Exploring';
+
+  @override
+  String get conversationExplored => 'Explored';
+
+  @override
+  String get conversationWorking => 'Working';
+
+  @override
+  String get conversationWorked => 'Worked';
+
+  @override
+  String conversationSummaryRead(String count) {
+    return 'Read files: $count';
+  }
+
+  @override
+  String conversationSummarySearch(String count) {
+    return 'Searches: $count';
+  }
+
+  @override
+  String conversationSummaryList(String count) {
+    return 'Folders listed: $count';
+  }
+
+  @override
+  String conversationSummaryCommand(String count) {
+    return 'Commands run: $count';
+  }
+
+  @override
+  String conversationSummaryOther(String label, String count) {
+    return '$label ×$count';
+  }
+
+  @override
+  String get conversationSummarySeparator => ', ';
+
+  @override
+  String conversationEarlierSteps(String count) {
+    return 'Show $count earlier';
+  }
+
+  @override
+  String contentShowAll(String count) {
+    return 'Show all $count lines';
+  }
+
+  @override
+  String get contentShowLess => 'Show less';
+
+  @override
   String get activityProgress => 'Progress';
 
   @override
@@ -2057,7 +2099,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String hostsConnected(String connected, String total) {
-    return '$connected/$total hosts connected';
+    return '$connected/$total devices connected';
   }
 
   @override
@@ -2265,7 +2307,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get demoHost => 'MacBook Pro';
 
   @override
-  String get demoUnavailable => 'This action is unavailable.';
+  String get demoUnavailable => 'This action is unavailable';
 
   @override
   String get demoConversationTitle => 'Improve the sign-in form';
@@ -2307,4 +2349,107 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sessionAlerts => 'Chat alerts';
+
+  @override
+  String get groupChatNew => 'New group chat';
+
+  @override
+  String get groupChatEdit => 'Edit group chat';
+
+  @override
+  String get groupChatName => 'Group name';
+
+  @override
+  String get groupChatDescription => 'Description';
+
+  @override
+  String get groupChatInstructions => 'Group instructions';
+
+  @override
+  String get groupChatMembers => 'Members';
+
+  @override
+  String get groupChatCoordinator => 'Group lead';
+
+  @override
+  String get groupChatCoordinatorRequired =>
+      'Choose a group lead before saving';
+
+  @override
+  String get groupChatInheritBotModel => 'Inherit Bot setting';
+
+  @override
+  String get groupChatSave => 'Save group';
+
+  @override
+  String get pairHelp =>
+      'Open Settings › Devices on your desktop and scan the phone QR code';
+
+  @override
+  String get pairDemo => 'Try demo';
+
+  @override
+  String get pairWrongRole =>
+      'This code is for adding an executor. Enter it in desktop “Add executor”';
+
+  @override
+  String get pairNetworkHint =>
+      'Check Wireless Data / Local Network permission in Settings, and select a relay server on desktop when pairing over cellular.';
+
+  @override
+  String get pairCameraFailed =>
+      'Camera unavailable. Check camera access and try again';
+
+  @override
+  String get desktopOffline => 'Desktop is offline';
+
+  @override
+  String get executorOffline => 'Executor is offline';
+
+  @override
+  String computerScreenWait(String owner) {
+    return 'The executor’s screen is in use by “$owner”. Waiting in line';
+  }
+
+  @override
+  String get roleName => 'Bot name';
+
+  @override
+  String get roleNameHint => 'e.g. Code Reviewer';
+
+  @override
+  String get roleDescription => 'Description';
+
+  @override
+  String get roleDescriptionHint => 'What this Bot focuses on';
+
+  @override
+  String get roleInstructions => 'Instructions';
+
+  @override
+  String get roleInstructionsHint => 'System prompt and behavior rules';
+
+  @override
+  String get roleDefaultModel => 'Default model';
+
+  @override
+  String get roleInheritModel => 'Follow default model';
+
+  @override
+  String get groupChatMembersAndLead => 'Members & group lead';
+
+  @override
+  String groupChatSelectedCount(String count) {
+    return '$count selected';
+  }
+
+  @override
+  String get groupChatSetLead => 'Set lead';
+
+  @override
+  String get generalAssistant => 'General Assistant';
+
+  @override
+  String get generalAssistantWelcome =>
+      'Send a message to assign work or @ mention a project or group';
 }

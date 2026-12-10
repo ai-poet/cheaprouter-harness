@@ -440,6 +440,7 @@ func liveWindow(ctx context.Context, backend *desktopBackend, first bool) (*live
 	runtime.SetNetwork(backend.Network)
 	if backend.Node != nil {
 		runtime.SetApprovalAdvice(backend.Node.ApprovalAdvice, backend.Node.ApprovalAdviceChanged)
+		runtime.SetComputerLocal(backend.Node.ComputerScreen(), backend.Node.ComputerMirror(), backend.Node.ComputerInvocation)
 	}
 	runtime.SetLogFolder(logging.Directory())
 	return runtime, nil

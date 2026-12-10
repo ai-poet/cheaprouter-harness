@@ -6,11 +6,11 @@ import 'package:flutter/material.dart';
 import '../../../l10n/strings.dart';
 import '../../../runtime/json.dart';
 import '../../../runtime/session.dart';
-import '../../../ui/identicon.dart';
 import '../../../ui/kit.dart';
 import '../../../ui/toast.dart';
 import '../../resources/session_services.dart';
 import 'background_data.dart';
+import 'children.dart';
 import 'presentation.dart';
 import 'progress.dart';
 import 'status_chips.dart';
@@ -18,6 +18,7 @@ import 'status_feed.dart';
 import 'glass_chip.dart';
 import 'tool_row.dart';
 import 'turn_frame.dart';
+import '../../../ui/theme.dart';
 
 /// Core activity still running for a conversation, and the background results
 /// the Node holds for the user's next message.
@@ -100,11 +101,56 @@ class _ActivityStripState extends State<ActivityStrip> {
     widget.session['id'] as String,
   );
   late StatusFeed _status = StatusFeed(widget.host, widget.session);
+  late Listenable _changes = _mergeChanges();
+
+  Listenable _mergeChanges() =>
+      Listenable.merge([widget.host, widget.updates, _services, _status]);
+
+  bool _startedWatches = false;
+  Animation<double>? _routeAnimation;
 
   @override
   void initState() {
     super.initState();
     widget.host.addListener(_resume);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_startedWatches) return;
+    final route = ModalRoute.of(context);
+    final animation = route?.animation;
+    if (animation == null ||
+        (animation.isCompleted && route?.offstage != true)) {
+      _startWatches();
+      return;
+    }
+    if (!identical(animation, _routeAnimation)) {
+      _routeAnimation?.removeStatusListener(_onRouteAnimation);
+      _routeAnimation = animation;
+      animation.addStatusListener(_onRouteAnimation);
+      if (animation.isCompleted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _startedWatches) return;
+          if (route?.offstage != true && animation.isCompleted) {
+            _onRouteAnimation(animation.status);
+          }
+        });
+      }
+    }
+  }
+
+  void _onRouteAnimation(AnimationStatus status) {
+    if (!status.isCompleted || !mounted) return;
+    _routeAnimation?.removeStatusListener(_onRouteAnimation);
+    _routeAnimation = null;
+    _startWatches();
+  }
+
+  void _startWatches() {
+    if (_startedWatches) return;
+    _startedWatches = true;
     unawaited(_services.watch());
     unawaited(_status.watch());
   }
@@ -112,6 +158,9 @@ class _ActivityStripState extends State<ActivityStrip> {
   @override
   void didUpdateWidget(covariant ActivityStrip oldWidget) {
     super.didUpdateWidget(oldWidget);
+    var listenablesChanged =
+        !identical(oldWidget.host, widget.host) ||
+        !identical(oldWidget.updates, widget.updates);
     if (!identical(oldWidget.host, widget.host)) {
       oldWidget.host.removeListener(_resume);
       widget.host.addListener(_resume);
@@ -120,18 +169,23 @@ class _ActivityStripState extends State<ActivityStrip> {
         _services.session != widget.session['id']) {
       _services.dispose();
       _services = SessionServices(widget.host, widget.session['id'] as String);
-      unawaited(_services.watch());
+      listenablesChanged = true;
+      if (_startedWatches) unawaited(_services.watch());
     }
     final status = _status.rebind(widget.host, widget.session);
     if (!identical(status, _status)) {
       _status = status;
-      unawaited(_status.watch());
+      listenablesChanged = true;
+      if (_startedWatches) unawaited(_status.watch());
+    }
+    if (listenablesChanged) {
+      _changes = _mergeChanges();
     }
   }
 
   // A failed subscription resumes once the host is connected again.
   void _resume() {
-    if (widget.host.connected) {
+    if (_startedWatches && widget.host.connected) {
       unawaited(_services.watch());
       unawaited(_status.watch());
     }
@@ -139,14 +193,13 @@ class _ActivityStripState extends State<ActivityStrip> {
 
   @override
   void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteAnimation);
+    _routeAnimation = null;
     widget.host.removeListener(_resume);
     _services.dispose();
     _status.dispose();
     super.dispose();
   }
-
-  Listenable get _changes =>
-      Listenable.merge([widget.host, widget.updates, _services, _status]);
 
   _Activity _activity() =>
       _Activity(widget.host, widget.session, widget.updates.value, _services);
@@ -173,7 +226,6 @@ class _ActivityStripState extends State<ActivityStrip> {
       if (activity.isEmpty && _status.entries.isEmpty && widget.queue == null) {
         return const SizedBox.shrink();
       }
-      final colors = Theme.of(context).colorScheme;
       final progress = activity.progress;
       final ports = activity.ports;
       return ComposerChipRow(
@@ -184,23 +236,15 @@ class _ActivityStripState extends State<ActivityStrip> {
             _Chip(
               label: context.tr('activityProgress'),
               compact: true,
-              leading: SizedBox.square(
-                dimension: 15,
-                child: CircularProgressIndicator(
-                  value:
-                      progressCounts(progress).$1 / progressCounts(progress).$2,
-                  strokeWidth: 2.5,
-                  color: colors.onSurface,
-                  backgroundColor: colors.outlineVariant,
-                ),
-              ),
+              icon: 'task',
+              running: true,
               value:
                   '${progressCounts(progress).$1}/${progressCounts(progress).$2}',
               onPressed: _open,
             ),
           if (activity.children.isNotEmpty)
             _Chip(
-              icon: 'spark',
+              icon: 'bot',
               running: true,
               label: context.tr('conversationChild'),
               value: '${activity.children.length}',
@@ -236,8 +280,7 @@ class _Chip extends StatelessWidget {
     required this.label,
     required this.value,
     required this.onPressed,
-    this.icon,
-    this.leading,
+    required this.icon,
     this.running = false,
     this.compact = false,
   });
@@ -247,8 +290,7 @@ class _Chip extends StatelessWidget {
   final String label;
   final String value;
   final VoidCallback onPressed;
-  final String? icon;
-  final Widget? leading;
+  final String icon;
   final bool running;
 
   @override
@@ -260,12 +302,11 @@ class _Chip extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         spacing: 6,
         children: [
-          leading ??
-              AppIcon(
-                icon!,
-                size: 15,
-                color: running ? colors.onSurface : colors.onSurfaceVariant,
-              ),
+          AppIcon(
+            icon,
+            size: 15,
+            color: running ? colors.onSurface : colors.onSurfaceVariant,
+          ),
           if (!compact) Text(label),
           Text(value, style: TextStyle(color: colors.onSurface)),
         ],
@@ -315,7 +356,7 @@ class _ActivitySheet extends StatelessWidget {
       child: Text(
         context.tr(key),
         style: TextStyle(
-          fontSize: transcriptFontSize,
+          fontSize: TypeScale.secondary,
           color: colors.onSurfaceVariant.withValues(alpha: .65),
         ),
       ),
@@ -349,10 +390,8 @@ class _ActivitySheet extends StatelessWidget {
           group('conversationChild'),
           for (final (child, reference) in activity.children)
             ToolRow(
-              leading: (_) => Identicon(
-                seed: text(object(child['run'])['session']),
-                running: host.connected,
-              ),
+              leading: (_) =>
+                  childPortrait(host, child, running: host.connected),
               label: text(child['name'], context.tr('conversationChild')),
               running: true,
               action: AppIcon(
@@ -371,7 +410,7 @@ class _ActivitySheet extends StatelessWidget {
             ToolRow(icon: 'clock', label: text(task['title']), running: true),
           for (final task in activity.held)
             ToolRow(
-              icon: object(task['kind'])['kind'] == 'agent' ? 'spark' : 'clock',
+              icon: object(task['kind'])['kind'] == 'agent' ? 'bot' : 'clock',
               label: text(task['title']),
               detail: backgroundHoldText(task, context.tr),
               tone: RowTone.pending,

@@ -671,3 +671,63 @@ func TestObserverCancelDoesNotStopStartedClient(t *testing.T) {
 		t.Fatal("closing first observer stopped shared Client observation")
 	}
 }
+
+func TestWatchViewIncludesSessionLanesAndSnapshotUnchanged(t *testing.T) {
+	t.Parallel()
+	snapshot := projectionSnapshot(1)
+	session := projectionSession(1, 1)
+	session.Config.Mode = protocol.WorkModeCode
+	session.Config.Permission = protocol.PermissionAsk
+	session.Config.Provider = protocol.ProviderID{1}
+	run := protocol.DefaultConversationRun()
+	run.Session, run.Worktree, run.Turn = session.ID, session.Worktree, protocol.TurnID{1}
+	run.Kind, run.Status = protocol.ConversationRunKindTask, protocol.ConversationStatusRunning
+	session.Activity.Run = &run
+	snapshot.Worktrees = []protocol.Worktree{{ID: session.Worktree}}
+	snapshot.Sessions = []protocol.Session{session}
+
+	transport := &clientTransport{subscriptions: []*clientSubscription{testSubscription(snapshot)}}
+	controller := New(transport)
+	defer controller.Close()
+
+	observer, err := controller.Watch(t.Context(), "watch", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close()
+
+	type hostView struct {
+		Snapshot          *protocol.Snapshot      `json:"snapshot"`
+		SnapshotUnchanged bool                    `json:"snapshot_unchanged"`
+		Connected         bool                    `json:"connected"`
+		Lanes             map[string]ActivityLane `json:"session_lanes"`
+	}
+	var first hostView
+	for {
+		raw, err := observer.Next(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &first); err != nil {
+			t.Fatal(err)
+		}
+		if first.Snapshot != nil {
+			break
+		}
+	}
+	if first.Lanes[session.ID.String()] != ActivityRunning {
+		t.Fatalf("session_lanes = %+v, want %q for %s", first.Lanes, ActivityRunning, session.ID)
+	}
+	controller.changed()
+	raw, err := observer.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second hostView
+	if err := json.Unmarshal(raw, &second); err != nil {
+		t.Fatal(err)
+	}
+	if !second.SnapshotUnchanged || second.Snapshot != nil {
+		t.Fatalf("unchanged notification view = %+v, want snapshot_unchanged=true with nil snapshot", second)
+	}
+}

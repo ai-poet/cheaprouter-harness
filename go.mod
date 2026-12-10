@@ -27,7 +27,7 @@ require (
 	github.com/creack/pty/v2 v2.0.1
 	github.com/dicebear/dicebear-go/v10 v10.7.0
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v0.8.4-0.20261109104234-eadf1fce6af3
+	github.com/egoist/mygo v0.11.1
 	github.com/firede/limu v0.5.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/gabriel-vasile/mimetype v1.4.16
@@ -80,7 +80,7 @@ require (
 	filippo.io/hpke v0.4.0 // indirect
 	github.com/JohannesKaufmann/dom v0.3.1 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
-	github.com/ProtonMail/go-crypto v1.1.6 // indirect
+	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/aws/aws-sdk-go-v2/config v1.33.12 // indirect
 	github.com/aws/aws-sdk-go-v2/credentials v1.20.12 // indirect
 	github.com/aws/aws-sdk-go-v2/feature/ec2/imds v1.20.5 // indirect
