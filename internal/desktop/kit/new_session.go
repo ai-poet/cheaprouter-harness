@@ -10,7 +10,7 @@ import (
 // button: the theme's new_session fill and button.new_session ornament
 // over a plus and the 14 DIP label. The caller binds OnClick.
 func NewSessionButton(c *ui.Context, key any, label string) ui.Element {
-	b := Primary(c.Key(key), label, false).FillWidth()
+	b := PrimaryLook(c, ui.ButtonBase(c.Key(key)), label, false).FillWidth()
 	if v := theme.Of(c).Variant; v != nil {
 		Fill(c, b, v.NewSession, false)
 	}

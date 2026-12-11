@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: Трансляция недоступна
 computer_panel_waiting_desc: Выберите окно выше или запустите задачу управления рабочим столом
 computer_panel_waiting_title: Ожидание окна
 resource_computer: Компьютер
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday

@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: Miroir d'ordinateur indisponible
 computer_panel_waiting_desc: Choisissez une fenêtre ci-dessus ou lancez une tâche de bureau
 computer_panel_waiting_title: En attente d'une fenêtre
 resource_computer: Ordinateur
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday

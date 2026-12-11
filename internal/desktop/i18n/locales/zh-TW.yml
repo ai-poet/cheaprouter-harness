@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: 電腦畫面無法使用
 computer_panel_waiting_desc: 在上方選擇應用視窗，或讓智慧體開始桌面操作
 computer_panel_waiting_title: 等待視窗畫面
 resource_computer: 電腦畫面
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday

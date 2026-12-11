@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: 电脑画面不可用
 computer_panel_waiting_desc: 在上方选择应用窗口，或让智能体开始桌面操作
 computer_panel_waiting_title: 等待窗口画面
 resource_computer: 电脑画面
+sidebar_sessions_active: 正常会话
+sidebar_sessions_archived: 归档会话
+bot_chat_start_hint: 开始对话
+bot_yesterday: 昨天

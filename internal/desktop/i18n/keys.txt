@@ -2929,3 +2929,7 @@ computer_panel_unavailable_title
 computer_panel_waiting_desc
 computer_panel_waiting_title
 resource_computer
+sidebar_sessions_active
+sidebar_sessions_archived
+bot_chat_start_hint
+bot_yesterday

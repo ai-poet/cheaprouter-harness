@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: Computerspiegelung nicht verfügbar
 computer_panel_waiting_desc: Wähle oben ein Fenster aus oder starte eine Desktop-Aufgabe
 computer_panel_waiting_title: Warte auf Fenster
 resource_computer: Computer
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday

@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: Vista del equipo no disponible
 computer_panel_waiting_desc: Elige una ventana arriba o inicia una tarea de escritorio
 computer_panel_waiting_title: Esperando ventana
 resource_computer: Equipo
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday

@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: 컴퓨터 화면을 사용할 수 없음
 computer_panel_waiting_desc: 위에서 창을 선택하거나 데스크톱 작업을 시작하세요
 computer_panel_waiting_title: 창 대기 중
 resource_computer: 컴퓨터
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday

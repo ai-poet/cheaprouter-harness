@@ -2906,3 +2906,7 @@ computer_panel_unavailable_title: Computer mirror unavailable
 computer_panel_waiting_desc: Select a window above or start a desktop task to preview it here
 computer_panel_waiting_title: Waiting for window
 resource_computer: Computer
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday
