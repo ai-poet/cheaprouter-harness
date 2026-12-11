@@ -27,6 +27,7 @@ type workspaceCompletion struct {
 	after          func()
 	commandControl *process.ControlTarget
 	fileScope      externalFileScope
+	turn           *protocol.TurnID
 	// timedOut marks a foreground command that reached its timeout.
 	timedOut bool
 }
@@ -272,7 +273,11 @@ func (node *Node) workspaceIO(ctx context.Context, caller protocol.NodeID, reque
 		}
 	}
 	if files.SupportsRead(command.Kind) {
-		return node.inspectWorkspaceFiles(ctx, request, root, access)
+		var capturedTurn *protocol.TurnID
+		if effect != nil {
+			capturedTurn = effect.turn
+		}
+		return node.inspectWorkspaceFiles(ctx, request, root, access, capturedTurn)
 	}
 	if workspaceGitRead(command.Kind) {
 		if command.Kind == "list_worktrees" {

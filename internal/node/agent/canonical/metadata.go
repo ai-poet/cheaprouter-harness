@@ -25,6 +25,7 @@ type Input struct {
 	TextPart       *uint64                          `json:"text_part,omitempty"`
 	CapabilityPart *uint64                          `json:"capability_part,omitempty"`
 	NoticePart     *uint64                          `json:"notice_part,omitempty"`
+	ContextPart    *uint64                          `json:"context_part,omitempty"`
 	NoticeIDs      []string                         `json:"notice_ids,omitempty"`
 	References     []protocol.ConversationReference `json:"references,omitempty"`
 }

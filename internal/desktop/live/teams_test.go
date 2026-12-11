@@ -1,6 +1,7 @@
 package live
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
@@ -688,5 +690,130 @@ func TestSetSessionTeamRevisionConflictRetriesAndClearsStaleSelection(t *testing
 	}
 	if missingState.selecting || missingState.selection != nil {
 		t.Fatalf("expected stale selecting/selection cleared on local not_found, got selecting=%v selection=%+v", missingState.selecting, missingState.selection)
+	}
+}
+
+func TestJSONRoundTrippedDirectoryRoleAndDefaultGroupNeverSendSetSessionTeam(t *testing.T) {
+	roleID := protocol.NewRoleID()
+	roleProfile := protocol.RoleProfile{ID: roleID, Key: "general-assistant", Name: "Assistant", Revision: 1}
+
+	// Simulate wire JSON deserialization where ConversationAssociation.Directory (json:"-") is empty.
+	roleSession := protocol.Session{
+		ID:       protocol.NewSessionID(),
+		Revision: 2,
+		Association: &protocol.ConversationAssociation{
+			Namespace: protocol.DirectoryNamespace,
+			Kind:      "bot_desk",
+			ID:        roleID.String(),
+		},
+		Roles: protocol.RoleSnapshot{
+			Profiles: []protocol.RoleProfile{roleProfile},
+		},
+	}
+	if !isDirectoryRoleSession(roleSession) {
+		t.Fatal("expected JSON-deserialized directory role session (Directory==\"\") to match isDirectoryRoleSession")
+	}
+	if isFixedRosterSession(roleSession) {
+		t.Fatal("directory role session must not be marked fixed-roster team")
+	}
+
+	defaultGroupSession := protocol.Session{
+		ID:       protocol.NewSessionID(),
+		Revision: 1,
+		Association: &protocol.ConversationAssociation{
+			Namespace: protocol.DirectoryNamespace,
+			Kind:      "squad_desk",
+			ID:        protocol.DefaultTeamContactID,
+		},
+		Roles: protocol.RoleSnapshot{
+			Execution: protocol.ConversationExecutionTeam,
+		},
+	}
+	if !isDefaultDirectoryTeamSession(defaultGroupSession) || !isFixedRosterSession(defaultGroupSession) {
+		t.Fatal("expected JSON-deserialized default group session (Directory==\"\") to match isDefaultDirectoryTeamSession and isFixedRosterSession")
+	}
+
+	ordinaryModelSession := protocol.Session{
+		ID:       protocol.NewSessionID(),
+		Revision: 1,
+		Association: &protocol.ConversationAssociation{
+			Namespace: "studio",
+			Kind:      "docs",
+			ID:        "default",
+		},
+		Roles: protocol.RoleSnapshot{
+			Execution: protocol.ConversationExecutionModel,
+		},
+	}
+	if isDefaultDirectoryTeamSession(ordinaryModelSession) || isFixedRosterSession(ordinaryModelSession) {
+		t.Fatal("ordinary model-mode session with ID=\"default\" must not match default directory team session")
+	}
+
+	var sentTeamCalls int
+	transport := &conversationTestTransport{
+		snapshot: protocol.Snapshot{
+			Node:     protocol.NodeID{1},
+			Roles:    []protocol.RoleProfile{roleProfile},
+			Sessions: []protocol.Session{roleSession, defaultGroupSession},
+		},
+		handle: func(req protocol.Request) (link.Response, bool) {
+			if req.Command.Kind == "set_session_team" {
+				sentTeamCalls++
+				return link.Response{Fault: &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "the directory recipient is fixed"}}, true
+			}
+			return link.Response{}, false
+		},
+	}
+	local := client.New(transport)
+	if err := local.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	r, err := NewWithPreferences(t.Context(), local, preferences.Open(filepath.Join(t.TempDir(), "prefs.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	r.initTeams()
+
+	comp := composer.New("")
+	comp.Team = defaultTeamID
+	r.teams.composers[roleSession.ID.String()] = &teamComposer{
+		composer:  comp,
+		revision:  2,
+		selecting: true,
+	}
+	succeeded := false
+	r.withComposerTeam(roleSession, comp, func(protocol.Session) { succeeded = true })
+	if sentTeamCalls != 0 || !succeeded {
+		t.Fatalf("directory role session must not send set_session_team: sent=%d succeeded=%v", sentTeamCalls, succeeded)
+	}
+
+	groupComp := composer.New("")
+	groupComp.Team = defaultTeamID
+	r.teams.composers[defaultGroupSession.ID.String()] = &teamComposer{
+		composer:  groupComp,
+		revision:  1,
+		selecting: true,
+	}
+	succeeded = false
+	r.withComposerTeam(defaultGroupSession, groupComp, func(protocol.Session) { succeeded = true })
+	if sentTeamCalls != 0 || !succeeded {
+		t.Fatalf("default group session must not send set_session_team: sent=%d succeeded=%v", sentTeamCalls, succeeded)
+	}
+}
+
+func TestConversationActionsMessageInputKeepsTurnContextOutOfVisibleText(t *testing.T) {
+	t.Parallel()
+	actions := &conversationActions{
+		turnContext:  func() string { return "  Active mode: writing  " },
+		extraContext: "Extra note",
+	}
+	input := actions.messageInput(composer.Message{Text: "Write an introduction"})
+	if input.Text != "Write an introduction" {
+		t.Fatalf("visible Text polluted: %q", input.Text)
+	}
+	if input.Context != "Active mode: writing\n\nExtra note" {
+		t.Fatalf("hidden Context = %q", input.Context)
 	}
 }

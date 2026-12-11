@@ -395,7 +395,7 @@ func (x *conversationActions) adoptCreation(before string, session protocol.Sess
 	}
 	if submit {
 		x.r.withComposerTeam(session, x.comp, func(current protocol.Session) {
-			x.turn(protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{Session: current.ID, ExpectedRevision: current.Revision, Message: conversationInput(*x.restore)}}, finish)
+			x.turn(protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{Session: current.ID, ExpectedRevision: current.Revision, Message: x.messageInput(*x.restore)}}, finish)
 		})
 	}
 }

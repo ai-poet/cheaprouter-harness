@@ -1115,6 +1115,24 @@ type conversationActions struct {
 	// restore is the submission a failed send offers to put back.
 	restore      *composer.Message
 	restoreDraft string // the composer's fingerprint when it was captured
+	turnContext  func() string
+	extraContext string
+}
+
+func (x *conversationActions) messageInput(m composer.Message) protocol.ConversationInput {
+	input := conversationInput(m)
+	if x.turnContext != nil {
+		if ctxText := strings.TrimSpace(x.turnContext()); ctxText != "" {
+			input.Context = ctxText
+		}
+	}
+	if ctxText := strings.TrimSpace(x.extraContext); ctxText != "" {
+		if input.Context != "" {
+			input.Context += "\n\n"
+		}
+		input.Context += ctxText
+	}
+	return input
 }
 
 func (x *conversationActions) owned() bool {
@@ -1167,7 +1185,7 @@ func (x *conversationActions) submit(m composer.Message, guide, queue bool, draf
 			return
 		}
 	}
-	input := conversationInput(m)
+	input := x.messageInput(m)
 	var recipient protocol.TurnID
 	if guide && exists {
 		state, _ := x.r.controller.Conversation(session.ID)

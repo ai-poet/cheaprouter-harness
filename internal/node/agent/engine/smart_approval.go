@@ -24,11 +24,11 @@ const (
 	smartApprovalTimeout     = 15 * time.Second
 	smartApprovalMaxTokens   = int64(256)
 	smartApprovalMaxBytes    = 1024
-	smartApprovalMaxArgBytes = 1500
+	smartApprovalMaxArgBytes = 32768
 	smartApprovalSystem      = `You are a conservative security pre-reviewer operating under Smart Permission. Evaluate one bounded, non-high-risk tool approval request.
 Return STRICT JSON only: {"decision":"approve"|"deny"|"ask","reason":"one short sentence"}
 Rules:
-- "approve": safe, routine, reversible, local development operations clearly aligned with the user's request (running unit tests, builds, linters, type checks, read-only git/workspace inspection).
+- "approve": safe, routine, reversible, local development operations clearly aligned with the user's request (running unit tests, builds, linters, type checks, read-only git/workspace inspection, creating or editing versioned studio documents, spreadsheets, or media assets inside the current project).
 - "deny": clearly unsafe, out-of-scope, or harmful operations.
 - "ask": whenever safety, scope, or user intent cannot be established with high confidence — escalate to manual human review.`
 )

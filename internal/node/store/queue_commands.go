@@ -69,7 +69,7 @@ func validateAgentInput(message protocol.ConversationInput) error {
 		}
 		seen[id] = true
 	}
-	if strings.TrimSpace(message.Text) == "" && len(message.Attachments) == 0 && len(message.References) == 0 || len(message.Text) > 1024*1024 || len(message.Attachments) > 8 || len(message.References) > 32 {
+	if strings.TrimSpace(message.Text) == "" && len(message.Attachments) == 0 && len(message.References) == 0 || len(message.Text) > 1024*1024 || len(message.Context) > 1024*1024 || len(message.Attachments) > 8 || len(message.References) > 32 {
 		return invalid("input must be nonempty with at most one MiB of text, eight distinct attachments and 32 references")
 	}
 	return nil

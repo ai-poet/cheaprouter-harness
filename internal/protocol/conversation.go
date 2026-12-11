@@ -44,6 +44,7 @@ func (value *ConversationExecution) UnmarshalText(data []byte) error {
 
 type ConversationInput struct {
 	Text        string                  `json:"text"`
+	Context     string                  `json:"context,omitempty"`
 	Attachments []AttachmentID          `json:"attachments"`
 	References  []ConversationReference `json:"references,omitempty"`
 }

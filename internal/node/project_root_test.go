@@ -50,7 +50,7 @@ func TestProjectRootBoundsAdmissionAndBrowse(t *testing.T) {
 	browse := func(node *Node, path *string) (protocol.Output, error) {
 		return node.inspectWorkspaceFiles(t.Context(), protocol.Request{Command: protocol.Command{
 			Kind: "browse_files", Data: &protocol.CommandBrowseFilesPayload{Directory: path},
-		}}, "", core.ManualFiles)
+		}}, "", core.ManualFiles, nil)
 	}
 	if prepared, err := n.prepare(t.Context(), registration(child)); err != nil || prepared.Path != child {
 		t.Fatalf("register inside root = %+v, %v", prepared, err)

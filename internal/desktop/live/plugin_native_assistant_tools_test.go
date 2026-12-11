@@ -140,3 +140,88 @@ func TestNativeAssistantTools(t *testing.T) {
 		t.Fatalf("the detail was read %d times", reads)
 	}
 }
+
+func TestNativeAssistantToolsProjectsPendingCallWithoutHasDetails(t *testing.T) {
+	node, session, turn := protocol.NodeID{2}, protocol.SessionID{8}, protocol.TurnID{6}
+	reference := protocol.PluginReference{Name: "studio-fixture", Digest: strings.Repeat("b", 64)}
+	name := nodeplugins.ToolAlias(reference.Name, "write_doc")
+	id := "call-pending"
+	summary := &protocol.ToolDetailSummary{Revision: "r-pending", HasDetails: false}
+	transport := &conversationTestTransport{snapshot: protocol.DefaultSnapshot()}
+	transport.snapshot.Node = node
+	transport.conversation = protocol.DefaultConversationSnapshot()
+	transport.conversation.Node = node
+	transport.conversation.Page.Session, transport.conversation.Page.Revision = session, 1
+	transport.conversation.Page.Entries = []protocol.ConversationEntry{
+		{Sequence: 1, ID: "e1", Turn: turn, TimestampMs: 1700, Parts: []protocol.ConversationPart{
+			{Kind: "tool_call", Data: protocol.ConversationPartToolCallPayload{ID: &id, Name: name, Summary: summary}},
+		}},
+	}
+	detail, _ := json.Marshal(protocol.ToolDetail{Arguments: json.RawMessage(`{"title":"Draft"}`), Images: []protocol.ConversationImage{}})
+	transport.handle = func(request protocol.Request) (link.Response, bool) {
+		if request.Command.Kind != "read_tool_detail" {
+			return link.Response{}, false
+		}
+		input := request.Command.Data.(protocol.CommandReadToolDetailPayload)
+		page := protocol.ToolDetailPage{
+			Reference:  protocol.ToolDetailReference{Session: input.Session, Turn: input.Turn, Entry: input.Entry, Index: input.Index, Call: input.Call, Revision: input.ExpectedRevision},
+			TotalBytes: uint64(len(detail)), Text: string(detail),
+		}
+		return link.Response{Output: protocol.Output{Kind: "tool_detail", Data: page}}, true
+	}
+	controller := client.New(transport)
+	if err := controller.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	watched := make(chan struct{}, 8)
+	stop, err := controller.WatchConversation(t.Context(), session, func() { watched <- struct{}{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	for {
+		if current, exists := controller.Conversation(session); exists && current.Snapshot.Page.Session == session {
+			break
+		}
+		<-watched
+	}
+	runtime, err := NewWithPreferences(t.Context(), controller, preferences.Open(t.TempDir()+"/preferences.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	native := plugins.NewNativeBinding(t.Context())
+	native.Operations = map[string]plugins.HostOperation{}
+	scope := protocol.DefaultPluginContext()
+	scope.Package = reference
+	state := &pluginNativeState{runtime: runtime, scope: scope, native: &native, conversations: map[string]*pluginNativeConversation{
+		"chat": {session: session},
+	}}
+	state.assistantToolOperations()
+	next := native.Operations["sailry.nextAssistantTools"]
+	firstBody, err := next(t.Context(), []json.RawMessage{json.RawMessage(`""`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first struct{ Cursor string `json:"cursor"` }
+	if err := json.Unmarshal(firstBody, &first); err != nil {
+		t.Fatal(err)
+	}
+	runtime.workers.Wait()
+	state.refreshAssistantTools()
+	secondBody, err := next(t.Context(), []json.RawMessage{json.RawMessage(`"` + first.Cursor + `"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var second struct {
+		Conversations map[string]pluginAssistantHistory `json:"conversations"`
+	}
+	if err := json.Unmarshal(secondBody, &second); err != nil {
+		t.Fatal(err)
+	}
+	calls := second.Conversations["chat"].Calls
+	if len(calls) != 1 || calls[0].Name != "write_doc" || string(calls[0].Arguments) != `{"title":"Draft"}` {
+		t.Fatalf("pending tool call without HasDetails was not projected: %+v", calls)
+	}
+}
