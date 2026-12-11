@@ -46,9 +46,9 @@ const (
 	toastMax  = 420
 	toastGap  = 12
 	toastPeek = 12
-	// A toast stays visually above a modal even where its frost samples
-	// the darkened page outside the dialog's panel.
-	toastTint = 0.9
+	// A toast's frost shares the unified floating panel opacity in dark mode
+	// (and FloatingTintLight in light mode).
+	toastTint = FloatingTint
 )
 
 // ToastBodyAction in ui.Toast.Data makes the toast's body run its Action
@@ -140,7 +140,7 @@ func toast(c *ui.Context, t ui.Toast, heights map[string]float32, l toastLayout)
 	var root ui.Element
 	lane.Children(func() {
 		parts = ui.ToastBase(c, t)
-		root = floating(c, parts.Root.MinWidth(toastMin).MaxWidthPercent(100).TransformOrigin(0.5, 0).Clip(), toastTint).FontSize(14)
+		root = FloatingWithTint(c, parts.Root.MinWidth(toastMin).MaxWidthPercent(100).TransformOrigin(0.5, 0).Clip(), toastTint).FontSize(14)
 	})
 	root.Transition(toastEnter)
 	height := heights[t.ID]
@@ -181,7 +181,7 @@ func toast(c *ui.Context, t ui.Toast, heights map[string]float32, l toastLayout)
 					}
 				})
 				if t.Title != "" && t.Description != "" {
-					ui.Text(c, t.Description).FontSize(13).LineHeight(1.5).TextColor(p.MutedForeground).Margin(4, 0, 0, 0)
+					ui.Text(c, t.Description).FontSize(RowFont).LineHeight(1.5).MaxLines(2).Ellipsis("…").TextColor(p.MutedForeground).Margin(4, 0, 0, 0)
 				}
 				if t.Action != "" && !bodyAction {
 					ui.Row(c).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
