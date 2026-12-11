@@ -1,4 +1,4 @@
-name: Mobile Android Debug
+name: Mobile Android Test
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   android-debug:
-    name: Android Debug APK (arm64-v8a)
+    name: Signed Android Test APK (arm64-v8a)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -24,6 +24,22 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+
+      - name: Verify release signing secrets
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_STORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::${name} secret is required to sign the Android build"
+              exit 1
+            fi
+          done
 
       - name: Install Go
         uses: actions/setup-go@v6
@@ -92,6 +108,24 @@ jobs:
           unset GOROOT
           go test ./internal/client/... ./internal/mobile/...
 
+      - name: Decode release keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keystore="$RUNNER_TEMP/cheaprouter-release.keystore"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"
+          chmod 600 "$keystore"
+          printf 'ANDROID_KEYSTORE_PATH=%s\n' "$keystore" >> "$GITHUB_ENV"
+          printf 'ANDROID_STORE_PASSWORD=%s\n' "$ANDROID_STORE_PASSWORD" >> "$GITHUB_ENV"
+          printf 'ANDROID_KEY_ALIAS=%s\n' "$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          printf 'ANDROID_KEY_PASSWORD=%s\n' "$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          printf 'SAILRY_ANDROID_RELEASE=1\n' >> "$GITHUB_ENV"
+
       - name: Flutter pub get, analyze, and test
         working-directory: apps/mobile
         shell: bash
@@ -100,13 +134,28 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: Build Android debug APK
+      - name: Select test package version
+        id: package-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version:[[:space:]]*\([0-9][0-9.]*\)+[0-9][0-9]*[[:space:]]*$/\1/p' apps/mobile/pubspec.yaml | head -1)
+          test -n "$version"
+          # Keep test builds above manually numbered releases and monotonic within this workflow.
+          printf 'build-name=%s-test.%s\n' "$version" "$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          printf 'build-number=%s\n' "$((100000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+
+      - name: Build signed Android test APK
         working-directory: apps/mobile
         shell: bash
+        env:
+          BUILD_NAME: ${{ steps.package-version.outputs.build-name }}
+          BUILD_NUMBER: ${{ steps.package-version.outputs.build-number }}
         run: |
           set -uo pipefail
           for attempt in 1 2 3; do
-            if flutter build apk --debug --no-pub --target-platform android-arm64; then
+            if flutter build apk --release --no-pub --target-platform android-arm64 \
+              --build-name "$BUILD_NAME" --build-number "$BUILD_NUMBER"; then
               exit 0
             fi
             if [ "$attempt" -eq 3 ]; then
@@ -117,9 +166,57 @@ jobs:
             sleep 30
           done
 
-      - name: Upload debug APK
+      - name: Stage Android test artifact
+        shell: bash
+        env:
+          BUILD_NAME: ${{ steps.package-version.outputs.build-name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-android
+          cp apps/mobile/build/app/outputs/flutter-apk/app-release.apk \
+            "dist-android/CheapRouter-Harness-${BUILD_NAME}-android-arm64.apk"
+          (cd dist-android && sha256sum *.apk > SHA256SUMS-android.txt)
+
+      - name: Verify the test package version
+        shell: bash
+        env:
+          BUILD_NAME: ${{ steps.package-version.outputs.build-name }}
+          BUILD_NUMBER: ${{ steps.package-version.outputs.build-number }}
+        run: |
+          set -euo pipefail
+          badging=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging dist-android/*.apk)
+          grep -F "versionCode='${BUILD_NUMBER}'" <<<"$badging" >/dev/null
+          grep -F "versionName='${BUILD_NAME}'" <<<"$badging" >/dev/null
+          printf '%s\n' "${badging%%$'\n'*}"
+
+      - name: Verify the APK signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" verify --print-certs dist-android/*.apk | head -20
+
+      - name: Verify the APK ships its native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          listing=$(unzip -Z1 dist-android/*.apk)
+          for library in libsailry_mobile.so libsailry_iroh.so; do
+            if ! grep -qx "lib/arm64-v8a/$library" <<<"$listing"; then
+              echo "::error::the APK does not ship $library"
+              exit 1
+            fi
+          done
+          extra_abis=$(grep -E '^lib/' <<<"$listing" | grep -v '^lib/arm64-v8a/' || true)
+          if [ -n "$extra_abis" ]; then
+            echo "::error::the arm64 APK ships unexpected non-arm64-v8a native libraries:"
+            printf '%s\n' "$extra_abis"
+            exit 1
+          fi
+
+      - name: Upload signed test APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: cheaprouter-harness-android-arm64-debug
-          path: apps/mobile/build/app/outputs/flutter-apk/app-debug.apk
+          name: cheaprouter-harness-android-arm64-test-${{ github.run_number }}
+          path: dist-android/*
           if-no-files-found: error
