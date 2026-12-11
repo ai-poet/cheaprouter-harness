@@ -2968,3 +2968,12 @@ composer_rail_bots
 composer_rail_groups
 composer_workspace_no_project
 reference_one_recipient
+settings_pane_commands
+shortcut_edit
+shortcut_pane_enlarge
+shortcut_pane_split
+shortcut_pane_tab
+shortcut_reserved
+shortcut_zoom_in
+shortcut_zoom_out
+shortcut_zoom_reset
