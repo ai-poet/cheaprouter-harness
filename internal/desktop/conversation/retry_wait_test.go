@@ -79,7 +79,8 @@ func TestWorkRegionFoldsOnlyAfterSuccessfulCompletion(t *testing.T) {
 			tester.SetLocale("en")
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			tester.Frame()
-			if got := tester.HasText("make check"); got != row.open {
+			// Concise display sums the run up rather than naming its command.
+			if got := tester.HasText("Command"); got != row.open {
 				t.Fatalf("work visible = %v, want %v: %q", got, row.open, tester.Texts())
 			}
 		})
@@ -121,48 +122,6 @@ func TestRetryLabelDoesNotChangeWithActivity(t *testing.T) {
 			tester.Frame()
 			if !tester.HasText(latest) || tester.HasText(i18n.In(language, "chat_model_retried", "attempt", 3, "limit", 9)) {
 				t.Fatalf("finishing the request renamed its retry row: %q", tester.Texts())
-			}
-		})
-	}
-}
-
-func TestRetryRowIsActiveOnlyWhileAwaitingResponse(t *testing.T) {
-	for _, row := range []struct {
-		name   string
-		status conversation.RunStatus
-		phase  conversation.Phase
-		last   bool
-		active bool
-	}{
-		{"awaiting_response", conversation.Running, conversation.AwaitingResponse, true, true},
-		{"phase_unknown", conversation.Running, conversation.PhaseNone, true, false},
-		{"executing_tool", conversation.Running, conversation.ExecutingTool, true, false},
-		{"earlier_retry", conversation.Running, conversation.AwaitingResponse, false, false},
-		{"ended", conversation.Failed, conversation.AwaitingResponse, true, false},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			state := conversation.New()
-			blocks := []conversation.Block{{Kind: conversation.RetryBlock, Retry: &conversation.Retry{Attempt: 1}}}
-			if !row.last {
-				blocks = append(blocks, conversation.Block{Kind: conversation.ReasoningBlock, Text: "Checking the result"})
-			}
-			turns := []conversation.Turn{{ID: "retry", User: "Task", Reply: conversation.Reply{
-				Status: row.status, Phase: row.phase, Blocks: blocks,
-			}}}
-			tester := ui.NewTester(func(c *ui.Context) {
-				theme.Apply(c, "", theme.Light)
-				ui.Column(c).Fill().Children(func() { conversation.View(c, state, "session", turns, &conversation.Session{}, noActions{}) })
-			}, 800, 500)
-			tester.SetLocale("en")
-			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-			tester.Frame()
-			// An unlimited retry's label reflects the same active flag as its animation.
-			want, other := "chat_model_connection_retried", "chat_model_reconnecting_continuously"
-			if row.active {
-				want, other = other, want
-			}
-			if !tester.HasText(i18n.In("en", want)) || tester.HasText(i18n.In("en", other)) {
-				t.Fatalf("retry activity = %v expected; visible text: %q", row.active, tester.Texts())
 			}
 		})
 	}

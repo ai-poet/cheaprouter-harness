@@ -275,7 +275,19 @@ func teamRows(c *ui.Context, m *Model) {
 				b.Background(p.Hover)
 			}
 			b.Children(func() {
-				kit.MediaRow(c, name, desc, func() { kit.TeamAvatar(c, key, avatar, kit.TileSize) }, func() {
+				faces := make([]string, 0, len(members))
+				for _, id := range members {
+					if r := m.role(id); r != nil {
+						faces = append(faces, kit.MemberAvatar(r.ID, r.Avatar))
+					}
+				}
+				kit.MediaRow(c, name, desc, func() {
+					if len(faces) == 0 && avatar != "" {
+						kit.TeamAvatar(c, key, avatar, kit.TileSize)
+					} else {
+						kit.SquadAvatar(c, key, faces, kit.TileSize)
+					}
+				}, func() {
 					if builtin {
 						kit.Tag(c, i18n.T(c, "team_builtin"))
 					}
@@ -287,7 +299,7 @@ func teamRows(c *ui.Context, m *Model) {
 						}
 					}
 				})
-				ui.Text(c, meta).FontSize(14).Shrink(0).TextColor(p.MutedForeground)
+				ui.Text(c, meta).FontSize(kit.RowFont).Shrink(0).TextColor(p.MutedForeground)
 			})
 
 		})

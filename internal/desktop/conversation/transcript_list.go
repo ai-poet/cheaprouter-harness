@@ -2,7 +2,7 @@ package conversation
 
 import (
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 )
 
 // MyGo retains Key and the last row builder on ListState. Both refer to this

@@ -3,24 +3,32 @@ package kit
 import (
 	"hash/fnv"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // TileSize is the leading tile slot of a media row.
 const TileSize = 36
 
 // MediaRow is the settings lists' shared record: a 36 DIP leading tile, then
-// a title of 16 DIPs in regular weight, as the settings rows' titles, with an
-// optional badge, and a one-line description in muted text at 70%, 2 DIPs
-// below it. Either function may be nil.
+// a title at RowFont in regular weight, as the settings rows' titles, with an
+// optional badge, and a one-line description in muted text TitleGap below
+// it. Either function may be nil.
 func MediaRow(c *ui.Context, title, description string, tile, badge func()) ui.Element {
+	o := mediaMeta(c, title, tile, badge)
+	o.Description = description
+	o.DescriptionLines = 1
+	o.DescriptionColor = theme.Of(c).Description()
+	return Meta(c, o).Grow(1).TextColor(theme.Of(c).Foreground)
+}
+
+// MediaTagRow is MediaRow with Tags as its second line in place of a
+// description.
+func MediaTagRow(c *ui.Context, title string, tags []string, tile, badge func()) ui.Element {
 	var line func()
-	if description != "" {
-		line = func() {
-			ui.Text(c, description).FontSize(14).LineHeight(1.3).SingleLine().TextColor(theme.Of(c).Description())
-		}
+	if len(tags) > 0 {
+		line = func() { Tags(c, tags...) }
 	}
 	return MediaRecord(c, title, tile, badge, line)
 }
@@ -28,23 +36,22 @@ func MediaRow(c *ui.Context, title, description string, tile, badge func()) ui.E
 // MediaRecord is MediaRow with the description line built by the caller, for
 // a line with parts of its own, such as one that has a tooltip.
 func MediaRecord(c *ui.Context, title string, tile, badge, description func()) ui.Element {
-	p := theme.Of(c)
-	return ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(12).Children(func() {
-		if tile != nil {
-			ui.Row(c).Size(TileSize, TileSize).Shrink(0).Center().Children(tile)
+	return renderMeta(c, mediaMeta(c, title, tile, badge), description).Grow(1).TextColor(theme.Of(c).Foreground)
+}
+
+func mediaMeta(c *ui.Context, title string, tile, badge func()) MetaProps {
+	o := MetaProps{Title: title}
+	if tile != nil {
+		o.Leading = func() {
+			ui.Row(c).Size(TileSize, TileSize).Center().Children(tile)
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(TitleGap).Children(func() {
-			ui.Row(c).MinWidth(0).Gap(8).Children(func() {
-				ui.Text(c, title).FontSize(16).LineHeight(1.3).SingleLine().Shrink(1).TextColor(p.Foreground)
-				if badge != nil {
-					ui.Row(c).Shrink(0).Children(badge)
-				}
-			})
-			if description != nil {
-				description()
-			}
-		})
-	})
+	}
+	if badge != nil {
+		o.AfterTitle = func() {
+			ui.Row(c).Shrink(0).MaxWidthPercent(50).ClipX().Children(badge)
+		}
+	}
+	return o
 }
 
 // Tint is the tile colors of a record that declares none, chosen by its
@@ -67,7 +74,7 @@ func Tile(c *ui.Context, name string, glyph *ui.SVG) {
 		}
 		// A name not given yet has no initial: the tile shows its tint alone.
 		if r := []rune(name); len(r) > 0 {
-			ui.Text(c, string(r[:1])).FontSize(TileSize * 5 / 9).FontWeight(600)
+			ui.Text(c, string(r[:1])).FontSize(TileSize * 5 / 9)
 		}
 	})
 }
@@ -80,7 +87,7 @@ func Logo(c *ui.Context, brand, label string, size float32) {
 		if mark := icons.BrandColor(brand); mark != nil {
 			ui.Image(c, mark).Size(size, size)
 		} else if r := []rune(label); len(r) > 0 {
-			ui.Text(c, string(r[:1])).FontSize(size * 3 / 4).FontWeight(600)
+			ui.Text(c, string(r[:1])).FontSize(size * 3 / 4)
 		}
 	})
 }

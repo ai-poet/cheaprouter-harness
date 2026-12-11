@@ -60,19 +60,15 @@ func TestBotGallerySavesOnlyOnSubmit(t *testing.T) {
 	settle()
 	clickButton(t, tt, en("role_avatar"))
 	settle()
-	presets := protocol.BotAvatarChoices()
-	key := presets[0]
-	if key == protocol.BotAvatarFor("fox") {
-		key = presets[1]
-	}
-	clickButton(t, tt, i18n.In("en", "role_avatar_seed", "seed", key))
+	clickButton(t, tt, "Cat")
 	settle()
-	if m.roleEdit.role.Avatar != key || m.Roles[0].Avatar != "avatar-fox" {
-		t.Fatalf("choice did not remain a draft: %+v", m.roleEdit.role)
+	picked := m.roleEdit.role.Avatar
+	if !protocol.ValidBotAvatar(picked) || picked == "avatar-fox" || m.Roles[0].Avatar != "avatar-fox" {
+		t.Fatalf("choice did not remain a valid draft: %+v", m.roleEdit.role)
 	}
 	clickButton(t, tt, en("role_save"))
 	settle()
-	if m.Roles[0].Avatar != key || m.roleEdit.open {
-		t.Fatalf("save did not apply the gallery ID: %+v", m.Roles[0])
+	if m.Roles[0].Avatar != picked || m.roleEdit.open {
+		t.Fatalf("save did not apply the Runeglow avatar ID: %+v", m.Roles[0])
 	}
 }

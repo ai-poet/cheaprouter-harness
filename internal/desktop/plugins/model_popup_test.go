@@ -28,7 +28,7 @@ func TestModelPopup(t *testing.T) {
 	}
 	native := NewNativeBinding(t.Context())
 	native.Models = func() []kit.ModelOption {
-		return []kit.ModelOption{{ID: fast, Name: "GPT-5.5", Provider: "OpenAI", Score: 71.5}}
+		return []kit.ModelOption{{ID: fast, Name: "GPT-5.5", Provider: "OpenAI"}}
 	}
 	var failure error
 	tester := ui.NewTesterWith(func(view *ui.Context) {
@@ -63,6 +63,16 @@ func TestModelPopup(t *testing.T) {
 		tester.Frame()
 		tester.Advance(time.Second)
 	}
+	clickEffort := func(option string) {
+		t.Helper()
+		row, listed := tester.AccessByRole(ui.RoleRadio, option)
+		if !listed {
+			t.Fatalf("no effort option %q: %q", option, tester.Texts())
+		}
+		tester.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+		tester.Frame()
+		tester.Advance(time.Second)
+	}
 	reported := func(want string) {
 		t.Helper()
 		// ModelSelect emits during the synchronous test frame. A missing
@@ -77,9 +87,9 @@ func TestModelPopup(t *testing.T) {
 		}
 	}
 	open()
-	// The application's name where it knows the model, the catalog's model
-	// name where it does not, under the provider; no agent, no raw id.
-	for _, text := range []string{"GPT-5.5", "plain", "OpenAI", "71.5"} {
+	// Opening the picker immediately lists models under the application's name
+	// where known and the catalog's name otherwise, with no agents or raw IDs.
+	for _, text := range []string{"GPT-5.5", "plain", "OpenAI"} {
 		if !tester.HasText(text) {
 			t.Errorf("the popover lacks %q: %q", text, tester.Texts())
 		}
@@ -95,15 +105,15 @@ func TestModelPopup(t *testing.T) {
 	if _, listed := tester.AccessByRole(ui.RoleOption, "plain"); listed {
 		t.Error("the popover stays open after a model without efforts")
 	}
-	// A model with efforts is chosen at its default, and its efforts stay
-	// beside it for another.
+	// A model with efforts is chosen at its default, and its effort strip
+	// remains open to pick another level.
 	props["selected"] = json.RawMessage(`"` + plain + `"`)
 	open()
 	click("GPT-5.5")
 	reported(`{"id":"model","value":{"effort":"medium","model":"` + fast + `"}}`)
 	props["selected"], props["effort"] = json.RawMessage(`"`+fast+`"`), json.RawMessage(`"medium"`)
 	tester.Frame()
-	click("high")
+	clickEffort("high")
 	reported(`{"id":"model","value":{"effort":"high","model":"` + fast + `"}}`)
 	props["effort"] = json.RawMessage(`"high"`)
 	tester.Frame()
@@ -111,7 +121,7 @@ func TestModelPopup(t *testing.T) {
 	if trigger, _ = tester.AccessByRole(ui.RoleButton, "Model"); trigger.Value != "GPT-5.5 · high" {
 		t.Errorf("the select reads %q", trigger.Value)
 	}
-	if _, listed := tester.AccessByRole(ui.RoleOption, "high"); listed {
+	if _, listed := tester.AccessByRole(ui.RoleRadio, "high"); listed {
 		t.Error("the popover stays open after an effort")
 	}
 	// A token budget is offered by its number and reported as the catalog
@@ -121,6 +131,6 @@ func TestModelPopup(t *testing.T) {
 	open()
 	click("GPT-5.5")
 	reported(`{"id":"model","value":{"effort":"high","model":"` + fast + `"}}`)
-	click("1024")
+	clickEffort("1024")
 	reported(`{"id":"model","value":{"effort":{"budget":1024},"model":"` + fast + `"}}`)
 }

@@ -22,7 +22,16 @@ const (
 	File
 	// Files chooses one or more files.
 	Files
+	// Entries chooses one or more files or directories, as an attachment
+	// does; opening a directory still browses into it.
+	Entries
+	// FileOrDirectory chooses the directory shown, or the one file or
+	// directory selected in it; opening a directory still browses into it.
+	FileOrDirectory
 )
+
+// several reports whether the mode chooses several entries by their names.
+func (m Mode) several() bool { return m == Files || m == Entries }
 
 // Entry is a directory's child.
 type Entry struct {
@@ -78,10 +87,25 @@ type Source struct {
 // Visible returns the indexes of the entries the hidden toggle and the filter
 // keep, in the directory's order.
 func Visible(entries []Entry, hidden bool, filter string) []int {
+	return visible(entries, lowerNames(entries), hidden, filter)
+}
+
+// lowerNames are the entries' names lower-cased, as the filter and the order
+// compare them.
+func lowerNames(entries []Entry) []string {
+	lower := make([]string, len(entries))
+	for i, e := range entries {
+		lower[i] = strings.ToLower(e.Name)
+	}
+	return lower
+}
+
+// visible is Visible over names lower-cased once for the listing.
+func visible(entries []Entry, lower []string, hidden bool, filter string) []int {
 	filter = strings.ToLower(filter)
 	var out []int
 	for i, e := range entries {
-		if (hidden || !strings.HasPrefix(e.Name, ".")) && strings.Contains(strings.ToLower(e.Name), filter) {
+		if (hidden || !strings.HasPrefix(e.Name, ".")) && strings.Contains(lower[i], filter) {
 			out = append(out, i)
 		}
 	}
@@ -93,6 +117,19 @@ func Visible(entries []Entry, hidden bool, filter string) []int {
 // files and the directories among themselves. An entry without a modified
 // time is older than any with one.
 func Order(entries []Entry, visible []int, column string, descending bool, kind func(Entry) string) {
+	order(entries, lowerNames(entries), visible, column, descending, kind)
+}
+
+// order is Order over names lower-cased once for the listing. Sorting by
+// kind labels each visible entry once, not once a comparison.
+func order(entries []Entry, lower []string, visible []int, column string, descending bool, kind func(Entry) string) {
+	var kinds []string
+	if column == "kind" {
+		kinds = make([]string, len(entries))
+		for _, i := range visible {
+			kinds[i] = kind(entries[i])
+		}
+	}
 	slices.SortStableFunc(visible, func(a, b int) int {
 		x, y := entries[a], entries[b]
 		if x.Dir() != y.Dir() {
@@ -104,14 +141,14 @@ func Order(entries []Entry, visible []int, column string, descending bool, kind 
 		order := 0
 		switch column {
 		case "kind":
-			order = strings.Compare(kind(x), kind(y))
+			order = strings.Compare(kinds[a], kinds[b])
 		case "size":
 			order = cmp.Compare(x.Size, y.Size)
 		case "modified":
 			order = x.Modified.Compare(y.Modified)
 		}
 		if order == 0 {
-			order = strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+			order = strings.Compare(lower[a], lower[b])
 		}
 		if order == 0 {
 			order = strings.Compare(x.Name, y.Name)
@@ -133,21 +170,27 @@ func (l Listing) Join(name string) string {
 func Selectable(mode Mode, e Entry) bool { return mode != Directory || e.Dir() }
 
 // Resolve is what Confirm would choose, nil for nothing: in Directory mode the
-// directory shown, or the one directory selected; in the file modes the
-// selected files, exactly one for File.
+// directory shown, or the one directory selected; in FileOrDirectory mode the
+// directory shown, or the one file or directory selected; in the file modes
+// the selected files, exactly one for File; in Entries mode the selected files
+// and directories.
 func Resolve(mode Mode, l Listing, selected []int) []string {
-	if mode == Directory {
+	if mode == Directory || mode == FileOrDirectory {
 		if len(selected) == 0 {
 			return []string{l.Path}
 		}
-		if len(selected) != 1 || selected[0] >= len(l.Entries) || !l.Entries[selected[0]].Dir() {
+		if len(selected) != 1 || selected[0] >= len(l.Entries) {
 			return nil
 		}
-		return []string{l.Join(l.Entries[selected[0]].Name)}
+		e := l.Entries[selected[0]]
+		if e.Dir() || (mode == FileOrDirectory && e.Kind == "file") {
+			return []string{l.Join(e.Name)}
+		}
+		return nil
 	}
 	var files []string
 	for _, i := range selected {
-		if i < len(l.Entries) && l.Entries[i].Kind == "file" {
+		if i < len(l.Entries) && (l.Entries[i].Kind == "file" || mode == Entries && l.Entries[i].Dir()) {
 			files = append(files, l.Join(l.Entries[i].Name))
 		}
 	}

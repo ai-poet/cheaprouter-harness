@@ -57,7 +57,7 @@ var Groups = []struct {
 }{
 	{"settings_group_app", []Item{
 		{General, icons.Settings}, {Appearance, icons.Palette}, {Conversation, icons.Chat},
-		{Shortcuts, icons.ALargeSmall},
+		{Shortcuts, icons.Command},
 	}},
 	{"settings_group_ai", []Item{
 		{CheapAccount, icons.CircleUser}, {ImageAPI, icons.FileImage}, {Providers, icons.Cpu}, {Connectors, icons.Plug}, {Bots, icons.Bot}, {Teams, icons.Users}, {Plugins, icons.Gallery},
@@ -103,8 +103,8 @@ func Nav(c *ui.Context, s *State) {
 	ui.Scroll(c.Key("settings-nav")).Grow(1).Padding(8, 12).Children(func() {
 		for _, g := range Groups {
 			ui.Column(c.Key(g.Title)).Gap(2).Margin(0, 0, 12, 0).Children(func() {
-				ui.Text(c, i18n.T(c, g.Title)).FontSize(14).Height(32).PaddingX(8).AlignSelf(ui.Stretch).
-					TextColor(p.MutedForeground.Alpha(0.7)).SingleLine()
+				ui.Text(c, i18n.T(c, g.Title)).FontSize(kit.CaptionFont).Height(24).PaddingX(8).AlignSelf(ui.Stretch).
+					TextColor(p.HeadingInk()).SingleLine()
 				for _, entry := range settingsGroupNavigation(c, g.Title, g.Items, s.pluginPages) {
 					settingsNavigation(c, s, entry.Section, entry.Label, entry.Icon)
 				}

@@ -15,7 +15,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	"lukechampine.com/blake3"
 )
 

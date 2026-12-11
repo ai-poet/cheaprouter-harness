@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -8,7 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestToolRowsKeepExecutionInputWithoutResultText(t *testing.T) {
+func TestToolRowsKeepExecutionInput(t *testing.T) {
 	const command = "go test ./internal/node/agent/..."
 	const raw = `{"error":"process exited with code 2","stdout":"original output"}`
 	for _, test := range []struct {
@@ -40,14 +41,14 @@ func TestToolRowsKeepExecutionInputWithoutResultText(t *testing.T) {
 			tester.SetLocale("zh-CN")
 			tester.Frame()
 			if !tester.HasText("Command") || !tester.HasText(command) || tester.HasText(raw) {
-				t.Fatalf("collapsed row lost its execution input or displayed the result: %q", tester.Texts())
+				t.Fatalf("row lost its execution input or has the wrong default disclosure: %q", tester.Texts())
 			}
 			for _, key := range []string{"tool_failed", "approval_rejected", "tool_interrupted", "tool_not_executed", "background_result_waiting"} {
 				if tester.HasText(i18n.In("zh-CN", key)) {
 					t.Fatalf("tool row contains result status %s: %q", key, tester.Texts())
 				}
 			}
-			if call.Failed && status != danger || (call.State != StateNone || call.Background != nil) && status != warning {
+			if call.Failed && status != danger || (call.Warning || call.State != StateNone || call.Background != nil) && status != warning {
 				t.Fatal("hiding status text changed the failure or warning color")
 			}
 			if err := tester.Click("Command"); err != nil {
@@ -71,7 +72,21 @@ func TestToolFailureDetailsRemainAvailable(t *testing.T) {
 	}, 900, 300)
 	tester.Frame()
 	if tester.HasText(failure) || !tester.HasText(call.Detail) {
-		t.Fatalf("collapsed row shows a failure in place of the command: %q", tester.Texts())
+		t.Fatalf("failed row did not show just its input: %q", tester.Texts())
+	}
+	if err := tester.Click("Command"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText(failure) || !tester.HasText(call.Detail) {
+		t.Fatalf("opening the failed row lost its input or message: %q", tester.Texts())
+	}
+	if err := tester.Click("Command"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if tester.HasText(failure) || !tester.HasText(call.Detail) {
+		t.Fatalf("collapsing the failure changed its command: %q", tester.Texts())
 	}
 	if err := tester.Click("Command"); err != nil {
 		t.Fatal(err)
@@ -79,6 +94,74 @@ func TestToolFailureDetailsRemainAvailable(t *testing.T) {
 	tester.Frame()
 	if !tester.HasText(failure) {
 		t.Fatalf("original failure cannot be opened: %q", tester.Texts())
+	}
+}
+
+func TestFailureToneKeepsRoutineToolErrorsMuted(t *testing.T) {
+	var toolColor, runtimeColor, muted, danger ui.Color
+	tester := ui.NewTester(func(c *ui.Context) {
+		theme.Apply(c, "", theme.Dark)
+		p := theme.Of(c)
+		muted, danger = p.MutedForeground, p.Danger
+		toolColor = failureTone(c, &Output{Failure: "old text was not found", ToolFailure: true})
+		runtimeColor = failureTone(c, &Output{Failure: "runtime crash"})
+	}, 400, 120)
+	tester.Frame()
+	if toolColor != muted {
+		t.Fatalf("routine tool failure tone = %v, want muted %v", toolColor, muted)
+	}
+	if runtimeColor != danger {
+		t.Fatalf("runtime failure tone = %v, want danger %v", runtimeColor, danger)
+	}
+}
+
+// An open command row shows the command's own output and nothing the
+// application wrote about its state, whatever that state is.
+func TestToolCommandShowsOnlyOutput(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		status     Background
+		historical bool
+	}{
+		{"completed", Background{Outcome: OutcomeCompleted}, false},
+		{"nonzero exit", Background{Outcome: OutcomeFailed, Exit: new(1), Waiting: true}, false},
+		{"historical completion", Background{Outcome: OutcomeCompleted, Exit: new(0)}, true},
+		{"historical nonzero exit", Background{Outcome: OutcomeFailed, Exit: new(1)}, true},
+		{"running", Background{Running: true}, false},
+		{"failed, result waiting", Background{Outcome: OutcomeFailed, Waiting: true}, false},
+		{"timed out", Background{Outcome: OutcomeTimedOut}, false},
+		{"stopped", Background{Outcome: OutcomeStopped}, false},
+		{"unknown", Background{Outcome: OutcomeUnknown}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			call := Call{ID: "command", Label: "Command"}
+			const text = "command result"
+			if test.historical {
+				call.BackgroundDetail = func() BackgroundDetail {
+					return BackgroundDetail{Output: &Output{Text: text, Command: true}}
+				}
+			} else {
+				test.status.Preview = text
+				call.Background = &test.status
+			}
+			state := New()
+			tester := ui.NewTester(func(c *ui.Context) {
+				theme.Apply(c, "", theme.Light)
+				state.row(c, call)
+			}, 900, 300)
+			tester.SetLocale("zh-CN")
+			tester.Frame()
+			if tester.HasText(text) {
+				t.Fatalf("a command that exited opened on its own: %q", tester.Texts())
+			}
+			if err := tester.Click("Command"); err != nil {
+				t.Fatal(err)
+			}
+			tester.Frame()
+			if got := tester.Texts(); !slices.Equal(got, []string{"Command", text, i18n.In("zh-CN", "tool_copy")}) {
+				t.Fatalf("expanded command should show only its output: %q", got)
+			}
+		})
 	}
 }
 

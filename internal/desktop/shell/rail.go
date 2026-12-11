@@ -8,6 +8,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/transfers"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -147,7 +148,10 @@ func (a *App) rail(c *ui.Context) {
 				continue
 			}
 			label := i18n.T(c, f.Label)
-			railChosen(c, kit.IconButton(c.Key(f.ID), f.Icon, label, RailButton, a.feature() == f.ID), a.feature() == f.ID).OnClick(func() { a.openFeature(c, f.ID) })
+			btn := railChosen(c, kit.IconButton(c.Key(f.ID), f.Icon, label, RailButton, a.feature() == f.ID), a.feature() == f.ID).OnClick(func() { a.openFeature(c, f.ID) })
+			if a.featureUnreadCount(f.ID) > 0 {
+				drawRailDot(c, btn)
+			}
 		}
 		a.moreButton(c)
 		ui.Spacer(c)
@@ -168,10 +172,7 @@ func (a *App) rail(c *ui.Context) {
 		// A found update marks Settings, as unread notices mark the bell,
 		// until About shows it.
 		if a.Settings.Updater.Attention() {
-			p := theme.Of(c)
-			settings.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-				pt.Fill(ui.Rect{X: r.X + r.W - 12, Y: r.Y + 6, W: 6, H: 6}, p.Danger, 3)
-			})
+			drawRailDot(c, settings)
 		}
 	})
 }
@@ -186,6 +187,9 @@ func (a *App) moreButton(c *ui.Context) {
 	p := theme.Of(c)
 	label := i18n.T(c, "features_all")
 	b := railChosen(c, kit.IconButton(c.Key("more"), icons.Ellipsis, label, RailButton, a.more), a.more).OnClick(func() { a.more = !a.more })
+	if a.moreHasUnread() {
+		drawRailDot(c, b)
+	}
 	b.HasPopup(ui.PopupMenu).Expanded(a.more)
 	panel := kit.Popover(c, b, &a.more, func() {
 		ui.Scroll(c.Key("features")).Gap(1).Children(func() {
@@ -220,7 +224,10 @@ func (a *App) moreButton(c *ui.Context) {
 						featureDropLine(c, p, edge)
 					}
 					ui.Icon(c, f.Icon).FontSize(16)
-					ui.Text(c, name).FontSize(14).SingleLine().Grow(1).Shrink(1)
+					ui.Text(c, name).FontSize(kit.RowFont).SingleLine().Grow(1).Shrink(1)
+					if a.featureUnreadCount(f.ID) > 0 {
+						ui.Box(c.Key("unread-dot")).Size(6, 6).Radius(3).Background(p.Danger).Shrink(0)
+					}
 					if f.Fixed || dragging {
 						return
 					}
@@ -280,8 +287,63 @@ func featureDropLine(c *ui.Context, p *theme.Palette, after bool) {
 // navigation accent (sidebar.accent.*), as the sidebar marks its chosen row;
 // without one it keeps Kit's selected look.
 func railChosen(c *ui.Context, b ui.Element, chosen bool) ui.Element {
-	if p := theme.Of(c); chosen && p.SidebarAccent.A > 0 {
+	p := theme.Of(c)
+	switch {
+	case chosen && p.SidebarAccent.A > 0:
 		b.Background(p.SidebarAccent).TextColor(p.SidebarAccentForeground)
+	case chosen || b.Hovered():
+		b.TextColor(p.Foreground)
+	default:
+		b.TextColor(p.MutedForeground)
 	}
 	return b
+}
+
+func drawRailDot(c *ui.Context, el ui.Element) {
+	p := theme.Of(c)
+	el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		pt.Fill(ui.Rect{X: r.X + r.W - 12, Y: r.Y + 6, W: 6, H: 6}, p.Danger, 3)
+	})
+}
+
+func (a *App) conversationUnreadCount() int {
+	data := a.Data
+	if a.Sidebar != nil && a.Sidebar.Data != nil {
+		data = a.Sidebar.Data
+	}
+	if data == nil {
+		return 0
+	}
+	count := 0
+	for _, pr := range data.Projects {
+		for _, cv := range pr.Conversations {
+			if cv != nil && !cv.Archived && (cv.Status == viewmodel.Unread || cv.Status == viewmodel.Waiting) {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func (a *App) featureUnreadCount(id string) int {
+	page, ok := pageFeatures[id]
+	if !ok {
+		return 0
+	}
+	if page == ConversationPage {
+		return a.conversationUnreadCount()
+	}
+	return 0
+}
+
+func (a *App) moreHasUnread() bool {
+	for _, id := range a.features {
+		if !a.unpinned[id] {
+			continue
+		}
+		if a.featureUnreadCount(id) > 0 {
+			return true
+		}
+	}
+	return false
 }

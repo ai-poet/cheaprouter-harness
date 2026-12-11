@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/egoist/mygo/ui"
 )
 
 // Options open the picker for one caller.
@@ -38,8 +38,8 @@ type Options struct {
 	// Pending, when set, reports whether the caller is still applying the
 	// last choice of a picker it kept open.
 	Pending func() bool
-	// Choose takes the chosen paths, one in Directory and File mode, and
-	// reports whether the picker closes.
+	// Choose takes the chosen paths, one in Directory, File and
+	// FileOrDirectory mode, and reports whether the picker closes.
 	Choose func(paths []string) bool
 }
 
@@ -64,11 +64,23 @@ type notice struct {
 	path    string // what the text's %{path} names
 }
 
-// State is the one picker of a window. Grid and Hidden are the view
-// preferences, kept across uses; Changed reports that the user set one.
+// arrangement is every input of the rows shown: the listing, the filter, the
+// hidden-files toggle, the order, and the language the kinds are sorted in.
+type arrangement struct {
+	built    bool
+	revision int
+	filter   string
+	hidden   bool
+	sort     ui.SortOrder
+	locale   string
+}
+
+// State is the one picker of a window. Grid, Hidden and LastDirectory are the
+// view preferences, kept across uses; Changed reports that the user set one.
 type State struct {
-	Grid, Hidden bool
-	Changed      func()
+	Grid, Hidden  bool
+	LastDirectory string
+	Changed       func()
 
 	open bool
 	o    Options
@@ -81,6 +93,8 @@ type State struct {
 	target     string // the directory being read, else the one shown or the one that failed to show
 	problem    string // why target cannot show, an i18n key: set only while no directory shows
 	missed     notice // the first directory and why it cannot show, while the home is read in its place
+	remembered bool   // true when Open substituted a remembered directory for an empty Initial
+	remoteLast map[string]string
 	loaded     bool
 	listing    Listing
 	history    []string
@@ -98,6 +112,12 @@ type State struct {
 	chosen ui.Selection[string]
 	row    int
 	rows   []int
+	// arranged is what rows were last built from. The view arranges the
+	// entries before each part that reads them, and rebuilds rows only when
+	// one of these changed; lower are the listing's names lower-cased.
+	arranged arrangement
+	revision int // counts the listings shown
+	lower    []string
 	// refused is the frame in which a click or a key landed on an entry
 	// the mode cannot choose.
 	refused time.Time
@@ -136,9 +156,26 @@ type State struct {
 // Open shows the picker for o, replacing any earlier use.
 func (s *State) Open(o Options) {
 	s.generation++
-	*s = State{Grid: s.Grid, Hidden: s.Hidden, Changed: s.Changed, generation: s.generation, open: true, o: o, row: -1,
-		children: map[string][]Crumb{}, childrenBusy: map[string]bool{}}
-	s.navigate(o.Initial, first, 0)
+	remoteLast := s.remoteLast
+	*s = State{
+		Grid: s.Grid, Hidden: s.Hidden, LastDirectory: s.LastDirectory, Changed: s.Changed,
+		remoteLast: remoteLast,
+		generation: s.generation, open: true, o: o, row: -1,
+		children: map[string][]Crumb{}, childrenBusy: map[string]bool{},
+	}
+	initial := strings.TrimSpace(o.Initial)
+	if initial == "" && !o.Preview {
+		if !o.Remote {
+			if s.LastDirectory != "" {
+				initial, s.remembered = s.LastDirectory, true
+			}
+		} else if o.Host != "" && s.remoteLast != nil {
+			if dir := s.remoteLast[o.Host]; dir != "" {
+				initial, s.remembered = dir, true
+			}
+		}
+	}
+	s.navigate(initial, first, 0)
 }
 
 // Showing reports whether the picker is open.
@@ -188,7 +225,11 @@ func (s *State) navigate(path string, how visit, cursor int) {
 		case how == fallback:
 			// The home fails as well: the directory asked for keeps the
 			// entries' place with its own reason, and Retry opens again.
-			s.problem, s.target, s.address, s.refocus = s.missed.key, s.missed.path, s.missed.path, true
+			if s.remembered {
+				s.problem, s.target, s.address, s.refocus = problem, "", "", true
+			} else {
+				s.problem, s.target, s.address, s.refocus = s.missed.key, s.missed.path, s.missed.path, true
+			}
 		default:
 			s.problem, s.address, s.refocus = problem, path, true
 		}
@@ -199,8 +240,9 @@ func (s *State) arrive(l Listing, how visit, cursor int) {
 	switch how {
 	case fallback:
 		// The sample tree holds no caller's path, so the preview says
-		// nothing of it.
-		if !s.o.Preview {
+		// nothing of it. A remembered directory that has since moved falls
+		// back quietly to the host's home.
+		if !s.o.Preview && !s.remembered {
 			s.notices = append(s.notices, notice{outcome: kit.Failed, key: "directory_fallback", path: s.missed.path})
 		}
 		fallthrough
@@ -213,7 +255,22 @@ func (s *State) arrive(l Listing, how visit, cursor int) {
 		s.cursor = cursor
 	}
 	changed := !s.loaded || s.listing.Path != l.Path
-	s.listing, s.loaded, s.target, s.problem = l, true, l.Path, ""
+	s.listing, s.loaded, s.target, s.problem, s.remembered = l, true, l.Path, "", false
+	if !s.o.Preview && l.Path != "" {
+		if !s.o.Remote {
+			if s.LastDirectory != l.Path {
+				s.LastDirectory = l.Path
+				s.changed()
+			}
+		} else if s.o.Host != "" {
+			if s.remoteLast == nil {
+				s.remoteLast = map[string]string{}
+			}
+			s.remoteLast[s.o.Host] = l.Path
+		}
+	}
+	s.lower = lowerNames(l.Entries)
+	s.revision++
 	s.address, s.editing, s.refocus = l.Path, false, true
 	s.crumbs.X = math.MaxFloat32
 	if changed {
@@ -261,9 +318,9 @@ func (s *State) reload() {
 }
 
 // selected is the selected entries' indexes in the listing, as Resolve takes
-// them: those chosen in Files mode, else the one selected.
+// them: those chosen in Files and Entries mode, else the one selected.
 func (s *State) selected() []int {
-	if s.o.Mode == Files {
+	if s.o.Mode.several() {
 		var out []int
 		for i, e := range s.listing.Entries {
 			if s.chosen.Has(e.Name) {

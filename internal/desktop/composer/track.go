@@ -24,11 +24,15 @@ func track(c *ui.Context, value *float64, steps int, highest, disabled bool) {
 			a = 0.5
 		}
 		surface := p.Floating()
-		frac := float32(*value / hi)
+		frac := float32(min(max(*value/hi, 0), 1))
 		base := ui.Rect{X: r.X + 8, Y: r.Y + 7, W: r.W - 16, H: 26}
 		inner := ui.Rect{X: base.X + 16, W: base.W - 32}
 		tx := inner.X + inner.W*frac
-		pt.Fill(base, surface.Mix(p.Slider, 0.16), 13)
+		trackFill := surface.Mix(p.Slider, 0.16)
+		if p.Dark {
+			trackFill = p.Background.Alpha(0.42)
+		}
+		pt.Fill(base, trackFill, 13)
 		if frac > 0 {
 			pt.Clip(base, 13, func() {
 				// The fill ends under the thumb's center at every width, so the
@@ -41,11 +45,11 @@ func track(c *ui.Context, value *float64, steps int, highest, disabled bool) {
 						pt.AnimationFrameRate(kit.FPS)
 						phase := float32(pt.Now().UnixMilli()%1600) / 1600
 						x := fill.X - fill.W*0.4 + fill.W*1.4*phase
-						// The sheen is white light over the gradient in both modes
-						// (channels are 0..255, the alpha 0..1).
+						// The sheen is white light over the gradient in both modes.
+						sheen := p.DangerForeground
 						pt.Clip(fill, 0, func() {
 							pt.FillGradient(ui.Rect{X: x, Y: fill.Y, W: fill.W * 0.4, H: fill.H}, ui.LinearGradient{
-								Angle: 90, Stops: []ui.GradientStop{{Color: ui.RGBA(255, 255, 255, 0)}, {Color: ui.RGBA(255, 255, 255, 0.28), At: 0.5}, {Color: ui.RGBA(255, 255, 255, 0), At: 1}},
+								Angle: 90, Stops: []ui.GradientStop{{Color: sheen.Alpha(0)}, {Color: sheen.Alpha(0.28), At: 0.5}, {Color: sheen.Alpha(0), At: 1}},
 							}, 0)
 						})
 					}

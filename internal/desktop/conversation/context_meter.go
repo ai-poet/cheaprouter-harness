@@ -4,19 +4,17 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // ContextStats is what a session's context meter shows: the window's
 // occupancy, the session's usage, its time and its connection. A nil amount
-// is one not measured, which the meter leaves out rather than showing as 0.
-// Durations are in microseconds.
+// is unmeasured. Durations are in microseconds.
 type ContextStats struct {
 	Model string
 	// Tokens is the context used, estimated where no request reported it.
@@ -37,6 +35,10 @@ type ContextStats struct {
 	// the transcript to it, nil where it cannot.
 	LastCompaction *ContextCompaction
 
+	// Total input includes cache reads. Current counts describe one request;
+	// Input and Cached cover the session.
+	CurrentInput, CurrentCached *uint64
+
 	Turns                            *uint64
 	Cost                             string
 	Input, Output, Cached, Reasoning *uint64
@@ -48,19 +50,52 @@ type ContextStats struct {
 	Phases []ContextPhase
 	Speed  *float64
 
-	Response, FirstToken, Elapsed *uint64
+	// RecentSpeed/AvgSpeed and RecentFirstToken/AvgFirstToken separate the
+	// latest observed step from the Bot's session/group average.
+	RecentSpeed      *float64
+	AvgSpeed         *float64
+	RecentFirstToken *uint64
+	AvgFirstToken    *uint64
+	RecentTurns      *uint64
+	AvgTurns         *float64
+	RunCount         int
+
+	Response, FirstToken, Elapsed        *uint64
+	PairedResponse, WaitingAfterResponse *uint64
+
+	// Peers lists the primary conversation and its distinct participating Bots
+	// so telemetry popovers can switch perspectives in place.
+	Peers []ContextMeterPeer
+}
+
+// ContextMeterPeer is one selectable Bot inside the composer telemetry popovers.
+type ContextMeterPeer struct {
+	ID        string
+	RoleID    string
+	Avatar    string
+	Name      string
+	TaskTitle string
+	Model     string
+	Status    string // running, waiting, completed, failed, idle
+	Primary   bool
+	RunCount  int
+	Stats     *ContextStats
+	Loading   bool
+	OnSelect  func()
 }
 
 // ContextStep is a turn's latest request as a bar of the history.
 type ContextStep struct {
-	ID        string
-	Step      uint64
-	Tokens    *uint64
-	Estimated bool
-	Model     string
-	Limit     uint64
-	Parts     []ContextPart
-	Complete  bool
+	Speed        *float64
+	FirstTokenUs *uint64
+	ID           string
+	Step         uint64
+	Tokens       *uint64
+	Estimated    bool
+	Model        string
+	Limit        uint64
+	Parts        []ContextPart
+	Complete     bool
 }
 
 // ContextPart is a category of the context: its label key, tokens and chart
@@ -97,63 +132,27 @@ type ContextCompaction struct {
 type ContextMeterState struct {
 	Open, Expanded bool
 	Selected       string
-	folds          map[string]bool
-	// The summary opens as the pointer rests on the meter and closes as it
-	// leaves the meter and the popover, unless a click pinned it or the
-	// details were opened: rest and left are when those began, pinned that
-	// a click opened it, over that the pointer was on the popover last frame.
-	// A popover closed under the pointer (a click, Escape) stays closed
-	// until the pointer leaves (shut); was is whether it was open last frame.
-	rest, left              time.Time
-	pinned, over, shut, was bool
-}
-
-// Hover timing of the meter's popover: the rest before it opens and the
-// grace after the pointer leaves, so crossing the gap to it keeps it.
-const (
-	meterRest  = 250 * time.Millisecond
-	meterGrace = 200 * time.Millisecond
-)
-
-// hover opens and closes the popover by where the pointer is, inside
-// meaning on the meter or the popover.
-func (s *ContextMeterState) hover(c *ui.Context, inside bool) {
-	now := c.Now()
-	closed := s.was && !s.Open
-	s.was = s.Open
-	if inside {
-		s.left = time.Time{}
-		if closed {
-			s.shut = true
-		}
-		// Another popover or menu open keeps it closed, as it does tips.
-		if s.Open || s.shut || kit.TipsHidden(c) {
-			s.rest = time.Time{}
-			return
-		}
-		if s.rest.IsZero() {
-			s.rest = now
-		}
-		if wait := meterRest - now.Sub(s.rest); wait > 0 {
-			c.After(wait)
-			return
-		}
-		s.Open, s.pinned = true, false
-		return
-	}
-	s.rest, s.shut = time.Time{}, false
-	if !s.Open || s.pinned || s.Expanded {
-		s.left = time.Time{}
-		return
-	}
-	if s.left.IsZero() {
-		s.left = now
-	}
-	if wait := meterGrace - now.Sub(s.left); wait > 0 {
-		c.After(wait)
-		return
-	}
-	s.Open, s.left, s.was = false, time.Time{}, false
+	// ActivePopover keeps quota/tps/turns/context popovers mutually exclusive.
+	ActivePopover string
+	// Persistent open flags passed by address to kit.Popover so dismissal
+	// handlers and overlay layer tracking always see stable pointers.
+	quotaOpen, tpsOpen, turnsOpen bool
+	// ActivePeer holds the selected Bot group ID ("" for primary).
+	ActivePeer string
+	// Compact narrows the strip on tight widths, keeping the context ring.
+	Compact bool
+	// Simple renders a single compact inline ring button (for Bot/Group composer
+	// toolbars) with a consumer-friendly summary popover and no details drawer.
+	Simple bool
+	// SimpleFooter, when non-nil with Simple, replaces the developer telemetry
+	// tiles with a custom footer (e.g. used & remaining credits) below the
+	// context window and compaction summary.
+	SimpleFooter func(*ui.Context)
+	folds        map[string]bool
+	// Metrics are the usage figures the summary lists under the context:
+	// the providers' quotas as bars, then each owner's figures; nil for
+	// none. The composer sets it each frame.
+	Metrics func(c *ui.Context) MetricSet
 }
 
 func (s *ContextMeterState) fold(id string) bool { return s.folds[id] }
@@ -198,120 +197,430 @@ func (d *ContextStats) State() (string, kit.Tone) {
 	return "meter_state_near", kit.Caution
 }
 
-// used is the window used of its size, 345k / 1M; shows unknown/estimated when
-// tokens are known but the model's context limit is unknown.
-func (d *ContextStats) used(c *ui.Context) string {
-	if d.Tokens == nil {
-		return ""
+func (d *ContextStats) remaining(limit uint64) *uint64 {
+	if d.Tokens == nil || limit == 0 {
+		return nil
 	}
-	if d.Limit == 0 {
-		if d.LimitEstimated {
-			return Count(int(*d.Tokens)) + " / " + i18n.T(c, "meter_limit_unknown")
-		}
-		return ""
-	}
-	return Count(int(*d.Tokens)) + " / " + Count(int(d.Limit))
+	remaining := limit - min(limit, *d.Tokens)
+	return &remaining
 }
 
-// remaining is the room before compaction, or before the window's end
-// without a threshold; "" where either is unknown.
-func (d *ContextStats) remaining(c *ui.Context) string {
-	if d.Tokens == nil {
-		return ""
-	}
-	room := func(whole uint64) string { return Count(int(whole - min(whole, *d.Tokens))) }
-	switch {
-	case d.Threshold > 0:
-		return strings.ReplaceAll(i18n.T(c, "meter_remaining"), "%{count}", room(d.Threshold))
-	case d.Limit > 0:
-		return strings.ReplaceAll(i18n.T(c, "meter_left"), "%{count}", room(d.Limit))
-	}
-	return ""
-}
+const contextUnknown = "—"
 
-// ContextMeter is the composer's context indicator left of the model chip:
-// Kit's ring of the window used, which opens the session's context and usage
-// in a popover. The popover shows a summary first: a gauge with the state in
-// a word and the window used of its size; Show details expands it to every
-// section. The cost, tokens and speed are the usage bar's under the
-// composer, so the summary does not repeat them. The toolbar ring is muted until compaction is near.
+// ContextMeter is the composer's usage at the end of its context bar: a
+// ring and the share of the window used. It opens a summary of the window,
+// the session's pace and the usage figures, with session details on demand.
+// The ring is muted until compaction is near.
 func ContextMeter(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 	if d == nil {
 		return
 	}
+	if s.Simple {
+		renderSimpleContextMeter(c, s, d)
+		return
+	}
+	renderComposerTelemetryStrip(c, s, d)
+}
+
+func renderSimpleContextMeter(c *ui.Context, s *ContextMeterState, d *ContextStats) {
+	p := theme.Of(c)
+	key, tone := d.State()
+	if tone == kit.Info {
+		tone = kit.Neutral
+	}
+	pct := d.percent()
+	hint := i18n.T(c, "meter_title") + " · " + i18n.T(c, key)
+	if pct >= 0 && !d.Compacting {
+		hint = i18n.T(c, "meter_title") + " · " + strings.ReplaceAll(i18n.T(c, "meter_used_percent"), "%{value}", percentLabel(pct))
+	}
+	if s.SimpleFooter != nil {
+		hint = i18n.T(c, "meter_title")
+	}
+	b := ui.ButtonBase(c.Key("context-meter")).Label(hint).Size(32, 32).Radius(16).Shrink(0).
+		Center().Cursor(ui.CursorPointer)
+	if b.Hovered() || s.Open {
+		b.Background(p.Hover)
+	}
+	kit.Tooltip(c, b, hint)
+	if s.Open {
+		s.ActivePopover = popoverContext
+	} else if s.ActivePopover == popoverContext {
+		s.ActivePopover = ""
+	}
+	b.HasPopup(ui.PopupDialog).Expanded(s.Open).
+		Children(func() {
+			kit.Ring(c, max(pct, 0), d.Compacting, tone, "")
+		}).
+		OnClick(func() {
+			next := !s.Open
+			s.Open = next
+			if next {
+				s.ActivePopover = popoverContext
+				s.quotaOpen, s.tpsOpen, s.turnsOpen = false, false, false
+			} else if s.ActivePopover == popoverContext {
+				s.ActivePopover = ""
+			}
+		})
+
+	activeStats, loadingPeer := resolvePeerStats(s, d)
+	var quotaMetrics []Metric
+	if s.Metrics != nil {
+		quotaMetrics = collectQuotaMetrics(s.Metrics(c).Lead)
+	}
+	panel := kit.Popover(c, b, &s.Open, func() {
+		if len(d.Peers) > 1 {
+			renderPeerSwitcher(c, s, d.Peers)
+			ui.Divider(c.Key("peer-divider")).Background(p.Border)
+		}
+		viewStats := activeStats
+		if viewStats == nil {
+			if loadingPeer {
+				viewStats = &ContextStats{}
+			} else {
+				viewStats = d
+			}
+		}
+		_, window := c.Size()
+		ui.Scroll(c.Key("simple-scroll")).FillWidth().MaxHeight(min(usagePanelHeight, max(window-usagePanelRoom, usagePanelLeast))).
+			Padding(14, 16).Children(func() {
+			renderSimpleContextBody(c, viewStats, quotaMetrics, s.SimpleFooter)
+		})
+	})
+	if !s.Open && s.ActivePopover == popoverContext {
+		s.ActivePopover = ""
+	}
+	if panel != (ui.Element{}) {
+		width := float32(320)
+		if s.SimpleFooter != nil {
+			width = 280
+		} else if len(quotaMetrics) > 0 {
+			width = max(width, quotaPopoverWidth(quotaMetrics))
+		}
+		panel.AttachTo(b, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, 8, 0).Padding(0).Width(width)
+		if len(d.Peers) > 1 {
+			kit.Snapped(panel)
+		}
+	}
+}
+
+func renderSimpleContextBody(c *ui.Context, d *ContextStats, quotaMetrics []Metric, simpleFooter func(*ui.Context)) {
+	p := theme.Of(c)
+	key, _ := d.State()
+	percent := d.percent()
+	tokens := contextUnknown
+	if d.Input != nil || d.Output != nil {
+		var n uint64
+		if d.Input != nil {
+			n += *d.Input
+		}
+		if d.Output != nil {
+			n += *d.Output
+		}
+		tokens = Count(int(n))
+	}
+	cost := strings.TrimSpace(d.Cost)
+	if cost == "" {
+		cost = contextUnknown
+	}
+	speed := contextUnknown
+	if d.RecentSpeed != nil && *d.RecentSpeed > 0 {
+		speed = fmt.Sprintf("%.0f/s", *d.RecentSpeed)
+	} else if d.Speed != nil && *d.Speed > 0 {
+		speed = fmt.Sprintf("%.0f/s", *d.Speed)
+	}
+	first := contextUnknown
+	if d.RecentFirstToken != nil {
+		first = contextDuration(c, *d.RecentFirstToken)
+	} else if d.FirstToken != nil {
+		first = contextDuration(c, *d.FirstToken)
+	}
+	turns := contextUnknown
+	if d.Turns != nil {
+		turns = fmt.Sprint(*d.Turns)
+	}
+
+	ui.Column(c.Key("simple-body")).FillWidth().Gap(12).Children(func() {
+		ui.Column(c.Key("window")).FillWidth().Gap(8).Children(func() {
+			ui.Row(c.Key("share")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				share := i18n.T(c, key)
+				if percent >= 0 && !d.Compacting {
+					share = strings.ReplaceAll(i18n.T(c, "meter_used_percent"), "%{value}", percentLabel(percent))
+				}
+				ui.Text(c, share).FontSize(kit.RowFont).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, tokenLabel(d.Tokens, d.Estimated)+" / "+contextBoundLabel(d.Limit)).FontSize(kit.RowFont).
+					FontFeatures("tnum").SingleLine().Shrink(0).TextColor(p.MutedForeground)
+			})
+			ui.Progress(c.Key("bar"), max(percent, 0)/100).FillWidth().Height(4).Label(i18n.T(c, "meter_title"))
+			var notes []string
+			if d.Threshold > 0 {
+				notes = append(notes, strings.ReplaceAll(i18n.T(c, "meter_compact_at"), "%{value}", contextBoundLabel(d.Threshold)))
+			}
+			if d.Compactions > 0 {
+				notes = append(notes, strings.ReplaceAll(i18n.T(c, "meter_compactions"), "%{count}", fmt.Sprint(d.Compactions)))
+			}
+			if len(notes) > 0 {
+				ui.Text(c.Key("notes"), strings.Join(notes, " · ")).FontSize(kit.CaptionFont).TextColor(p.MutedForeground)
+			}
+		})
+
+		if simpleFooter != nil {
+			ui.Divider(c.Key("simple-footer-div")).Background(p.Border)
+			simpleFooter(c)
+			return
+		}
+
+		ui.Column(c.Key("stats")).FillWidth().Gap(8).Children(func() {
+			renderTelemetryTileRow(c, "usage-row", [2][2]string{
+				{i18n.T(c, "composer_tokens"), tokens},
+				{i18n.T(c, "meter_cost"), cost},
+			})
+			ui.Row(c.Key("pace-row")).FillWidth().Gap(8).Children(func() {
+				for i, tile := range [3][2]string{
+					{i18n.T(c, "meter_speed"), speed},
+					{i18n.T(c, "meter_first_output"), first},
+					{i18n.T(c, "composer_turns"), turns},
+				} {
+					ui.Column(c.Key(fmt.Sprintf("pace-%d", i))).Grow(1).Basis(0).MinWidth(0).Padding(8, 10).Gap(4).Radius(10).
+						Background(telemetryTileBackground(p)).Children(func() {
+						ui.Text(c, tile[0]).FontSize(kit.CaptionFont).SingleLine().TextColor(p.MutedForeground)
+						ui.Text(c, tile[1]).FontSize(kit.RowFont).FontFeatures("tnum").SingleLine()
+					})
+				}
+			})
+		})
+
+		if len(quotaMetrics) > 0 {
+			ui.Divider(c.Key("quota-div")).Background(p.Border)
+			renderQuotaPopoverBody(c, quotaMetrics)
+		}
+	})
+}
+
+func renderContextRingChip(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 	key, tone := d.State()
 	if tone == kit.Info {
 		tone = kit.Neutral
 	}
 	hint := i18n.T(c, "meter_title") + " · " + i18n.T(c, key)
 	percent := max(d.percent(), 0)
-	// The ring needs no hover background or tooltip: resting on it shows
-	// the summary itself, and a click pins it open.
-	b := ui.ButtonBase(c.Key("context-meter")).Label(hint).Height(24).PaddingX(4).Radius(12).Shrink(0).
-		Center().Cursor(ui.CursorPointer)
-	s.hover(c, b.Hovered() || s.over)
+	b := ui.ButtonBase(c.Key("context-meter")).Label(hint).Height(24).PaddingX(8).Gap(6).Radius(12).Shrink(0).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if b.Hovered() || s.Open {
+		b.Background(theme.Of(c).Hover)
+	}
+	kit.Tooltip(c, b, hint)
+	if s.Open {
+		s.ActivePopover = popoverContext
+	} else if s.ActivePopover == popoverContext {
+		s.ActivePopover = ""
+	}
 	b.HasPopup(ui.PopupDialog).Expanded(s.Open).
-		Children(func() { kit.Ring(c, percent, d.Compacting, tone, "") }).
-		OnClick(func() {
-			if s.Open && !s.pinned {
-				s.pinned = true
-				return
+		Children(func() {
+			kit.Ring(c, percent, d.Compacting, tone, "")
+			if d.percent() >= 0 {
+				ui.Text(c, percentLabel(d.percent())).FontSize(kit.RowFont).FontFeatures("tnum").SingleLine().
+					TextColor(theme.Of(c).MutedForeground)
 			}
-			s.Open, s.pinned = !s.Open, !s.Open
+		}).
+		OnClick(func() {
+			next := !s.Open
+			s.Open = next
+			if next {
+				s.ActivePopover = popoverContext
+				s.quotaOpen, s.tpsOpen, s.turnsOpen = false, false, false
+			} else if s.ActivePopover == popoverContext {
+				s.ActivePopover = ""
+			}
 		})
+	activeStats, loadingPeer := resolvePeerStats(s, d)
 	panel := kit.Popover(c, b, &s.Open, func() {
+		if len(d.Peers) > 1 {
+			renderPeerSwitcher(c, s, d.Peers)
+			ui.Divider(c.Key("peer-divider")).Background(theme.Of(c).Border)
+		}
+		viewStats := activeStats
+		if viewStats == nil {
+			if loadingPeer {
+				viewStats = &ContextStats{}
+			} else {
+				viewStats = d
+			}
+		}
 		if s.Expanded {
-			contextFull(c, s, d)
+			contextFull(c, s, viewStats)
 			return
 		}
-		contextSummary(c, d)
+		_, window := c.Size()
+		ui.Scroll(c.Key("summary-scroll")).FillWidth().MaxHeight(min(usagePanelHeight, max(window-usagePanelRoom, usagePanelLeast))).
+			PaddingX(16).Children(func() {
+			contextSummary(c, s, viewStats)
+		})
 		contextToggle(c, s)
 	})
+	if !s.Open && s.ActivePopover == popoverContext {
+		s.ActivePopover = ""
+	}
 	if panel != (ui.Element{}) {
-		width := float32(300)
+		width := float32(320)
 		if s.Expanded {
 			width = 360
 		}
 		panel.AttachTo(b, ui.AnchorTopEnd, ui.AnchorBottomEnd).Margin(0, 0, 8, 0).Padding(0).Width(width)
+		if len(d.Peers) > 1 {
+			kit.Snapped(panel)
+		}
 	}
-	s.over = panel != (ui.Element{}) && panel.Hovered()
 }
 
-// contextSummary is the popover's first view: the gauge with the percent
-// in it beside the state and the window used of its size. The model and the
-// room before compaction are in the details.
-func contextSummary(c *ui.Context, d *ContextStats) {
+// contextSummary is the meter's card: the window's share used over its bar
+// with the compaction line and the cache's hit rate, the session's pace in
+// four tiles, then the usage figures (ContextMeterState.Metrics).
+func contextSummary(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 	p := theme.Of(c)
-	key, tone := d.State()
-	color := p.Foreground
-	switch tone {
-	case kit.Caution:
-		color = p.Warning
-	case kit.Negative:
-		color = p.Danger
-	}
-	ui.Row(c.Key("summary")).FillWidth().Padding(16, 16, 14, 16).Gap(14).AlignItems(ui.Center).Children(func() {
-		label := "—"
-		if v := d.percent(); v >= 0 {
-			label = percentLabel(v)
-		}
-		gaugeTone := tone
-		if tone == kit.Neutral {
-			gaugeTone = kit.Info
-		}
-		kit.RingSized(c, 56, 5, max(d.percent(), 0), d.Compacting, gaugeTone, i18n.T(c, key)).
-			AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(13).FontWeight(500).FontFeatures("tnum").SingleLine()
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.Text(c, i18n.T(c, key)).FontSize(15).FontWeight(500).TextColor(color).SingleLine()
-			if used := d.used(c); used != "" {
-				ui.Text(c, used).FontSize(13).TextColor(p.MutedForeground).FontFeatures("tnum").SingleLine()
-			} else if d.Limit == 0 && d.LimitEstimated {
-				ui.Text(c, i18n.T(c, "meter_limit_unknown")).FontSize(13).TextColor(p.MutedForeground).SingleLine()
+	key, _ := d.State()
+	percent := d.percent()
+	ui.Column(c.Key("summary")).FillWidth().Padding(14, 0).Gap(12).Children(func() {
+		ui.Column(c.Key("window")).FillWidth().Gap(8).Children(func() {
+			ui.Row(c.Key("share")).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+				share := i18n.T(c, key)
+				if percent >= 0 && !d.Compacting {
+					share = strings.ReplaceAll(i18n.T(c, "meter_used_percent"), "%{value}", percentLabel(percent))
+				}
+				ui.Text(c, share).FontSize(kit.RowFont).Grow(1).MinWidth(0).SingleLine()
+				ui.Text(c, tokenLabel(d.Tokens, d.Estimated)+" / "+contextBoundLabel(d.Limit)).FontSize(kit.RowFont).
+					FontFeatures("tnum").SingleLine().Shrink(0).TextColor(p.MutedForeground)
+			})
+			ui.Progress(c.Key("bar"), max(percent, 0)/100).FillWidth().Height(4).Label(i18n.T(c, "meter_title"))
+			var notes []string
+			if d.Threshold > 0 {
+				notes = append(notes, strings.ReplaceAll(i18n.T(c, "meter_compact_at"), "%{value}", contextBoundLabel(d.Threshold)))
+			}
+			if rate := contextHitRate(d.CurrentInput, d.CurrentCached); rate != "" {
+				notes = append(notes, i18n.T(c, "meter_cache_hit")+" "+rate)
+			}
+			if len(notes) > 0 {
+				ui.Text(c.Key("notes"), strings.Join(notes, " · ")).FontSize(kit.CaptionFont).TextColor(p.MutedForeground)
 			}
 		})
+		contextPace(c, d)
+		if s.Metrics != nil {
+			meterFigures(c, s.Metrics(c))
+		}
 	})
+}
+
+// contextPace is the session's pace in a 2×2 grid: the last first token,
+// the output speed, the turns and the tokens.
+func contextPace(c *ui.Context, d *ContextStats) {
+	p := theme.Of(c)
+	first, speed, turns, tokens := contextUnknown, contextUnknown, contextUnknown, contextUnknown
+	if d.FirstToken != nil {
+		first = contextDuration(c, *d.FirstToken)
+	}
+	if d.Speed != nil {
+		speed = fmt.Sprintf("%.0f/s", *d.Speed)
+	}
+	if d.Turns != nil {
+		turns = fmt.Sprint(*d.Turns)
+	}
+	if d.Input != nil || d.Output != nil {
+		var n uint64
+		if d.Input != nil {
+			n += *d.Input
+		}
+		if d.Output != nil {
+			n += *d.Output
+		}
+		tokens = Count(int(n))
+	}
+	tiles := [4][2]string{
+		{i18n.T(c, "meter_first_response"), first}, {contextTPSLabel, speed},
+		{i18n.T(c, "composer_turns"), turns}, {i18n.T(c, "composer_tokens"), tokens},
+	}
+	ui.Column(c.Key("pace")).FillWidth().Gap(8).Children(func() {
+		for row := 0; row < 4; row += 2 {
+			ui.Row(c.Key(row)).FillWidth().Gap(8).Children(func() {
+				for _, tile := range tiles[row : row+2] {
+					ui.Column(c.Key(tile[0])).Grow(1).Basis(0).MinWidth(0).Padding(8, 10).Gap(4).Radius(10).
+						Background(telemetryTileBackground(p)).Children(func() {
+						ui.Text(c, tile[0]).FontSize(kit.CaptionFont).SingleLine().TextColor(p.MutedForeground)
+						ui.Text(c, tile[1]).FontSize(kit.RowFont).FontFeatures("tnum").SingleLine()
+					})
+				}
+			})
+		}
+	})
+}
+
+// meterFigures are the non-quota usage figures under the pace (plan quotas now
+// live exclusively in the dedicated bottom-bar quota chip and popover).
+func meterFigures(c *ui.Context, set MetricSet) {
+	p := theme.Of(c)
+	var plain [][]Metric
+	var lead []Metric
+	for _, m := range set.Lead {
+		meters := false
+		for _, row := range m.Rows {
+			if row.Meter {
+				meters = true
+				break
+			}
+		}
+		if !meters {
+			lead = append(lead, m)
+		}
+	}
+	if len(lead) > 0 {
+		plain = append(plain, lead)
+	}
+	for _, group := range set.Groups {
+		if len(group) > 0 {
+			plain = append(plain, group)
+		}
+	}
+	for i, group := range plain {
+		if i > 0 {
+			ui.Divider(c.Key(fmt.Sprint("figures-divider/", i))).Background(p.Border)
+		}
+		ui.Column(c.Key(fmt.Sprint("figures/", i))).FillWidth().Children(func() {
+			for _, m := range group {
+				ui.Row(c.Key(m.ID)).FillWidth().MinWidth(0).Height(26).Gap(8).AlignItems(ui.Center).Children(func() {
+					if m.Icon != nil {
+						ui.Icon(c, m.Icon).FontSize(14).Shrink(0).TextColor(p.MutedForeground)
+					}
+					ui.Text(c, m.Label).FontSize(kit.RowFont).Grow(1).MinWidth(0).SingleLine().TextColor(p.MutedForeground)
+					ui.Text(c, m.Value).FontSize(kit.RowFont).Shrink(0).FontFeatures("tnum").SingleLine()
+				})
+			}
+		})
+	}
+}
+
+// contextHitRate is the share of a request's input read from the cache, ""
+// where unknown.
+func contextHitRate(input, cached *uint64) string {
+	if input == nil || *input == 0 || cached == nil || *cached > *input {
+		return ""
+	}
+	return percentLabel(float64(*cached) * 100 / float64(*input))
+}
+
+func contextBoundLabel(n uint64) string {
+	if n == 0 {
+		return contextUnknown
+	}
+	return tokenLabel(&n, false)
+}
+
+func contextCacheLabel(input, cached *uint64) string {
+	if input == nil && cached == nil {
+		return contextUnknown
+	}
+	rate := contextUnknown
+	if input != nil && *input > 0 && cached != nil && *cached <= *input {
+		rate = percentLabel(float64(*cached) * 100 / float64(*input))
+	}
+	return rate + " · " + tokenLabel(cached, false) + " / " + tokenLabel(input, false)
 }
 
 // contextToggle is the popover's last row: Show details under the summary,
@@ -329,7 +638,7 @@ func contextToggle(c *ui.Context, s *ContextMeterState) {
 		b.TextColor(p.Foreground)
 	}
 	b.OnClick(func() { s.Expanded = !s.Expanded }).Children(func() {
-		ui.Text(c, label).FontSize(13).Grow(1).SingleLine()
+		ui.Text(c, label).FontSize(kit.RowFont).Grow(1).SingleLine()
 		ui.Icon(c, icon).FontSize(14)
 	})
 }
@@ -358,7 +667,7 @@ func contextDuration(c *ui.Context, us uint64) string {
 // tokenLabel is a token count, marked ≈ where estimated, — where unknown.
 func tokenLabel(n *uint64, estimated bool) string {
 	if n == nil {
-		return "—"
+		return contextUnknown
 	}
 	if estimated {
 		return "≈ " + Count(int(*n))

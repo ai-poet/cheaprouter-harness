@@ -1520,10 +1520,12 @@ func TestComposerSendRouting(t *testing.T) {
 				if tab := r.App.Panel.Active; r.workspace == nil || r.workspace.projects[worktree] == nil || tab.Kind != panel.Files || tab.ID != "src/main.go" {
 					t.Fatalf("a workspace file link opened %+v", tab)
 				}
-				// A session link carries the agent's icon before its text.
-				if err := tester.Click("\uFFFC\u2060backup"); err != nil {
-					t.Fatal(err, tester.Texts())
+				// The session link exposes the conversation name to accessibility.
+				link, ok := tester.AccessByRole(ui.RoleLink, "backup")
+				if !ok || link.Disabled || link.Offscreen || link.Bounds.W <= 0 || link.Bounds.H <= 0 {
+					t.Fatalf("session link %q is not clickable: %+v; %q", "backup", link, tester.Texts())
 				}
+				tester.ClickAt(link.Bounds.X+link.Bounds.W/2, link.Bounds.Y+link.Bounds.H/2)
 				tester.Frame()
 				if r.App.Sidebar.Selected != backup {
 					t.Fatal("a session link did not open its session", r.App.Sidebar.Selected)

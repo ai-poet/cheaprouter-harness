@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/fileview"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"

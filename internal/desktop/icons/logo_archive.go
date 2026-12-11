@@ -56,7 +56,7 @@ func loadLogoArchive() logoArchive {
 	return archive
 }
 
-func parseLogo(slug string, variant logoVariant) (*ui.SVG, error) {
+func readLogo(slug string, variant logoVariant) ([]byte, error) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	if slug == "" || slug == "." || slug == ".." || strings.ContainsAny(slug, `/\`) || strings.Contains(slug, "..") {
 		return nil, errors.New("ai-logo: invalid icon id")
@@ -84,6 +84,14 @@ func parseLogo(slug string, variant logoVariant) (*ui.SVG, error) {
 	}
 	if closeErr != nil {
 		return nil, closeErr
+	}
+	return raw, nil
+}
+
+func parseLogo(slug string, variant logoVariant) (*ui.SVG, error) {
+	raw, err := readLogo(slug, variant)
+	if err != nil {
+		return nil, err
 	}
 	return ui.ParseSVG(raw)
 }

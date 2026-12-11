@@ -1,8 +1,8 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // List is a card of n rows, or its empty state when n is 0.
@@ -26,9 +26,9 @@ func Toolbar(c *ui.Context, title string, count int, query *string, placeholder 
 	p := theme.Of(c)
 	ui.Row(c.Key("toolbar")).MinHeight(32).Gap(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Baseline).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, title).FontSize(14).FontWeight(600).SingleLine()
+			ui.Text(c, title).FontSize(RowFont).SingleLine()
 			if count >= 0 {
-				ui.Textf(c, "%d", count).FontSize(14).TextColor(p.MutedForeground)
+				ui.Textf(c, "%d", count).FontSize(RowFont).TextColor(p.MutedForeground)
 			}
 		})
 		if query != nil {

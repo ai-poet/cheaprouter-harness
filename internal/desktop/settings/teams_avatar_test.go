@@ -21,13 +21,12 @@ import (
 // avatarBody samples the expected static portrait for a saved legacy seed.
 func avatarBody(t *testing.T, avatar string) (float32, float32, color.RGBA) {
 	t.Helper()
-	seed, ok := protocol.RoleAvatarSeed(avatar)
-	if !ok {
+	if _, ok := protocol.RoleAvatarSeed(avatar); !ok {
 		t.Fatalf("not a legacy seed: %q", avatar)
 	}
 	const side = 48
 	tt := ui.NewTester(func(c *ui.Context) {
-		kit.RoleAvatar(c, "", protocol.BotAvatarFor(seed), side)
+		kit.RoleAvatar(c, "", avatar, side)
 	}, side, side)
 	tt.Frame()
 	return 0.5, 0.5, tt.Image().RGBAAt(side/2, side/2)

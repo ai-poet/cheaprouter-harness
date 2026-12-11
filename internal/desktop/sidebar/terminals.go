@@ -41,20 +41,12 @@ func (s *State) terminals(c *ui.Context, pr *preview.Project) {
 func (s *State) terminal(c *ui.Context, t Terminal) {
 	p := theme.Of(c)
 	title := terminalLabel(c, t)
-	b := ui.ButtonBase(c.Key("terminal/" + t.ID)).Label(title).Height(rowHeight).PaddingStart(indent).PaddingEnd(8).Gap(8).Radius(p.Radius)
-	hovered, selected := b.Hovered(), s.Terminal == t.ID
-	b.Background(p.SidebarItem(selected, hovered))
-	text := p.MutedForeground
-	switch {
-	case selected:
-		b.AccessSelected(true)
-		text = p.SidebarAccentForeground
-	case hovered:
-		text = p.SidebarForeground
-	}
+	b := ui.ButtonBase(c.Key("terminal/" + t.ID)).Label(title)
+	selected := s.Terminal == t.ID
+	text := kit.SidebarRowLook(c, b, selected, false, false, indent)
 	b.ContextMenu(func(m *ui.Menu) { s.terminalMenu(c, m, t, title) }).OnClick(func() { s.openTerminal(t.ID) })
 	b.TextColor(text).Children(func() {
-		kit.Level(c, ui.Text(c, title).FontSize(14).SingleLine().Grow(1).Shrink(1), 14, title)
+		kit.Level(c, ui.Text(c, title).FontSize(kit.RowFont).SingleLine().Grow(1).Shrink(1), 14, title)
 		ui.Icon(c, icons.Terminal).FontSize(12).TextColor(p.MutedForeground.Alpha(0.6)).PassThrough()
 	})
 }

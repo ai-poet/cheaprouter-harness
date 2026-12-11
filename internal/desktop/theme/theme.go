@@ -4,8 +4,10 @@
 package theme
 
 import (
+	"runtime"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -23,7 +25,8 @@ const (
 // tokens of the reference app so values can be compared one to one; the
 // comments name the theme.json keys that differ.
 type Palette struct {
-	Dark bool
+	Dark   bool
+	Tokens Tokens
 
 	// Package is the theme the palette belongs to; Variant is its half for
 	// the mode, nil for the built-in theme, which has no art.
@@ -124,11 +127,11 @@ func (p *Palette) Series(i int) ui.Color {
 	return c
 }
 
-// Window material opacities: defaults keep the main panel at 83.5% and the
-// outer sidebar material at 45% of the base.
+// Window material opacities: defaults keep the main panel at 83.5% (30%
+// transparency) and the outer sidebar material at 72.5% (50% transparency).
 const (
 	PanelOpacity   = 0.835
-	SidebarOpacity = 0.45
+	SidebarOpacity = 0.725
 )
 
 // Surfaces are the window materials' opacities, 0 to 1, that the Appearance
@@ -177,7 +180,13 @@ func palette(pkg *Package, dark bool) *Palette {
 		}
 	}
 	p.Popover = p.Popover.Alpha(0.95)
-	p.Info, p.Danger, p.DangerForeground, p.Success, p.Warning = info, danger, white, success, warning
+	tok := LobeTokens(dark)
+	p.Tokens = tok
+	dangerFg := white
+	if dark {
+		dangerFg = ui.Hex("#ececec")
+	}
+	p.Info, p.Danger, p.DangerForeground, p.Success, p.Warning = tok.Info, tok.Error, dangerFg, tok.Success, tok.Warning
 	b := base[dark]
 	p.Blue, p.Green, p.Yellow, p.Magenta, p.Orange = b[0], b[1], b[2], b[3], b[4]
 	p.Chart = charts[dark]
@@ -202,6 +211,11 @@ type look struct {
 	widget  *ui.Theme
 }
 
+type retiredLook struct {
+	palette *Palette
+	neutral *ui.Theme
+}
+
 // registry is the themes in use. It is replaced whole, never changed, so
 // every window's frame reads one consistent set.
 type registry struct {
@@ -212,16 +226,23 @@ type registry struct {
 	neutral map[*ui.Theme]*ui.Theme
 }
 
+func (r *registry) appearance(id string, dark bool) look {
+	if selected, ok := r.looks[key{id, dark}]; ok {
+		return selected
+	}
+	return r.looks[key{BuiltinID, dark}]
+}
+
 var (
 	current  atomic.Pointer[registry]
 	changing sync.Mutex
+	retired  sync.Map // weak.Pointer[ui.Theme] to retiredLook
 )
 
 func init() { SetInstalled(nil) }
 
 // Packages are the themes in use: the built-in default first, then the
-// shipped packages by name with installed releases in their place, then
-// the other installed packages.
+// installed packages.
 func Packages() []*Package { return current.Load().packages }
 
 // SetInstalled replaces the installed packages. A package that stays keeps
@@ -233,8 +254,8 @@ func SetInstalled(installed []*Package) {
 	next := &registry{packages: append([]*Package(nil), embeddedPackages...), looks: map[key]look{}, byWidget: map[*ui.Theme]*Palette{}, neutral: map[*ui.Theme]*ui.Theme{}}
 	for _, pkg := range installed {
 		replaced := false
-		for index, embedded := range next.packages {
-			if embedded.ID == pkg.ID {
+		for index, existing := range next.packages {
+			if existing.ID == pkg.ID {
 				next.packages[index] = pkg
 				replaced = true
 				break
@@ -245,43 +266,69 @@ func SetInstalled(installed []*Package) {
 		}
 	}
 	previous := current.Load()
-	if previous != nil {
-		for widget, value := range previous.byWidget {
-			next.byWidget[widget] = value
-		}
-		for widget, value := range previous.neutral {
-			next.neutral[widget] = value
-		}
-	}
 	for _, pkg := range next.packages {
 		for _, dark := range []bool{false, true} {
 			id := key{pkg.ID, dark}
-			if previous != nil && previous.looks[id].palette != nil && previous.looks[id].palette.Package == pkg {
-				next.looks[id] = previous.looks[id]
-				continue
+			var styles look
+			var neutral *ui.Theme
+			if previous != nil {
+				styles = previous.looks[id]
 			}
-			value := palette(pkg, dark)
-			widget := build(value)
-			next.looks[id] = look{value, widget}
-			next.byWidget[widget] = value
-			neutral := *widget
-			neutral.Accent, neutral.AccentHover, neutral.AccentPressed = value.Selected(), value.Selected(), value.Selected()
-			neutral.InactiveAccent, neutral.AccentText = value.Selected(), value.Foreground
-			next.neutral[widget] = &neutral
-			next.byWidget[&neutral] = value
+			if styles.palette == nil || styles.palette.Package != pkg {
+				value := palette(pkg, dark)
+				styles = look{value, build(value)}
+				alternate := *styles.widget
+				alternate.Accent, alternate.AccentHover, alternate.AccentPressed = value.Selected(), value.Selected(), value.Selected()
+				alternate.InactiveAccent, alternate.AccentText = value.Selected(), value.Foreground
+				neutral = &alternate
+			} else {
+				neutral = previous.neutral[styles.widget]
+			}
+			next.looks[id] = styles
+			next.byWidget[styles.widget], next.byWidget[neutral] = styles.palette, styles.palette
+			next.neutral[styles.widget] = neutral
+		}
+	}
+	if previous != nil {
+		for id, styles := range previous.looks {
+			if next.looks[id].widget != styles.widget {
+				neutral := previous.neutral[styles.widget]
+				rememberRetired(styles.widget, styles.palette, neutral)
+				rememberRetired(neutral, styles.palette, nil)
+			}
 		}
 	}
 	current.Store(next)
 }
 
+func rememberRetired(widget *ui.Theme, palette *Palette, neutral *ui.Theme) {
+	// A window may still paint with the replaced widget. Retain its palette
+	// only for the widget's lifetime, without rooting the widget itself.
+	key := weak.Make(widget)
+	retired.Store(key, retiredLook{palette, neutral})
+	runtime.AddCleanup(widget, func(key weak.Pointer[ui.Theme]) { retired.Delete(key) }, key)
+}
+
+func retiredAppearance(widget *ui.Theme) retiredLook {
+	value, ok := retired.Load(weak.Make(widget))
+	runtime.KeepAlive(widget)
+	if ok {
+		return value.(retiredLook)
+	}
+	return retiredLook{}
+}
+
 // Of returns the palette of the frame's theme, or of the Themed subtree
 // being built.
 func Of(c *ui.Context) *Palette {
-	themes := current.Load()
-	if p := themes.byWidget[c.Theme()]; p != nil {
+	themes, widget := current.Load(), c.Theme()
+	if p := themes.byWidget[widget]; p != nil {
 		return p
 	}
-	return themes.looks[key{BuiltinID, c.Theme().Dark}].palette
+	if old := retiredAppearance(widget); old.palette != nil {
+		return old.palette
+	}
+	return themes.looks[key{BuiltinID, widget.Dark}].palette
 }
 
 // Neutral returns the frame's theme with MyGo's accent replaced by the
@@ -290,15 +337,19 @@ func Of(c *ui.Context) *Palette {
 // neutral selections are, not in the emphasis color. Of gives the same
 // palette inside it; the focus ring is unchanged.
 func Neutral(c *ui.Context) *ui.Theme {
-	if neutral := current.Load().neutral[c.Theme()]; neutral != nil {
+	widget := c.Theme()
+	if neutral := current.Load().neutral[widget]; neutral != nil {
 		return neutral
 	}
-	return c.Theme()
+	if old := retiredAppearance(widget); old.neutral != nil {
+		return old.neutral
+	}
+	return widget
 }
 
 // Look returns the palette of a package in a mode, as previews show it.
 func Look(id string, dark bool) *Palette {
-	return current.Load().looks[key{Find(id).ID, dark}].palette
+	return current.Load().appearance(id, dark).palette
 }
 
 func Preview(pkg *Package, dark bool) *Palette {
@@ -310,7 +361,7 @@ func Preview(pkg *Package, dark bool) *Palette {
 
 // Widget returns the MyGo theme of a package in a mode, for ui.Themed.
 func Widget(id string, dark bool) *ui.Theme {
-	return current.Load().looks[key{Find(id).ID, dark}].widget
+	return current.Load().appearance(id, dark).widget
 }
 
 // IsDark resolves the mode against the system's appearance.
@@ -350,11 +401,11 @@ func (p *Palette) SidebarItem(selected, hovered bool) ui.Color {
 	a := float32(0)
 	switch {
 	case selected && hovered:
-		a = 0.12
+		a = 0.15
 	case selected:
-		a = 0.06
+		a = 0.11
 	case hovered:
-		a = 0.05
+		a = 0.06
 	}
 	return p.SidebarForeground.Alpha(a)
 }
@@ -379,16 +430,29 @@ func (p *Palette) Selected() ui.Color {
 // popover.background at full opacity (DialogStyle::floating_surface).
 func (p *Palette) Floating() ui.Color { return p.Popover.Alpha(1) }
 
-// Backdrop dims the window under a dialog, as MyGo's Modal.
-func (p *Palette) Backdrop() ui.Color { return ui.RGBA(0, 0, 0, 0.4) }
+// Backdrop dims the window under a dialog, matching Lobe MyGo's BgMask.
+func (p *Palette) Backdrop() ui.Color { return p.Tokens.BgMask }
 
 // Description is the receding secondary text of media rows and the sidebar.
-func (p *Palette) Description() ui.Color { return p.MutedForeground.Alpha(0.7) }
+func (p *Palette) Description() ui.Color {
+	if p == nil {
+		return ui.Color{}
+	}
+	if p.Variant == nil {
+		return p.Tokens.TextTertiary
+	}
+	if p.Dark {
+		return p.MutedForeground.Alpha(0.82)
+	}
+	return p.MutedForeground.Alpha(0.76)
+}
 
-// Separator is the hairline between a card's rows: fainter than the border
-// around them in light mode, the border itself in dark mode, where the
-// border is already so faint that half of it disappears.
+// Separator is the hairline between a card's rows: Lobe MyGo's Split token in
+// the built-in theme, and a softened border in external theme packages.
 func (p *Palette) Separator() ui.Color {
+	if p.Variant == nil {
+		return p.Tokens.Split
+	}
 	if p.Dark {
 		return p.Border
 	}
@@ -422,18 +486,70 @@ func build(p *Palette) *ui.Theme {
 	t.InactiveAccent = p.Primary
 	t.Danger, t.Success, t.Warning = p.Danger, p.Success, p.Warning
 	t.Selection = p.Selection
-	t.Focus = p.Ring
-	t.Scrollbar = p.ScrollbarThumbHover.Alpha(0.5)
+	t.Focus = p.Primary.Alpha(0.75)
+	t.Scrollbar = p.ScrollbarThumbHover.Alpha(0.65)
 	t.Radius = p.Radius
 	// Kit: body text 14 (text_sm on a 16px rem).
 	t.FontSize = 14
 	switch {
 	case p.Dark && p.Variant == nil:
-		t.Inverse, t.InverseText = tooltip, white
+		t.Inverse, t.InverseText = p.Tokens.BgSpotlight, p.Tokens.Text
 	case p.Dark:
 		t.Inverse, t.InverseText = p.Popover.Over(p.Background), p.PopoverForeground
 	}
 	return &t
+}
+
+// BodyInk is tier 1 of the three-tier text grayscale: primary body prose and
+// item titles.
+func (p *Palette) BodyInk() ui.Color {
+	if p == nil {
+		return ui.Color{}
+	}
+	return p.Foreground
+}
+
+// HeadingInk is tier 2 of the three-tier text grayscale: section and group
+// titles (e.g. sidebar groups, card headings, and panel sections).
+func (p *Palette) HeadingInk() ui.Color {
+	if p == nil {
+		return ui.Color{}
+	}
+	if p.Variant == nil {
+		return p.Tokens.TextSecondary
+	}
+	if p.Dark {
+		return p.MutedForeground.Alpha(0.85)
+	}
+	return p.MutedForeground.Alpha(0.92)
+}
+
+// SecondaryInk is tier 3 of the three-tier text grayscale: quiet metadata,
+// subtitles, captions, and timestamps.
+func (p *Palette) SecondaryInk() ui.Color {
+	if p == nil {
+		return ui.Color{}
+	}
+	if p.Variant == nil {
+		return p.Tokens.TextTertiary
+	}
+	if p.Dark {
+		return p.MutedForeground.Alpha(0.74)
+	}
+	return p.MutedForeground.Alpha(0.72)
+}
+
+// LinkInk returns a unified, readable foreground ink for links, entity mentions,
+// and inline reference highlights. In dark mode it lifts Link toward Foreground
+// (~38% lighter/whiter) for crisp contrast; in light mode it keeps Link crisp.
+func (p *Palette) LinkInk() ui.Color {
+	if p == nil {
+		return ui.Color{}
+	}
+	if p.Dark {
+		return p.Link.Mix(p.Foreground, 0.38)
+	}
+	return p.Link
 }
 
 // ContentWidth is the transcript's and the composer's maximum width.

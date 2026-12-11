@@ -5,6 +5,7 @@
 package conversation
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -12,9 +13,9 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 // Layout metrics.
@@ -37,6 +38,8 @@ type State struct {
 	lists         map[string]*transcriptList
 	boundLists    []*transcriptList
 	open          map[string]bool    // the disclosures open
+	revealOpen    string             // disclosure opened on the last click, to scroll into view
+	revealWaiting bool               // true while revealOpen awaits an async detail load
 	work          map[string]bool    // work regions the user opened or closed
 	built         map[string]bool    // lists built once, so laid out
 	presses       map[string]*press  // the pointer's button over each conversation's transcript
@@ -83,10 +86,32 @@ type State struct {
 	Embed func(session, dest, label string, image bool) (Embed, bool)
 	// SessionLink reports a link that opens a session: it carries the
 	// agent's icon.
-	SessionLink func(link string) bool
-	result      *Block            // the search result open over the window
-	resultOf    string            // the conversation it is of
-	resultMD    *markdown.Options // its answer's Markdown
+	SessionLink    func(link string) bool
+	result         *Block            // the search result open over the window
+	resultOf       string            // the conversation it is of
+	resultMD       *markdown.Options // its answer's Markdown
+	MarkdownBlocks map[string]func(c *ui.Context, session, code string) bool
+	toolDetails    map[string]*disclosureDetail
+	copyCancel     context.CancelFunc
+}
+
+func (s *State) setOpen(_ string, key string, open bool) {
+	if open {
+		if s.open == nil {
+			s.open = map[string]bool{}
+		}
+		s.open[key] = true
+		return
+	}
+	delete(s.open, key)
+}
+
+func (s *State) toggle(key string) {
+	if s.open[key] {
+		s.setOpen(s.renderSession, key, false)
+	} else {
+		s.setOpen(s.renderSession, key, true)
+	}
 }
 
 // External reports whether the click being handled opens its target with
@@ -214,6 +239,7 @@ func Docked(c *ui.Context, s *State, id string, turns []Turn, sess *Session, act
 	previousSession, previousIcon := s.renderSession, s.md.LinkIcon
 	s.renderSession = id
 	defer func() { s.renderSession, s.md.LinkIcon = previousSession, previousIcon }()
+	s.renderSession = id
 	s.messageTheme(c)
 	s.md.ShareSelection = true
 	s.bindVisuals()
@@ -411,7 +437,7 @@ func (s *State) user(c *ui.Context, session string, t *Turn, q string, current i
 	over := col.Hovered()
 	local := t.InputSpeaker.localInput()
 	col.Children(func() {
-		participant(c, t.InputSpeaker, local)
+		participant(c, t.InputSpeaker, local, false)
 		if t.Editing != nil && t.editableInput() {
 			s.editor(c, session, t, actions)
 		} else if t.User != "" {
@@ -506,6 +532,30 @@ func bubble(c *ui.Context, b ui.Element) ui.Element {
 	return b
 }
 
+const streamPreviewInterval = 80 * time.Millisecond
+
+type streamPreview struct {
+	shown string
+	next  time.Time
+}
+
+func streamSource(c *ui.Context, row ui.Element, src string, streaming bool) string {
+	p := ui.Local(row, "stream-preview", func() streamPreview { return streamPreview{} })
+	if !streaming || len(src) < 1024 {
+		*p = streamPreview{}
+		return src
+	}
+	if src != p.shown {
+		now := c.Now()
+		if now.Before(p.next) && strings.HasPrefix(src, p.shown) {
+			c.After(p.next.Sub(now))
+			return p.shown
+		}
+		p.shown, p.next = src, now.Add(streamPreviewInterval)
+	}
+	return src
+}
+
 // messageTheme scales the caller-owned Markdown theme without changing Kit's
 // shared theme. MyGo invalidates retained text geometry when this value changes.
 func (s *State) messageTheme(c *ui.Context) {
@@ -581,7 +631,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 	col := ui.Column(c.Key("reply")).Gap(gap)
 	over := col.Hovered()
 	col.Children(func() {
-		participant(c, r.Speaker, false)
+		participant(c, r.Speaker, false, live)
 		// The header: the status, its time, and the work region's trigger.
 		if latest || from > 0 {
 			ui.Column(c).Gap(8).Children(func() {
@@ -669,20 +719,28 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 	for i, b := range blocks {
 		key := fmt.Sprintf("%s-%d", turn, i)
 		last := i == len(blocks)-1
-		row := ui.Column(c.Key(key))
+		row := ui.Column(c.Key(key)).Transition(blockEnter)
 		row.Children(func() {
 			switch b.Kind {
 			case TextBlock:
-				s.span(s.replyMarkdown(c, row, b, continuing && last), 0, 0, 0)
+				streaming := continuing && last && phase == Generating
+				text := streamSource(c, row, b.Text, streaming)
+				nb := b
+				nb.Text = text
+				s.span(s.replyMarkdown(c, row, nb, streaming), 0, 0, 0)
 			case ReasoningBlock:
-				head := Call{Label: i18n.T(c, "turn_reasoning"), Icon: "bot", Running: continuing && last}
+				head := Call{Label: i18n.T(c, "turn_reasoning"), Icon: "bot", Running: continuing && last && phase == Thinking}
 				s.disclosure(c, "reasoning-"+key, func(hovered, open bool, sw *kit.Sweep) { summary(c, head, hovered, true, open, sw) }, 4, 8, func() {
-					ui.Scroll(c).MaxHeight(160).Children(func() {
-						ui.Text(c, b.Text).FontSize(size).LineHeight(22.0 / 14).TextColor(p.MutedForeground)
+					scrollBox := ui.Scroll(c.Key("reasoning-scroll")).MaxHeight(160)
+					st := ui.Local(scrollBox, "scroll", func() *ui.ScrollState { return &ui.ScrollState{} })
+					scrollBox.TrackScroll(*st)
+					kit.ScrollFadeMask(scrollBox, (*st).Y, (*st).MaxY, 120, 0.12)
+					scrollBox.Children(func() {
+						ui.Text(c, b.Text).FontSize(size - 1).LineHeight(1.55).TextColor(p.MutedForeground)
 					})
 				})
 			case ToolsBlock:
-				s.tools(c, b.Calls)
+				s.toolsShimmer(c, b.Calls, continuing)
 			case QuestionBlock:
 				s.question(c, b.Question)
 			case ChildrenBlock:

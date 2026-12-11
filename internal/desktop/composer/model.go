@@ -13,6 +13,19 @@ import (
 // from the backend's data. The composer reads it and changes none of it;
 // the user's choices go to State and the backend through Actions.
 type Context struct {
+	TopSlot, AboveSlot func(*ui.Context)
+	// Notice, when set with non-empty Text, renders a status tray stacked onto
+	// the top edge of the input surface using the queue tray's tucked layout.
+	Notice *TrayNotice
+	// MaxWidth overrides Width for narrow or docked layouts when positive.
+	MaxWidth float32
+	// EditorMinHeight, when positive, raises the draft editor's minimum height.
+	EditorMinHeight float32
+	// Placeholder overrides the default localized composer input placeholder
+	// when non-empty. The accessible label stays localized as "composer".
+	Placeholder string
+	// EnterQueuesWhenRunning swaps Enter and Tab while a reply is running.
+	EnterQueuesWhenRunning bool
 	// AttachMenu, when set, turns the "+" attach button into a host-built popup
 	// menu. pickLocal invokes the native file picker when available (nil if not).
 	AttachMenu func(c *ui.Context, m *kit.Menu, pickLocal func())
@@ -95,6 +108,15 @@ type Context struct {
 	// Outgoing is the message being sent to the queue, shown as a disabled
 	// row until the Node lists it; nil for none.
 	Outgoing *Queued
+}
+
+// TrayNotice describes a status strip stacked directly onto the top edge of
+// the composer surface, sharing the queue tray's tucked geometry.
+type TrayNotice struct {
+	Text        string
+	ActionLabel string
+	OnAction    func()
+	Warning     bool
 }
 
 // PluginMode is a package's conversation mode (live/mode.rs PluginMode).
@@ -224,6 +246,8 @@ type Queued struct {
 	// Marker names a turn a package continues by itself: an automatic row
 	// as a notice is, with the package's label for its text.
 	Marker *Text
+	// Summary is an optional muted single-line preview shown beside Marker.
+	Summary string
 	// Guided is guidance pending (Pending.guidance): the running turn
 	// takes it at its next model boundary unless it is withdrawn.
 	Guided bool
@@ -339,6 +363,8 @@ type Attachment struct {
 	// Image is a picture's thumbnail, nil for other files or until it
 	// decodes.
 	Image ui.ImageSource
+	// ImageRevision identifies the original when Image is scaled down.
+	ImageRevision string
 	// Path is where a dropped or chosen file is; Data a pasted picture's
 	// PNG bytes.
 	Path     string

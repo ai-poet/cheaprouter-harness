@@ -32,6 +32,7 @@ func roleAvatarTile(c *ui.Context, name, avatar string) {
 // team's pictures. draw draws an avatar, or the default for ""; known reports
 // whether an identifier has a picture of this kind.
 type avatarKind struct {
+	owner   string
 	draw    func(c *ui.Context, avatar string, size float32) ui.Element
 	known   func(avatar string) bool
 	gallery []string
@@ -39,7 +40,7 @@ type avatarKind struct {
 
 // roleAvatars chooses a role's face (kit.RoleAvatar).
 func roleAvatars(id string) avatarKind {
-	return avatarKind{known: func(avatar string) bool { return protocol.ValidBotAvatar(avatar) || icons.Avatar(avatar) != nil },
+	return avatarKind{owner: id, known: func(avatar string) bool { return kit.ValidBotAvatar(avatar) || icons.Avatar(avatar) != nil },
 		draw: func(c *ui.Context, avatar string, size float32) ui.Element {
 			return kit.RoleAvatar(c, id, avatar, size)
 		}}
@@ -47,7 +48,7 @@ func roleAvatars(id string) avatarKind {
 
 // teamAvatars chooses a team's picture (kit.TeamAvatar).
 func teamAvatars(id string) avatarKind {
-	return avatarKind{known: func(avatar string) bool { return icons.TeamAvatar(avatar) != nil },
+	return avatarKind{owner: id, known: func(avatar string) bool { return icons.TeamAvatar(avatar) != nil },
 		draw: func(c *ui.Context, avatar string, size float32) ui.Element {
 			return kit.TeamAvatar(c, id, avatar, size)
 		}}
@@ -106,6 +107,19 @@ const avatarTrigger = 48
 // kind to choose from. Choosing one sets *avatar, the draft's, and closes
 // the popover; the editor's Save stores it with the rest.
 func avatarField(c *ui.Context, kind avatarKind, avatar *string, disabled bool) {
+	if len(kind.gallery) > 0 {
+		label := i18n.T(c, "role_avatar")
+		kit.Field(c, "avatar", label, "", func() {
+			kit.BotAvatarPicker(c, "bot-picker", avatar, kit.BotAvatarPickerProps{
+				Label:    label,
+				None:     i18n.T(c, "role_avatar_none"),
+				Shuffle:  i18n.T(c, "role_avatar_shuffle"),
+				Default:  kit.BotAvatarFor(kind.owner),
+				Disabled: disabled,
+			})
+		})
+		return
+	}
 	p := theme.Of(c)
 	label := i18n.T(c, "role_avatar")
 	radius := float32(avatarTrigger / 4)

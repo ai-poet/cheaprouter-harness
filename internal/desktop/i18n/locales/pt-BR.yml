@@ -2906,3 +2906,51 @@ computer_panel_unavailable_title: Espelhamento indisponível
 computer_panel_waiting_desc: Selecione uma janela acima ou inicie uma tarefa de desktop
 computer_panel_waiting_title: Aguardando janela
 resource_computer: Computador
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday
+message_collapse: Recolher
+message_expand: Expandir
+meter_avg_tps: Avg TPS
+meter_avg_ttft: Avg TTFT
+meter_avg_turns: Avg turns
+meter_compact_at: Compacts at %{value}
+meter_first_output: First output
+meter_model: Model
+meter_recent_tps: Recent TPS
+meter_recent_ttft: Recent TTFT
+meter_recent_turns: Recent turns
+meter_total_turns: Total turns
+meter_used_percent: '%{value} used'
+tool_meta_hits: '%{count} matches'
+tool_meta_lines: '%{count} lines'
+tool_summary_command: 'Commands run: %{count}'
+tool_summary_explored: Explored
+tool_summary_exploring: Exploring
+tool_summary_list: 'Folders listed: %{count}'
+tool_summary_other: '%{label} ×%{count}'
+tool_summary_read: 'Read files: %{count}'
+tool_summary_search: 'Searches: %{count}'
+tool_summary_separator: ', '
+tool_summary_worked: Worked
+tool_summary_working: Working
+composer_edit_bot: Edit Bot
+composer_edit_group: Edit group
+composer_manage_models: Open model settings
+composer_no_model: No models
+composer_notice_no_model: No models configured. Add and enable a model provider first.
+composer_notice_select_model: No model selected. Choose an available model before sending.
+composer_rail_bots: Bots
+composer_rail_groups: Groups
+composer_workspace_no_project: No project
+reference_one_recipient: Only one recipient per message. Remove the selected recipient first.
+settings_pane_commands: Conversation and view
+shortcut_edit: Editar atalho
+shortcut_pane_enlarge: Enlarge conversation
+shortcut_pane_split: New conversation beside
+shortcut_pane_tab: New conversation tab
+shortcut_reserved: CheapRouter now uses this key. Choose another
+shortcut_zoom_in: Zoom in
+shortcut_zoom_out: Zoom out
+shortcut_zoom_reset: Actual size

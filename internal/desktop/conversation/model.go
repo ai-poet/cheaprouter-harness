@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -64,6 +65,8 @@ type Turn struct {
 	Segments []Segment
 	// InputOnly is local input whose admission has not yet been observed.
 	InputOnly bool
+	// Arriving is a message the user just sent, shown before the Node has it.
+	Arriving bool
 	// Compaction makes the turn a context compaction: a marker row, its summary
 	// or failure, and no reply frame.
 	Compaction *Compaction
@@ -172,6 +175,7 @@ const (
 	VisualBlock                      // Visual: a chart or diagram the model drew
 	CompactionBlock                  // Text: an automatic handoff's disclosed summary
 	LimitBlock                       // the answer ended at the model's output limit
+	ScreenWaitBlock                  // Text identifies the turn using the executor screen
 )
 
 // Block is one part of a reply.
@@ -384,9 +388,18 @@ type Call struct {
 	// or, with a State, a denied, interrupted or unexecuted
 	// call (warning color).
 	Failed, Warning, Pending, Running bool
+	// AwaitingModel marks a call of the latest returned batch while the run
+	// waits for the model's next output.
+	AwaitingModel bool
 	// Standalone calls never group; Terminal ones (ask_user, plan review)
 	// are interactions rather than work.
 	Standalone, Terminal bool
+	// Lines is how many lines a call's output holds and Hits how many results
+	// a search found, when known.
+	Lines, Hits    uint64
+	DetailRevision string
+	steady         bool
+	count          int
 	// Output is what expanding the row shows; nil rows have no caret.
 	Output *Output
 	// Background is the command the call sent to the background; nil for a
@@ -441,6 +454,8 @@ type Output struct {
 	// Images are the pictures the tool returned, as thumbnails that open the
 	// image viewer.
 	Images []Image
+	// Copy returns the raw payload when the output offers a copy action.
+	Copy func(context.Context) string
 }
 
 // Diff is a file change preview.
@@ -514,6 +529,11 @@ const (
 	ChildStopping
 	ChildContinued
 )
+
+// Finished reports a subagent execution that reached a terminal state.
+func (s ChildStatus) Finished() bool {
+	return s == ChildCompleted || s == ChildFailed || s == ChildInterrupted || s == ChildCancelled
+}
 
 // Child is one delegated execution. ID opens the session; Turn identifies
 // this execution's transcript row even if the session is reused.
