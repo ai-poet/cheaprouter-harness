@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
@@ -100,5 +101,64 @@ func TestMarketBotInstallCard(t *testing.T) {
 	tt.Frame()
 	if !findButton(t, tt, en("market_installed")).Disabled {
 		t.Fatal("installed Bot can be installed again")
+	}
+}
+
+func TestMarketDynamicCategoriesForBotsAndPlugins(t *testing.T) {
+	// Bots: custom categories extracted directly from list, absent legacy categories hidden.
+	mb := &Model{
+		Live:       true,
+		MarketKind: MarketKindBots,
+		MarketBots: []MarketBot{
+			{BotCatalogEntry: protocol.BotCatalogEntry{ID: "copy-bot", Version: "1.0.0", Category: "writing", Name: "Copy Bot", Description: "Writes articles."}, CategoryLabel: "写作", Action: "market_install"},
+			{BotCatalogEntry: protocol.BotCatalogEntry{ID: "office-bot", Version: "1.0.0", Category: "office", Name: "Office Bot", Description: "Slides and sheets."}, Action: "market_install"},
+		},
+	}
+	sb := &State{Model: mb}
+	tb := ui.NewTester(func(c *ui.Context) {
+		theme.Apply(c, "", theme.Light)
+		MarketPage(c, sb)
+	}, 960, 720)
+	tb.SetLocale("zh-CN")
+	tb.Frame()
+
+	if !tb.HasText("写作") || !tb.HasText("Office") {
+		t.Fatalf("expected dynamically extracted bot categories, got: %q", tb.Texts())
+	}
+	if tb.HasText(i18n.In("zh-CN", "market_category_automation")) {
+		t.Fatalf("unexpected hardcoded absent bot category shown: %q", tb.Texts())
+	}
+	clickButton(t, tb, "写作")
+	if !tb.HasText("Copy Bot") || tb.HasText("Office Bot") {
+		t.Fatalf("custom bot category filter failed: %q", tb.Texts())
+	}
+
+	// Plugins: custom categories extracted directly from list, absent legacy categories hidden.
+	mp := &Model{
+		Live:       true,
+		MarketKind: 0,
+		MarketLoad: preview.Fetch{Loaded: true},
+		MarketPlugins: []preview.Package{
+			{ID: "writer-kit", Name: "Writer Kit", Description: "Writing tools", Category: "market_category_writing", CategoryLabel: "写作", Source: "market_details_source_official", Installable: true},
+			{ID: "growth-kit", Name: "Growth Kit", Description: "Marketing tools", Category: "market_category_marketing", Source: "market_details_source_official", Installable: true},
+		},
+	}
+	sp := &State{Model: mp}
+	tp := ui.NewTester(func(c *ui.Context) {
+		theme.Apply(c, "", theme.Light)
+		MarketPage(c, sp)
+	}, 960, 720)
+	tp.SetLocale("en")
+	tp.Frame()
+
+	if !tp.HasText("写作") || !tp.HasText("Marketing") {
+		t.Fatalf("expected dynamically extracted plugin categories, got: %q", tp.Texts())
+	}
+	if tp.HasText(i18n.In("en", "market_category_entertainment")) {
+		t.Fatalf("unexpected hardcoded absent plugin category shown: %q", tp.Texts())
+	}
+	clickButton(t, tp, "Marketing")
+	if !tp.HasText("Growth Kit") || tp.HasText("Writer Kit") {
+		t.Fatalf("custom plugin category filter failed: %q", tp.Texts())
 	}
 }

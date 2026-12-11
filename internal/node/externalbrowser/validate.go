@@ -13,9 +13,13 @@ import (
 )
 
 const (
-	argumentBytes = 64 * 1024
-	resultBytes   = 48 * 1024
-	resultEntries = 128
+	argumentBytes           = 64 * 1024
+	resultBytes             = 48 * 1024
+	resultEntries           = 128
+	snapshotDefaultElements = 100
+	snapshotMaxElements     = 120
+	snapshotMaxTextChars    = 12000
+	snapshotMaxTextNodes    = 15000
 )
 
 // Validate checks the arguments every action shares and returns them decoded.
@@ -38,6 +42,19 @@ func Validate(action protocol.ExternalBrowserAction, arguments json.RawMessage) 
 		}
 		if _, err := waitDuration(seconds); err != nil {
 			return nil, err
+		}
+	}
+	if action == protocol.ExternalBrowserActionSnapshot {
+		if viewportOnly, present := values["viewport_only"]; present {
+			if _, ok := viewportOnly.(bool); !ok {
+				return invalid("browser snapshot viewport_only must be a boolean")
+			}
+		}
+		if rawMax, present := values["max_elements"]; present {
+			limit, ok := rawMax.(float64)
+			if !ok || math.IsNaN(limit) || math.IsInf(limit, 0) || limit < 1 || limit != math.Trunc(limit) || limit > 1<<53 {
+				return invalid("browser snapshot max_elements must be a positive integer")
+			}
 		}
 	}
 	if text, ok := values["url"].(string); ok {

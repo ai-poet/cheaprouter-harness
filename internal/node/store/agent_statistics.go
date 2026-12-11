@@ -174,6 +174,11 @@ func agentStatisticsBudget(ctx context.Context, db *sql.Conn, session protocol.S
 		if session.Profile != nil {
 			selected = &session.Profile.Provider
 		} else {
+			if session.Config.Model == "" && isDefaultTeamDirectory(session.Association) {
+				if roleModel, roleErr := defaultGroupRoleModel(ctx, db); roleErr == nil && roleModel != nil {
+					session.Config.Provider, session.Config.Model = roleModel.Provider, roleModel.Model
+				}
+			}
 			saved, e := readProviderConfiguration(ctx, db, session.Config.Provider)
 			if e != nil {
 				return nil, e

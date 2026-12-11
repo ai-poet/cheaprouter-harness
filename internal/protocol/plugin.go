@@ -4,6 +4,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"strings"
 )
 
 type PluginUploadSpec struct {
@@ -134,19 +135,31 @@ const (
 	PluginCategoryEntertainment PluginCategory = "entertainment"
 )
 
+func validMarketCategory(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || len(trimmed) > 64 || trimmed != value {
+		return false
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func (value PluginCategory) MarshalJSON() ([]byte, error) { return marshalEnum(value) }
 func (value *PluginCategory) UnmarshalJSON(data []byte) error {
 	var decoded string
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
-	switch PluginCategory(decoded) {
-	case PluginCategoryDevelopment, PluginCategoryDocuments, PluginCategoryData, PluginCategoryAutomation, PluginCategoryEntertainment:
-		*value = PluginCategory(decoded)
-		return nil
-	default:
+	trimmed := strings.TrimSpace(decoded)
+	if !validMarketCategory(trimmed) {
 		return unknownEnum(data, value, decoded)
 	}
+	*value = PluginCategory(trimmed)
+	return nil
 }
 func (value PluginCategory) MarshalText() ([]byte, error) {
 	if _, err := value.MarshalJSON(); err != nil {
@@ -205,6 +218,7 @@ type PluginExtension struct {
 	ApiVersion          string                             `json:"api_version"`
 	Permissions         []PermissionsContribution          `json:"permissions,omitempty"`
 	Connectors          []PluginConnectorDeclaration       `json:"connectors,omitempty"`
+	MarketSources       []PluginMarketSourceDeclaration    `json:"market_sources,omitempty"`
 	Category            *PluginCategory                    `json:"category,omitempty"`
 	Tint                *PluginTint                        `json:"tint,omitempty"`
 	Instructions        *string                            `json:"instructions,omitempty"`

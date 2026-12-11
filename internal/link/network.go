@@ -44,6 +44,9 @@ type EndpointOptions struct {
 	Peers           PeerStore
 	SoftwareVersion string
 	Name            string
+	// SmartApproval advertises opt-in Smart approval support during peer
+	// inspection. Defaults to false.
+	SmartApproval bool
 	// Paired runs after an outbound invitation has been accepted and saved.
 	Paired func(protocol.NodeID)
 }
@@ -57,6 +60,7 @@ type PeerInfo struct {
 	Latency         time.Duration
 	Zstd            bool
 	HasNode         *bool
+	SmartApproval   bool
 }
 
 func (info PeerInfo) Compatibility() error {
@@ -72,6 +76,7 @@ type Link struct {
 	store           PeerStore
 	controller      *controllerStore
 	softwareVersion string
+	smartApproval   bool
 	mu              sync.RWMutex
 	name            *string
 	trusted         map[protocol.NodeID]bool
@@ -165,7 +170,7 @@ func bindConfigured(ctx context.Context, options EndpointOptions, config iroh.Co
 	lifetime, cancel := context.WithCancel(ctx)
 	link := &Link{
 		nodeID: options.Identity.ID(), endpoint: endpoint, ctx: lifetime, cancel: cancel, handler: options.Handler,
-		store: options.Peers, softwareVersion: options.SoftwareVersion, paired: options.Paired,
+		store: options.Peers, softwareVersion: options.SoftwareVersion, smartApproval: options.SmartApproval, paired: options.Paired,
 		trusted: map[protocol.NodeID]bool{}, directions: map[protocol.NodeID]PeerDirection{}, addresses: map[protocol.NodeID]EndpointAddress{},
 		outgoing: map[protocol.NodeID]*outgoingSlot{}, incoming: map[*iroh.Connection]protocol.NodeID{},
 		work: make(chan func(), maxTasks), now: time.Now, timeout: context.WithTimeout,
@@ -200,11 +205,15 @@ func bindConfigured(ctx context.Context, options EndpointOptions, config iroh.Co
 }
 
 func OpenController(ctx context.Context, path string, scope NetworkScope) (*Link, error) {
+	return OpenControllerWithVersion(ctx, path, scope, "")
+}
+
+func OpenControllerWithVersion(ctx context.Context, path string, scope NetworkScope, version string) (*Link, error) {
 	identity, store, err := openControllerStore(path)
 	if err != nil {
 		return nil, err
 	}
-	link, err := Bind(ctx, EndpointOptions{Identity: identity, Scope: scope, Peers: store})
+	link, err := Bind(ctx, EndpointOptions{Identity: identity, Scope: scope, Peers: store, SoftwareVersion: version})
 	if err != nil {
 		_ = store.Close()
 		return nil, err
@@ -557,7 +566,7 @@ func (link *Link) endpointReply() wire.Endpoint {
 	return wire.Endpoint{
 		SoftwareVersion: &link.softwareVersion, Protocol: &version, Zstd: true,
 		Execution: link.handler != nil, Name: name, Platform: platform,
-		HasNode: &hasNode,
+		HasNode: &hasNode, SmartApproval: link.smartApproval,
 	}
 }
 

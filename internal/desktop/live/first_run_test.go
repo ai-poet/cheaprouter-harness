@@ -519,12 +519,16 @@ func firstRunChinese(t *testing.T, r *Runtime, tester *ui.Tester, view func() *u
 		settle()
 	}
 	zh := func(key string) string { return i18n.In("zh-CN", key) }
-	// english are the catalog's English texts that have a Chinese one.
+	// english are the catalog's English texts that have a Chinese one and are
+	// not themselves a valid Chinese translation of another key (e.g. settings_bots = "Bot").
 	english := map[string]string{}
 	for _, key := range i18n.Keys("en") {
 		if en := i18n.In("en", key); en != zh(key) {
 			english[en] = key
 		}
+	}
+	for _, key := range i18n.Keys("en") {
+		delete(english, zh(key))
 	}
 	// translated fails for a text on screen the catalog has in Chinese, and
 	// with known for a Latin-only text that is not one of those names.

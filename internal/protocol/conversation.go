@@ -44,6 +44,7 @@ func (value *ConversationExecution) UnmarshalText(data []byte) error {
 
 type ConversationInput struct {
 	Text        string                  `json:"text"`
+	Context     string                  `json:"context,omitempty"`
 	Attachments []AttachmentID          `json:"attachments"`
 	References  []ConversationReference `json:"references,omitempty"`
 }
@@ -427,6 +428,7 @@ type ConversationRun struct {
 	Joined       *TurnID                        `json:"joined,omitempty"`
 	Notice       bool                           `json:"notice"`
 	Module       string                         `json:"module,omitempty"`
+	TurnOrigin   *TurnOrigin                    `json:"turn_origin,omitempty"`
 	Speaker      *ConversationSpeaker           `json:"speaker,omitempty"`
 	InputSpeaker *ConversationSpeaker           `json:"input_speaker,omitempty"`
 	Silent       bool                           `json:"silent,omitempty"`

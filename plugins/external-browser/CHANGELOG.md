@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.6
+
+- Add read-only `browser_snapshot` tool returning structured visible text and interactive elements without mutating the page DOM
+
 ## 0.1.5
 
 - Describe the upload path as worktree-relative; absolute paths were never accepted

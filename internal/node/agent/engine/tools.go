@@ -16,6 +16,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/operations"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/prompt"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
@@ -219,7 +220,7 @@ func (r *Runtime) captureTools(x *execution) error {
 			x.tools = slices.DeleteFunc(x.tools, func(tool Tool) bool {
 				// Private Bot tools are captured from this child's own role,
 				// never from the parent that requested its retry.
-				if tool.Binding == nil && isBotMemoryTool(tool.Definition.Name) {
+				if tool.Binding == nil && (isBotMemoryTool(tool.Definition.Name) || isBotSkillToolName(tool.Definition.Name)) {
 					return false
 				}
 				want, ok := allowed[tool.Definition.Name]
@@ -317,7 +318,7 @@ func (r *Runtime) deferTools(x *execution) error {
 			selected = mode.Package.Name
 		}
 	}
-	role := selectedRole(x.inv.Message) != nil
+	role := len(selectedRoles(x.inv.Message)) > 0
 	for index := range x.tools {
 		tool := &x.tools[index]
 		switch {
@@ -334,7 +335,34 @@ func (r *Runtime) deferTools(x *execution) error {
 			tool.Deferred = !(tool.Binding.Owner.Name == selected || visibleTool(*tool) || !tool.Deferred && !child)
 		}
 	}
+	explicitRole := x.actingBot() != nil && x.actingBot().Tools != nil
+	if !explicitRole && x.contextLimit > 0 && x.contextLimit <= smallToolSurfaceContextLimit {
+		for index := range x.tools {
+			tool := &x.tools[index]
+			if !smallContextCoreTool(*tool) {
+				tool.Deferred = true
+			}
+		}
+	}
 	return nil
+}
+
+const smallToolSurfaceContextLimit uint32 = 16_384
+
+// smallContextCoreTool keeps essential interactive tools eager on small context
+// windows (<= 16K) while deferring heavy file/command/subagent schemas to
+// tool_search so Turn 1 stays comfortably inside tight model budgets.
+func smallContextCoreTool(tool Tool) bool {
+	if tool.Definition.Name == "read_tool_output" || tool.Definition.Name == "ask_user" {
+		return true
+	}
+	if tool.Binding != nil && tool.Binding.Operation != nil {
+		switch *tool.Binding.Operation {
+		case protocol.ToolOperationProgress:
+			return true
+		}
+	}
+	return false
 }
 
 // declaredOperations lists the operations a package tool declares: its bound
@@ -666,6 +694,16 @@ func (r *Runtime) runTools(x *execution, state store.AgentState, calls []canonic
 		}
 		start = end
 	}
+	allPlanUpdates := true
+	for _, call := range calls {
+		if call.Name != "update_plan" && call.Name != operations.Alias("progress", "update_plan") {
+			allPlanUpdates = false
+			break
+		}
+	}
+	if x.ctx.Err() == nil && batchErr == nil && len(calls) > 0 && !allPlanUpdates {
+		trackExploreStreak(x, calls)
+	}
 	blocks := make([]canonical.Block, 0, len(calls))
 	var contextDelta canonical.Context
 	for i, call := range calls {
@@ -884,4 +922,108 @@ func returnedToolFailure(result ToolResult) protocol.ToolFailure {
 		return *result.ReturnedFailure
 	}
 	return protocol.ToolFailure{Origin: protocol.ToolFailureOriginTool}
+}
+
+const (
+	exploreEditWarnAt          = 5
+	exploreEditRepeatEvery     = 3
+	exploreReadOnlyWarnAt      = 8
+	exploreReadOnlyRepeatEvery = 4
+)
+
+func toolHasOperation(tool *Tool, ops ...protocol.ToolOperation) bool {
+	if tool == nil {
+		return false
+	}
+	if tool.Binding != nil && tool.Binding.Operation != nil && slices.Contains(ops, *tool.Binding.Operation) {
+		return true
+	}
+	for _, op := range tool.Flow {
+		if slices.Contains(ops, op) {
+			return true
+		}
+	}
+	return false
+}
+
+func isExplorationCall(tools []Tool, call canonical.ToolRequest) (exploration bool, isRead bool) {
+	if tool := findTool(tools, call.Name); tool != nil {
+		if toolHasOperation(tool, protocol.ToolOperationReadFile, protocol.ToolOperationReadFileLines) {
+			return true, true
+		}
+		if toolHasOperation(tool, protocol.ToolOperationListDirectory, protocol.ToolOperationFindFiles, protocol.ToolOperationSearchFiles) {
+			return true, false
+		}
+	}
+	switch call.Name {
+	case "read_file", "read_tool_output", "read_session", "read_skill_resource":
+		return true, true
+	case "list_directory", "find_files", "search_files", "list_sessions", "list_subagents", "tool_search", "load_skill":
+		return true, false
+	case "call_tool":
+		var payload struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(call.Arguments, &payload) == nil {
+			switch payload.Name {
+			case "read_session", "read_file":
+				return true, true
+			case "list_sessions", "search_files", "list_directory", "find_files":
+				return true, false
+			}
+		}
+	}
+	return false, false
+}
+
+// trackExploreStreak counts consecutive purely read-only exploration batches so
+// inference can nudge long read/search streaks into editing or synthesizing.
+func trackExploreStreak(x *execution, calls []canonical.ToolRequest) {
+	if len(calls) == 0 {
+		return
+	}
+	reads := 0
+	for _, call := range calls {
+		exploration, isRead := isExplorationCall(x.tools, call)
+		if !exploration {
+			x.exploreStreak = 0
+			x.exploreReads = 0
+			return
+		}
+		if isRead {
+			reads++
+		}
+	}
+	x.exploreStreak++
+	x.exploreReads += reads
+}
+
+func exploreNudge(x *execution, mode protocol.WorkMode) string {
+	if x.exploreStreak == 0 {
+		return ""
+	}
+	canEdit := mode != protocol.WorkModePlan && slices.ContainsFunc(x.tools, func(t Tool) bool {
+		if t.ReadOnly {
+			return false
+		}
+		if toolHasOperation(&t, protocol.ToolOperationWriteFile, protocol.ToolOperationEditFile, protocol.ToolOperationApplyChanges) {
+			return true
+		}
+		switch t.Definition.Name {
+		case "write_file", "edit_file", "apply_patch":
+			return true
+		}
+		return false
+	})
+	warnAt, repeatEvery := exploreReadOnlyWarnAt, exploreReadOnlyRepeatEvery
+	if canEdit {
+		warnAt, repeatEvery = exploreEditWarnAt, exploreEditRepeatEvery
+	}
+	if x.exploreStreak < warnAt || (x.exploreStreak-warnAt)%repeatEvery != 0 {
+		return ""
+	}
+	if canEdit {
+		return fmt.Sprintf("<runtime-guidance>Exploration check: you have spent %d consecutive steps reading or searching (%d reads). If you already have enough evidence, start implementing on this step (or answer concisely if this is a read-only task) instead of broadening exploration.</runtime-guidance>", x.exploreStreak, x.exploreReads)
+	}
+	return fmt.Sprintf("<runtime-guidance>Exploration check: you have spent %d consecutive steps reading or searching (%d reads). If you already have enough evidence, synthesize your findings and answer concisely now instead of broadening exploration.</runtime-guidance>", x.exploreStreak, x.exploreReads)
 }

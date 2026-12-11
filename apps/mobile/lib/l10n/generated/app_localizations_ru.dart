@@ -12,14 +12,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get guidanceWithdraw => 'Отозвать указание';
 
 
-
-
-
-
-
-
-
-
   @override
   String get welcomeTitle => 'Над чем бы ты хотела поработать сегодня?';
 
@@ -102,10 +94,17 @@ class AppLocalizationsRu extends AppLocalizations {
   String get conversationReconnectingHint => 'Ожидание ответа хоста';
 
   @override
-  String get conversationUnavailableHint => 'Не удалось загрузить сообщения';
+  String get connectionFailureNetwork => 'Сеть недоступна';
 
   @override
-  String get connectionDetails => 'Подробности';
+  String get connectionFailureHost => 'Хост не ответил вовремя';
+
+  @override
+  String get connectionFailureAuthentication =>
+      'Не удалось подтвердить подлинность хоста';
+
+  @override
+  String get connectionFailureUnknown => 'Не удалось определить причину сбоя';
 
   @override
   String get conversationFailed => 'Операция не удалась; повторите попытку';
@@ -167,11 +166,11 @@ class AppLocalizationsRu extends AppLocalizations {
   String get conversationWaiting => 'Ожидается подтверждение';
 
   @override
-  String get conversationWaitingChild => 'Ожидание субагента';
+  String get conversationWaitingChild => 'Ожидание бота';
 
   @override
   String conversationWaitingChildren(String count) {
-    return 'Ожидание субагентов: $count';
+    return 'Ожидание ботов: $count';
   }
 
   @override
@@ -661,15 +660,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get tool_handle_alert => 'Предупреждение об обработке страницы';
 
   @override
-  String get tool_database_catalog => 'Просмотр базы данных';
-
-  @override
-  String get tool_database_query => 'Запрос базы данных';
-
-  @override
-  String get tool_database_execute => 'Выполнить операцию с базой данных';
-
-  @override
   String get tool_search_memory => 'Память поиска';
 
   @override
@@ -697,7 +687,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get tool_update_goal => 'Цель обновления';
 
   @override
-  String get tool_spawn_agent => 'Субагент';
+  String get tool_spawn_agent => 'Бот';
 
   @override
   String get tool_browser_tabs => 'Вкладки браузера';
@@ -752,12 +742,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get tool_browser_screenshot => 'Захват страницы';
-
-  @override
-  String get tool_ssh_run => 'Выполнить команду SSH';
-
-  @override
-  String get tool_ssh_transfer => 'Перенести файл SSH';
 
   @override
   String get tool_list_worktrees => 'Список рабочих деревьев';
@@ -962,7 +946,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get chat => 'Чат';
 
   @override
-  String get hosts => 'Хосты';
+  String get hosts => 'Устройства';
 
   @override
   String get resources => 'Ресурсы';
@@ -1018,7 +1002,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get worktree => 'Рабочее дерево';
 
   @override
-  String get allHosts => 'Все хосты';
+  String get allHosts => 'Все устройства';
 
   @override
   String get all => 'Все';
@@ -1198,7 +1182,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get stoppedStatus => 'Остановлено';
 
   @override
-  String get pair => 'Подключить хост';
+  String get pair => 'Подключить компьютер по QR-коду';
 
   @override
   String get online => 'В сети';
@@ -1231,13 +1215,16 @@ class AppLocalizationsRu extends AppLocalizations {
   String get retry => 'Повторить';
 
   @override
-  String get pairTitle => 'Подключение хоста';
+  String get pairTitle => 'Подключить компьютер по QR-коду';
+
+  @override
+  String get pairInvalid => 'Отсканируйте QR-код подключения с компьютера.';
 
   @override
   String get pairCode => 'Парный код';
 
   @override
-  String get pairInvalid => 'Введите 6 цифр';
+  String get pairCodeInvalid => 'Введите 6 цифр';
 
   @override
   String get pairTicket => 'Тикет сопряжения';
@@ -1249,7 +1236,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get workspace => 'Рабочее пространство';
 
   @override
-  String get selectHost => 'Выберите хост';
+  String get selectHost => 'Выбрать устройство';
 
   @override
   String get confirm => 'Подтвердить';
@@ -1497,13 +1484,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get modelPicker => 'Выберите модель';
 
   @override
-  String get team => 'Команда';
+  String get team => 'Отряд';
 
   @override
   String get executionModel => 'Только модель';
 
   @override
-  String get teamDefault => 'Команда по умолчанию';
+  String get teamDefault => 'Отряд по умолчанию';
 
   @override
   String get teamLead => 'Ведущий';
@@ -1521,7 +1508,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get required => 'Опишете сначала свою задачу';
 
   @override
-  String get hostConnectPrompt => 'Подключение хоста';
+  String get hostConnectPrompt => 'Подключить компьютер';
 
   @override
   String get hostDisconnected => 'Хост не в сети';
@@ -1592,7 +1579,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get startupFailed => 'Не удалось запустить';
 
   @override
-  String get pairAction => 'Подключить';
+  String get pairAction => 'Сканировать QR-код';
 
   @override
   String get pairFailed => 'Подключение не удалось; повторите попытку';
@@ -1681,6 +1668,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get failureUnavailable => 'Хост не подключен';
+
+  @override
+  String get failureNotConfigured => 'Функция недоступна на этом хосте';
 
   @override
   String get failureBusy => 'Служба занята; повторите попытку позже';
@@ -2048,6 +2038,59 @@ class AppLocalizationsRu extends AppLocalizations {
   String get conversationStep => '1 шаг';
 
   @override
+  String get conversationExploring => 'Изучение';
+
+  @override
+  String get conversationExplored => 'Изучено';
+
+  @override
+  String get conversationWorking => 'Выполнение';
+
+  @override
+  String get conversationWorked => 'Выполнено';
+
+  @override
+  String conversationSummaryRead(String count) {
+    return 'Прочитано файлов: $count';
+  }
+
+  @override
+  String conversationSummarySearch(String count) {
+    return 'Поисков: $count';
+  }
+
+  @override
+  String conversationSummaryList(String count) {
+    return 'Просмотрено папок: $count';
+  }
+
+  @override
+  String conversationSummaryCommand(String count) {
+    return 'Выполнено команд: $count';
+  }
+
+  @override
+  String conversationSummaryOther(String label, String count) {
+    return '$label ×$count';
+  }
+
+  @override
+  String get conversationSummarySeparator => ', ';
+
+  @override
+  String conversationEarlierSteps(String count) {
+    return 'Показать ещё $count ранее';
+  }
+
+  @override
+  String contentShowAll(String count) {
+    return 'Показать все строки: $count';
+  }
+
+  @override
+  String get contentShowLess => 'Свернуть';
+
+  @override
   String get activityProgress => 'Прогресс';
 
   @override
@@ -2067,7 +2110,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String hostsConnected(String connected, String total) {
-    return 'Подключено хостов: $connected/$total';
+    return 'Подключено устройств: $connected/$total';
   }
 
   @override
@@ -2320,4 +2363,107 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get sessionAlerts => 'Уведомления чатов';
+
+  @override
+  String get groupChatNew => 'Новый групповой чат';
+
+  @override
+  String get groupChatEdit => 'Редактировать групповой чат';
+
+  @override
+  String get groupChatName => 'Название группы';
+
+  @override
+  String get groupChatDescription => 'Описание';
+
+  @override
+  String get groupChatInstructions => 'Инструкции группы';
+
+  @override
+  String get groupChatMembers => 'Участники';
+
+  @override
+  String get groupChatCoordinator => 'Координатор';
+
+  @override
+  String get groupChatCoordinatorRequired =>
+      'Выберите координатора перед сохранением';
+
+  @override
+  String get groupChatInheritBotModel => 'Наследовать настройку Bot';
+
+  @override
+  String get groupChatSave => 'Сохранить группу';
+
+  @override
+  String get pairHelp =>
+      'Откройте настройки устройств на компьютере и отсканируйте QR-код для телефона.';
+
+  @override
+  String get pairDemo => 'Открыть демо';
+
+  @override
+  String get pairWrongRole =>
+      'Этот код нужен для добавления исполнителя. Введите его на компьютере в разделе «Добавить исполнителя».';
+
+  @override
+  String get pairNetworkHint =>
+      'Проверьте разрешение «Беспроводные данные / Локальная сеть» в Настройках и выберите сервер ретрансляции на компьютере при сопряжении по сотовой сети.';
+
+  @override
+  String get pairCameraFailed =>
+      'Камера недоступна. Проверьте разрешения камеры.';
+
+  @override
+  String get desktopOffline => 'Компьютер не в сети';
+
+  @override
+  String get executorOffline => 'Исполнитель не в сети';
+
+  @override
+  String computerScreenWait(String owner) {
+    return 'Экран исполнителя занят сеансом «$owner». Ожидание в очереди.';
+  }
+
+  @override
+  String get roleName => 'Имя Bot';
+
+  @override
+  String get roleNameHint => 'напр., Ревьюер кода';
+
+  @override
+  String get roleDescription => 'Описание';
+
+  @override
+  String get roleDescriptionHint => 'На чём специализируется этот Bot';
+
+  @override
+  String get roleInstructions => 'Инструкции';
+
+  @override
+  String get roleInstructionsHint => 'Системный промпт и правила поведения';
+
+  @override
+  String get roleDefaultModel => 'Модель по умолчанию';
+
+  @override
+  String get roleInheritModel => 'Следовать модели по умолчанию';
+
+  @override
+  String get groupChatMembersAndLead => 'Участники и координатор';
+
+  @override
+  String groupChatSelectedCount(String count) {
+    return 'Выбрано: $count';
+  }
+
+  @override
+  String get groupChatSetLead => 'Назначить лидера';
+
+  @override
+  String get generalAssistant => 'Универсальный ассистент';
+
+  @override
+  String get generalAssistantWelcome =>
+      'Отправьте сообщение с задачей или упомяните через @ проект или группу';
 }

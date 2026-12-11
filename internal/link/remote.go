@@ -28,6 +28,23 @@ func (remote *Remote) Route() protocol.RouteKey {
 	return protocol.RouteKey{Entry: remote.address.ID, Target: remote.Target()}
 }
 
+// PeerSmartApproval reports whether the currently inspected remote peer
+// advertised Smart approval support. known is false before inspection.
+func (remote *Remote) PeerSmartApproval() (supported, known bool) {
+	remote.link.mu.RLock()
+	slot := remote.link.outgoing[remote.address.ID]
+	remote.link.mu.RUnlock()
+	if slot == nil {
+		return false, false
+	}
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.connection == nil {
+		return false, false
+	}
+	return slot.info.SmartApproval, true
+}
+
 func (remote *Remote) writeCall(ctx context.Context, stream contextStream, call wire.Call, compressed bool) error {
 	envelope := remote.link.envelope(call)
 	envelope.Target = remote.target

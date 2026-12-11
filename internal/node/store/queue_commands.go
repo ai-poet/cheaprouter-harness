@@ -69,7 +69,7 @@ func validateAgentInput(message protocol.ConversationInput) error {
 		}
 		seen[id] = true
 	}
-	if strings.TrimSpace(message.Text) == "" && len(message.Attachments) == 0 && len(message.References) == 0 || len(message.Text) > 1024*1024 || len(message.Attachments) > 8 || len(message.References) > 32 {
+	if strings.TrimSpace(message.Text) == "" && len(message.Attachments) == 0 && len(message.References) == 0 || len(message.Text) > 1024*1024 || len(message.Context) > 1024*1024 || len(message.Attachments) > 8 || len(message.References) > 32 {
 		return invalid("input must be nonempty with at most one MiB of text, eight distinct attachments and 32 references")
 	}
 	return nil
@@ -364,11 +364,79 @@ func sameCapture(ctx context.Context, db *sql.Conn, a, b protocol.TurnID) (bool,
 	return bytes.Equal(frozen[0], frozen[1]), nil
 }
 
+func isolatedTaskInput(run protocol.ConversationRun) bool {
+	return run.TurnOrigin != nil && run.TurnOrigin.TaskPermission != ""
+}
+
+// guidanceConsumability is the single source of truth shared across admission,
+// PendingGuidance, and TakeGuidance for whether a queued guidance turn can join
+// a running recipient turn.
+type guidanceConsumability struct {
+	target             protocol.ConversationRun
+	targetIsolated     bool
+	checkedProjectTask bool
+	isProjectTask      bool
+	targetTurnPerm     protocol.Permission
+}
+
+func newGuidanceConsumability(target protocol.ConversationRun) guidanceConsumability {
+	return guidanceConsumability{
+		target:         target,
+		targetIsolated: isolatedTaskInput(target),
+	}
+}
+
+// taskCeiling returns the running turn's effective task-policy permission
+// ceiling and whether it is eligible to consume policy-bound guidance.
+func (g *guidanceConsumability) taskCeiling(ctx context.Context, db *sql.Conn) (protocol.Permission, bool, error) {
+	if g.target.TurnOrigin != nil && g.target.TurnOrigin.TaskPermission != "" {
+		return g.target.TurnOrigin.TaskPermission, true, nil
+	}
+	if !g.checkedProjectTask {
+		g.checkedProjectTask = true
+		ok, err := isProjectTaskSession(ctx, db, g.target.Session)
+		if err != nil {
+			return "", false, err
+		}
+		g.isProjectTask = ok
+		if g.isProjectTask {
+			settings, err := readTurnSettings(ctx, db, g.target.Turn)
+			if err != nil {
+				return "", false, err
+			}
+			g.targetTurnPerm = settings.turn.Config.Permission
+		}
+	}
+	if !g.isProjectTask {
+		return "", false, nil
+	}
+	return g.targetTurnPerm, true, nil
+}
+
+func (g *guidanceConsumability) canConsume(ctx context.Context, db *sql.Conn, run protocol.ConversationRun) (bool, error) {
+	if !g.targetIsolated && !isolatedTaskInput(run) {
+		return true, nil
+	}
+	if run.Guidance == nil || *run.Guidance != g.target.Turn ||
+		run.TurnOrigin == nil || run.TurnOrigin.TaskPermission == "" {
+		return false, nil
+	}
+	ceiling, eligible, err := g.taskCeiling(ctx, db)
+	if err != nil || !eligible {
+		return false, err
+	}
+	return allowsTaskTurnPermission(ceiling, run.TurnOrigin.TaskPermission), nil
+}
+
 // tagGuidance addresses a queued input to the running turn. Compatible input
 // waits for that turn's next boundary, placed after the guidance already
 // waiting for it and ahead of ordinary items; input with other settings stays
 // an ordinary ready item in its place.
 func tagGuidance(ctx context.Context, db *sql.Conn, turn, recipient protocol.TurnID) error {
+	return tagGuidanceInternal(ctx, db, turn, recipient, false)
+}
+
+func tagGuidanceInternal(ctx context.Context, db *sql.Conn, turn, recipient protocol.TurnID, allowTaskPolicy bool) error {
 	source, err := ReadAgentRun(ctx, db, turn)
 	if err != nil {
 		return err
@@ -377,8 +445,23 @@ func tagGuidance(ctx context.Context, db *sql.Conn, turn, recipient protocol.Tur
 	if err != nil {
 		return err
 	}
-	if target.Kind != protocol.ConversationRunKindTask || target.Status != protocol.ConversationStatusRunning || target.Speaker != nil || target.Silent {
+	if target.Kind != protocol.ConversationRunKindTask || target.Status != protocol.ConversationStatusRunning || target.Notice || target.Silent || (!allowTaskPolicy && target.Speaker != nil) {
 		return fault(protocol.ErrorCodeConflict, "guidance requires an active task recipient")
+	}
+	if !allowTaskPolicy && (isolatedTaskInput(source) || isolatedTaskInput(target)) {
+		return fault(protocol.ErrorCodeConflict, "guidance belongs to another execution scope")
+	}
+	if allowTaskPolicy {
+		checker := newGuidanceConsumability(target)
+		candidate := source
+		candidate.Guidance = &recipient
+		ok, err := checker.canConsume(ctx, db, candidate)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fault(protocol.ErrorCodeConflict, "guidance belongs to another execution scope")
+		}
 	}
 	if source.Kind != protocol.ConversationRunKindTask || source.InputReadOnly() || source.Continuation != nil || target.Session != source.Session || target.Worktree != source.Worktree {
 		return fault(protocol.ErrorCodeConflict, "guidance belongs to another execution scope")
@@ -392,9 +475,12 @@ func tagGuidance(ctx context.Context, db *sql.Conn, turn, recipient protocol.Tur
 	if boardTask {
 		return fault(protocol.ErrorCodeConflict, "project task input cannot be joined to another turn")
 	}
-	compatible, err := sameCapture(ctx, db, turn, recipient)
-	if err != nil {
-		return err
+	compatible := true
+	if !allowTaskPolicy {
+		compatible, err = sameCapture(ctx, db, turn, recipient)
+		if err != nil {
+			return err
+		}
 	}
 	source.Guidance = &recipient
 	if err = putAgentRun(ctx, db, source); err != nil {
@@ -443,7 +529,7 @@ func tagGuidance(ctx context.Context, db *sql.Conn, turn, recipient protocol.Tur
 // that directly follow it are addressed to that turn, so they join it
 // together before its first model step instead of each being answered alone.
 func addressSuccessors(ctx context.Context, db *sql.Conn, primary protocol.ConversationRun) error {
-	if primary.Kind != protocol.ConversationRunKindTask || primary.Guidance == nil || primary.Notice || primary.Continuation != nil {
+	if primary.Kind != protocol.ConversationRunKindTask || primary.Guidance == nil || primary.Notice || primary.Continuation != nil || isolatedTaskInput(primary) {
 		return nil
 	}
 	queue, err := ReadQueue(ctx, db, primary.Session)
@@ -458,7 +544,7 @@ func addressSuccessors(ctx context.Context, db *sql.Conn, primary protocol.Conve
 		if err != nil {
 			return err
 		}
-		if item.Guidance != nil || !item.Ready || item.Notice || run.Kind != protocol.ConversationRunKindTask || run.Status != protocol.ConversationStatusQueued || run.Continuation != nil || run.Guidance == nil || *run.Guidance != *primary.Guidance {
+		if item.Guidance != nil || !item.Ready || item.Notice || isolatedTaskInput(run) || run.Kind != protocol.ConversationRunKindTask || run.Status != protocol.ConversationStatusQueued || run.Continuation != nil || run.Guidance == nil || *run.Guidance != *primary.Guidance {
 			return nil
 		}
 		compatible, err := sameCapture(ctx, db, item.Turn, primary.Turn)
@@ -508,7 +594,7 @@ func recaptureDetachedGuidance(ctx context.Context, db *sql.Conn, turn protocol.
 		return err
 	}
 	run, err := ReadAgentRun(ctx, db, turn)
-	if err != nil || run.Status != protocol.ConversationStatusQueued {
+	if err != nil || run.Status != protocol.ConversationStatusQueued || isolatedTaskInput(run) {
 		return err
 	}
 	session, err := ReadSession(ctx, db, run.Session)
@@ -576,6 +662,21 @@ func pendingTurns(ctx context.Context, db *sql.Conn, query string, args ...any) 
 	}
 	return ids, errors.Join(rows.Err(), rows.Close())
 }
+func HasPendingGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) (bool, error) {
+	target, err := ReadAgentRun(ctx, db, recipient)
+	if err != nil {
+		var faultErr *protocol.Fault
+		if errors.As(err, &faultErr) && faultErr.Code == protocol.ErrorCodeNotFound {
+			return true, nil
+		}
+		return false, err
+	}
+	if target.Status != protocol.ConversationStatusRunning {
+		return true, nil
+	}
+	return PendingGuidance(ctx, db, recipient)
+}
+
 func TakeGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) ([]AgentGuidance, []protocol.Event, error) {
 	target, err := ReadAgentRun(ctx, db, recipient)
 	if err != nil {
@@ -584,15 +685,29 @@ func TakeGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) 
 	if target.Status != protocol.ConversationStatusRunning {
 		return nil, nil, fault(protocol.ErrorCodeConflict, "guidance recipient is no longer running")
 	}
+	checker := newGuidanceConsumability(target)
 	// One boundary takes a bounded batch, like background results; the rest
 	// stays addressed to the turn and joins at its next model step.
-	ids, err := pendingTurns(ctx, db, "SELECT p.turn FROM agent_pending p JOIN turns t ON t.id=p.turn WHERE p.recipient=?1 ORDER BY p.position,t.rowid LIMIT ?2", recipient.String(), backgroundBatch)
+	ids, err := pendingTurns(ctx, db, `SELECT p.turn FROM agent_pending p JOIN agent_runs a ON a.turn=p.turn JOIN turns t ON t.id=p.turn
+		WHERE p.recipient=?1 AND json_extract(a.body,'$.status')='queued'
+		ORDER BY p.position, t.rowid LIMIT ?2`, recipient.String(), backgroundBatch)
 	if err != nil {
 		return nil, nil, err
 	}
 	out := []AgentGuidance{}
 	size := 0
 	for _, id := range ids {
+		run, e := ReadAgentRun(ctx, db, id)
+		if e != nil {
+			return nil, nil, e
+		}
+		consumable, e := checker.canConsume(ctx, db, run)
+		if e != nil {
+			return nil, nil, e
+		}
+		if !consumable {
+			continue
+		}
 		message, e := queuedInvocationInput(ctx, db, id)
 		if e != nil {
 			return nil, nil, e
@@ -604,10 +719,6 @@ func TakeGuidance(ctx context.Context, db *sql.Conn, recipient protocol.TurnID) 
 		// A single message larger than the budget still joins alone.
 		if size += len(body); size > backgroundBatchBytes && len(out) > 0 {
 			break
-		}
-		run, e := ReadAgentRun(ctx, db, id)
-		if e != nil {
-			return nil, nil, e
 		}
 		run.Joined = &recipient
 		if run.Guidance == nil {

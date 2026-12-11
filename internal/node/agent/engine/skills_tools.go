@@ -70,7 +70,11 @@ func (r *Runtime) captureResources(x *execution) error {
 		return err
 	}
 	if role := x.actingBot(); role != nil {
-		x.rolePolicy = role.Instructions
+		if !x.botMemoryScoped {
+			x.botSkills = r.resolveBotSkillSummaries(x.ctx, role)
+			x.botSkillCatalog = formatBotSkillCatalog(x.botSkills)
+		}
+		x.rolePolicy = appendRolePolicyBlock(role.Instructions, x.botSkillCatalog)
 		for _, key := range role.Skills {
 			text, err := x.resources.Read(x.ctx, key, "SKILL.md")
 			if err != nil {
@@ -180,14 +184,14 @@ func roleToolMatches(selection protocol.PluginConversationTool, tool Tool) bool 
 // package tools whose every declared operation is standard, and hosted script
 // tools that are read-only.
 func roleAllowsTool(role *protocol.RoleProfile, tool Tool) bool {
-	if tool.Definition.Name == "read_tool_output" || tool.Definition.Name == "tool_search" {
+	if tool.Definition.Name == "read_tool_output" || tool.Definition.Name == "tool_search" || isBotSkillToolName(tool.Definition.Name) {
 		return true
 	}
 	if role != nil && role.Tools != nil {
 		return slices.ContainsFunc(*role.Tools, func(selection protocol.PluginConversationTool) bool { return roleToolMatches(selection, tool) })
 	}
 	if tool.Binding == nil {
-		return isBotMemoryTool(tool.Definition.Name) ||
+		return isBotMemoryTool(tool.Definition.Name) || isBotSkillToolName(tool.Definition.Name) ||
 			slices.Contains([]string{"list_sessions", "read_session", "search_session", "load_skill", "read_skill_resource"}, tool.Definition.Name)
 	}
 	declared := declaredOperations(tool)

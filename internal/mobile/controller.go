@@ -27,30 +27,32 @@ type controller struct {
 }
 
 type input struct {
-	Kind       string   `json:"kind"`
-	Path       string   `json:"path"`
-	Internet   bool     `json:"internet"`
-	Bind       string   `json:"bind"`
-	Relays     []string `json:"relays"`
-	Name       string   `json:"name"`
-	Ticket     string   `json:"ticket"`
-	Origin     string   `json:"origin"`
-	PIN        string   `json:"pin"`
-	Address    string   `json:"address"`
-	Addresses  []string `json:"addresses"`
-	Query      string   `json:"query"`
-	Command    string   `json:"command"`
-	Request    string   `json:"request"`
-	Scope      string   `json:"scope"`
-	Entry      string   `json:"entry"`
-	Session    string   `json:"session"`
-	Terminal   string   `json:"terminal"`
-	Source     string   `json:"source"`
-	LocalPort  uint16   `json:"local_port"`
-	RemotePort uint16   `json:"remote_port"`
-	Upload     string   `json:"upload"`
-	Download   string   `json:"download"`
-	Iroh       string   `json:"iroh"`
+	Kind            string          `json:"kind"`
+	Path            string          `json:"path"`
+	SoftwareVersion string          `json:"software_version"`
+	Internet        bool            `json:"internet"`
+	Bind            string          `json:"bind"`
+	Relays          []string        `json:"relays"`
+	Name            string          `json:"name"`
+	Ticket          string          `json:"ticket"`
+	Origin          string          `json:"origin"`
+	PIN             string          `json:"pin"`
+	Address         string          `json:"address"`
+	Addresses       []string        `json:"addresses"`
+	Query           string          `json:"query"`
+	Command         string          `json:"command"`
+	Request         string          `json:"request"`
+	Scope           string          `json:"scope"`
+	Entry           string          `json:"entry"`
+	Session         string          `json:"session"`
+	Topic           string          `json:"topic"`
+	Data            json.RawMessage `json:"data"`
+	Source          string          `json:"source"`
+	LocalPort       uint16          `json:"local_port"`
+	RemotePort      uint16          `json:"remote_port"`
+	Upload          string          `json:"upload"`
+	Download        string          `json:"download"`
+	Iroh            string          `json:"iroh"`
 }
 
 func (values input) networkScope() link.NetworkScope {
@@ -86,8 +88,12 @@ func (runtime *Runtime) create(ctx context.Context, method string, data json.Raw
 		}
 		return nil, iroh.Load(path)
 	case "open":
+		// A retired bridge can still own this profile while closing.
+		if err := runtime.waitForClosing(ctx); err != nil {
+			return nil, err
+		}
 		lifetime, cancel, detach := runtime.lifetime(ctx, 0)
-		endpoint, err := link.OpenController(lifetime, values.Path, values.networkScope())
+		endpoint, err := link.OpenControllerWithVersion(lifetime, values.Path, values.networkScope(), values.SoftwareVersion)
 		detach()
 		if err != nil {
 			cancel()
@@ -198,6 +204,9 @@ func (owner *controller) invoke(ctx context.Context, runtime *Runtime, handle ui
 			if err != nil {
 				detach()
 				cancel()
+				for _, shared := range clients {
+					_ = shared.Close()
+				}
 				return nil, err
 			}
 			clients = append(clients, client.New(owner.endpoint.Via(route.Entry, route.Target.ID)))

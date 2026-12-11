@@ -85,6 +85,9 @@ func ExecuteTeamCommand(ctx context.Context, db *sql.Conn, command protocol.Comm
 		if _, err = db.ExecContext(ctx, "DELETE FROM roles WHERE id=?1", v.Role.String()); err != nil {
 			return protocol.Output{}, nil, err
 		}
+		if err = deletePinnedContact(ctx, db, "role:"+v.Role.String()); err != nil {
+			return protocol.Output{}, nil, err
+		}
 		teams, err := ReadTeams(ctx, db)
 		if err != nil {
 			return protocol.Output{}, nil, err
@@ -132,6 +135,9 @@ func ExecuteTeamCommand(ctx context.Context, db *sql.Conn, command protocol.Comm
 		}
 		_, err = db.ExecContext(ctx, "DELETE FROM teams WHERE id=?1", v.Team.String())
 		if err != nil {
+			return protocol.Output{}, nil, err
+		}
+		if err = deletePinnedContact(ctx, db, "team:"+v.Team.String()); err != nil {
 			return protocol.Output{}, nil, err
 		}
 		remaining, err := ReadTeams(ctx, db)

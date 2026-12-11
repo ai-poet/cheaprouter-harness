@@ -293,6 +293,8 @@ func (state *pluginNativeState) newAssistantDraft(identity string, session proto
 				break
 			}
 		}
+	} else {
+		comp.Project, comp.Worktree = "", ""
 	}
 	root := state.runtime.localRuntime()
 	root.initPluginViews()

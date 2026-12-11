@@ -167,6 +167,8 @@ turn_thinking: 생각
 tool_failed: 도구 실행 실패
 approval_pending: 승인을 기다리는 중
 approval_discussion_source: '대화: %{session} · 봇: %{bot}'
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: 복사됨
 tool_copy: 복사
 tool_rows_earlier: 이전 항목 %{count}개 표시
@@ -1842,7 +1844,7 @@ files_download_conflict: 대상이 변경되었습니다. 저장할 위치를 �
 chat_attachment_remove_failed: 제거 실패
 workspace_action_failed: 작업 공간 작업 실패
 workspace_read_permission_failed: 작업 공간 읽기가 거부되었습니다. 파일 권한을 확인하세요
-git_extension_unsupported: 이 저장소는 Sailry가 읽을 수 없는 Git 확장을 사용합니다
+git_extension_unsupported: 이 저장소는 CheapRouter가 읽을 수 없는 Git 확장을 사용합니다
 workspace_changed: 작업 공간이 변경되었습니다. 새로 고친 후 다시 시도하세요
 workspace_action_unknown: 결과가 확인되지 않았습니다. 확인 후 다시 시도하세요
 workspace_saved: 저장됨
@@ -2883,3 +2885,24 @@ usage_uncached_input: 캐시되지 않은 입력
 insights_gateway_id: 게이트웨이 요청 ID
 usage_column_duration: 기간
 usage_column_first_token: TTFT
+computer_helper_unavailable: 이 호스트에서는 데스크톱 자동화 도우미를 사용할 수 없습니다
+computer_panel_disabled_desc: 설정에서 컴퓨터 제어를 켜면 여기서 데스크톱 앱을 보고 조작할 수 있습니다
+computer_panel_disabled_title: 컴퓨터 제어가 꺼져 있음
+computer_panel_open_settings: 설정 열기
+computer_panel_pause: 일시정지
+computer_panel_permission_desc: 앱 창을 미리 보려면 설정에서 화면 기록 권한을 허용하세요
+computer_panel_permission_title: 화면 기록 권한 필요
+computer_panel_pick_desc: 위 도구 모음에서 열린 창을 선택하세요
+computer_panel_refresh: 창 목록 새로고침
+computer_panel_remote_desc: 실시간 창 미러링은 로컬 컴퓨터를 제어할 때만 사용할 수 있습니다
+computer_panel_remote_title: 로컬 호스트 전용
+computer_panel_resume: 재개
+computer_panel_status_hint: 스크롤로 확대/축소, 클릭으로 조작
+computer_panel_status_paused: AI 컴퓨터 작업 일시정지됨
+computer_panel_status_ready: 준비됨
+computer_panel_status_running: AI가 창을 제어 중
+computer_panel_take_over: 직접 제어
+computer_panel_unavailable_title: 컴퓨터 화면을 사용할 수 없음
+computer_panel_waiting_desc: 위에서 창을 선택하거나 데스크톱 작업을 시작하세요
+computer_panel_waiting_title: 창 대기 중
+resource_computer: 컴퓨터

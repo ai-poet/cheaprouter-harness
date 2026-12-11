@@ -956,6 +956,10 @@ coordination under the same permission model. Package modes map to a core mode
 without escalating access.
 `spawn_agent`, `guide_agent` and `wait_agent` use the same execution and history
 path. Children inherit captured scope and permission; read-only roles use Plan.
+Outside Collaborate, turns with a captured native spawn tool and a tool-capable
+model get scale-based guidance: handle small or coupled work directly and
+delegate only bounded, independent read-only slices by default. This guidance
+does not change the active Bot's tool selection, child scheduling or authority.
 An unavailable default role model stays in the frozen roster with its provider
 metadata (or its absence). It does not block unrelated work. Explicit references
 and delegations resolve against that same snapshot and report the unavailable

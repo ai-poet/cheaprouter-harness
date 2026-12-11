@@ -82,6 +82,14 @@ func startSessionConfig(ctx context.Context, db *sql.Conn, draft protocol.Conver
 				model = &override
 			}
 		}
+	case isDefaultTeamDirectory(draft.Association):
+		if !draft.UseExplicitConfig {
+			var err error
+			model, err = defaultGroupRoleModel(ctx, db)
+			if err != nil {
+				return base, err
+			}
+		}
 	}
 	if config != nil {
 		base = *config

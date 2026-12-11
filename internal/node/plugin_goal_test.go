@@ -29,7 +29,7 @@ type goalStep struct {
 	calls [][3]string
 	text  string
 	gate  chan struct{}
-	// fail ends the request with a fault no retry can mend.
+	// fail returns an HTTP 401 rejection; model.Run performs one HTTP resend before failing the turn.
 	fail bool
 }
 
@@ -140,7 +140,7 @@ type goalFixture struct {
 func (f *goalFixture) start(script *goalScript) {
 	f.t.Helper()
 	environment := process.NewEnvironment([]string{"PATH=/usr/bin:/bin"})
-	node, err := StartWithOptions(f.ctx, f.profile, Options{Environment: &environment, Model: func(_ context.Context, binding model.Binding) (fantasy.LanguageModel, error) {
+	node, err := StartWithOptions(f.ctx, f.profile, Options{MCP: fixtureMCPOptions(), Environment: &environment, Model: func(_ context.Context, binding model.Binding) (fantasy.LanguageModel, error) {
 		if main := script.main.Load(); main != nil && binding.Session != *main {
 			return goalChild{gate: script.child}, nil
 		}
@@ -763,7 +763,7 @@ func TestGoalLoop(t *testing.T) {
 	t.Run("a failed goal turn is notified once, by the Node, and End closes the goal", func(t *testing.T) {
 		t.Parallel()
 		f := newGoalFixture(t, protocol.WorkModeCode)
-		f.script.push(goalStep{text: "Started"}, goalStep{fail: true})
+		f.script.push(goalStep{text: "Started"}, goalStep{fail: true}, goalStep{fail: true})
 		f.send("/goal Make the fixture pass and prove it")
 		runs, goal := f.settled("paused", "error")
 		f.finished()

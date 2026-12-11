@@ -73,6 +73,12 @@ func readBodies[T any](ctx context.Context, db *sql.Conn, query string, args ...
 }
 
 func validateConfig(ctx context.Context, db *sql.Conn, node protocol.NodeID, config protocol.SessionConfig) error {
+	if !config.Permission.Known() {
+		return invalid("unsupported permission mode")
+	}
+	if config.Permission == protocol.PermissionSmart && !SmartApprovalEnabled(ctx) {
+		return fault(protocol.ErrorCodePermissionDenied, "smart approval is disabled")
+	}
 	if strings.TrimSpace(config.Model) == "" || len(config.Model) > 256 {
 		return invalid("model identifier is required and must be bounded")
 	}

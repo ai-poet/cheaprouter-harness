@@ -174,6 +174,8 @@ turn_thinking
 tool_failed
 approval_pending
 approval_discussion_source
+approval_advice_approve
+approval_advice_deny
 content_copied
 # Tools and turns
 tool_copy
@@ -2906,3 +2908,24 @@ usage_uncached_input
 insights_gateway_id
 usage_column_duration
 usage_column_first_token
+computer_helper_unavailable
+computer_panel_disabled_desc
+computer_panel_disabled_title
+computer_panel_open_settings
+computer_panel_pause
+computer_panel_permission_desc
+computer_panel_permission_title
+computer_panel_pick_desc
+computer_panel_refresh
+computer_panel_remote_desc
+computer_panel_remote_title
+computer_panel_resume
+computer_panel_status_hint
+computer_panel_status_paused
+computer_panel_status_ready
+computer_panel_status_running
+computer_panel_take_over
+computer_panel_unavailable_title
+computer_panel_waiting_desc
+computer_panel_waiting_title
+resource_computer

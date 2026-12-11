@@ -167,6 +167,8 @@ turn_thinking: 思考
 tool_failed: ツールの実行に失敗しました
 approval_pending: 承認待ち
 approval_discussion_source: 会話：%{session}・Bot：%{bot}
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: コピー
 tool_copy: コピー
 tool_rows_earlier: 前の %{count} 件を表示
@@ -1842,7 +1844,7 @@ files_download_conflict: 目的地が変更されました。保存先を再選�
 chat_attachment_remove_failed: 削除に失敗
 workspace_action_failed: ワークスペースの操作に失敗しました
 workspace_read_permission_failed: ワークスペースの読み取りが拒否されました。ファイルの権限を確認してください
-git_extension_unsupported: このリポジトリは Sailry が読み取れない Git 拡張機能を使用しています
+git_extension_unsupported: このリポジトリは CheapRouter が読み取れない Git 拡張機能を使用しています
 workspace_changed: ワークスペースが変更されました。再読み込みしてからやり直してください
 workspace_action_unknown: 結果が不明です。確認してからやり直してください
 workspace_saved: 保存しました
@@ -2883,3 +2885,24 @@ usage_uncached_input: 未キャッシュ入力
 insights_gateway_id: ゲートウェイのリクエスト ID
 usage_column_duration: 持続時間
 usage_column_first_token: TTFT
+computer_helper_unavailable: このホストではデスクトップ自動操作ヘルパーを利用できません
+computer_panel_disabled_desc: 設定でコンピュータ操作を有効にすると、ここでアプリ画面を表示・操作できます
+computer_panel_disabled_title: コンピュータ操作が無効です
+computer_panel_open_settings: 設定を開く
+computer_panel_pause: 一時停止
+computer_panel_permission_desc: アプリウィンドウをプレビューするには設定で画面収録の権限を許可してください
+computer_panel_permission_title: 画面収録の権限が必要です
+computer_panel_pick_desc: 上のツールバーから開いているウィンドウを選択してください
+computer_panel_refresh: ウィンドウ一覧を更新
+computer_panel_remote_desc: ライブウィンドウミラーリングはローカルコンピュータ操作時のみ利用できます
+computer_panel_remote_title: ローカルホストのみ
+computer_panel_resume: 再開
+computer_panel_status_hint: スクロールで拡大縮小、クリックで操作
+computer_panel_status_paused: AI の操作を一時停止中
+computer_panel_status_ready: 準備完了
+computer_panel_status_running: AI がウィンドウを操作中
+computer_panel_take_over: 引き継ぐ
+computer_panel_unavailable_title: コンピュータ表示を利用できません
+computer_panel_waiting_desc: 上からウィンドウを選択するか、デスクトップ操作を開始してください
+computer_panel_waiting_title: ウィンドウを待機中
+resource_computer: コンピュータ

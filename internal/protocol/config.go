@@ -45,9 +45,55 @@ type Permission string
 
 const (
 	PermissionAsk     Permission = "ask"
+	PermissionSmart   Permission = "smart"
 	PermissionProject Permission = "project"
 	PermissionFull    Permission = "full"
 )
+
+// Known reports whether value is one of the permission modes declared by this build.
+func (value Permission) Known() bool {
+	switch value {
+	case PermissionAsk, PermissionSmart, PermissionProject, PermissionFull:
+		return true
+	default:
+		return false
+	}
+}
+
+// Effective resolves unknown or unset permission values (such as a newer peer's
+// enum retained via PeerData) to PermissionAsk so unknown values never elevate
+// privilege.
+func (value Permission) Effective() Permission {
+	if value.Known() {
+		return value
+	}
+	return PermissionAsk
+}
+
+// Rank returns the monotonic privilege rank of a known permission mode.
+// Unknown values return (-1, false) and always fail closed.
+func (value Permission) Rank() (int, bool) {
+	switch value {
+	case PermissionAsk:
+		return 0, true
+	case PermissionProject:
+		return 1, true
+	case PermissionSmart:
+		return 2, true
+	case PermissionFull:
+		return 3, true
+	default:
+		return -1, false
+	}
+}
+
+// Allows reports whether requested stays within ceiling. Unknown values never
+// pass.
+func (ceiling Permission) Allows(requested Permission) bool {
+	ceilRank, ok := ceiling.Rank()
+	reqRank, rok := requested.Rank()
+	return ok && rok && reqRank <= ceilRank
+}
 
 func (value Permission) MarshalJSON() ([]byte, error)     { return marshalEnum(value) }
 func (value *Permission) UnmarshalJSON(data []byte) error { return DecodeValue(data, value) }
@@ -57,7 +103,7 @@ func (value *Permission) DecodeJSON(decoder *Decoder) error {
 		return err
 	}
 	switch Permission(decoded) {
-	case PermissionAsk, PermissionProject, PermissionFull:
+	case PermissionAsk, PermissionSmart, PermissionProject, PermissionFull:
 		*value = Permission(decoded)
 		return nil
 	default:

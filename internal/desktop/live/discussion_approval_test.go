@@ -101,6 +101,10 @@ func TestGroupApprovalCardDecidesWithoutLeavingCurrentConversation(t *testing.T)
 			}
 			r := &Runtime{ctx: ctx, controller: controller, conversationSeen: map[protocol.SessionID]bool{},
 				conversationWatches: map[protocol.SessionID]func(){group: stop}}
+			r.SetApprovalAdvice(func(protocol.SessionID, protocol.TurnID, protocol.ApprovalID) (string, string) {
+				t.Fatal("cross-session card accessed the approval advice source")
+				return "", ""
+			}, nil)
 			defer r.workers.Wait()
 			cv := &viewmodel.Conversation{ID: current.String(), Node: snapshot.Node.String()}
 			comp := composer.New("")

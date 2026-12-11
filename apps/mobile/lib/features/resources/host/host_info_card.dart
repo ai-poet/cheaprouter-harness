@@ -7,6 +7,7 @@ import '../../../runtime/json.dart';
 import '../../../runtime/session.dart';
 import '../../../ui/kit.dart';
 import '../../../ui/theme.dart';
+import '../contributions.dart';
 import 'host_parts.dart';
 import 'metric_charts.dart';
 import 'metric_history.dart';
@@ -29,11 +30,13 @@ class HostInfoCard extends StatelessWidget {
     required this.host,
     required this.metrics,
     required this.history,
+    this.latency,
   });
 
   final HostConnection host;
   final Map<String, dynamic> metrics;
   final MetricHistory history;
+  final double? latency;
 
   @override
   Widget build(BuildContext context) {
@@ -89,7 +92,10 @@ class HostInfoCard extends StatelessWidget {
               ],
             ),
           ),
-          _Latency(current: linkLatency(host.transport), history: history),
+          _Latency(
+            current: latency ?? linkLatency(host.transport),
+            history: history,
+          ),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -188,7 +194,10 @@ class _Latency extends StatelessWidget {
               text: current == null ? '—' : '${current!.round()}',
               children: [
                 if (current != null)
-                  TextSpan(text: ' ms', style: mutedStyle(context, 13)),
+                  TextSpan(
+                    text: ' ms',
+                    style: mutedStyle(context, TypeScale.secondary),
+                  ),
               ],
             ),
             style: const TextStyle(
@@ -242,7 +251,10 @@ class RoutePill extends StatelessWidget {
                 'relay' => 'connectionRouteRelay',
                 _ => 'connectionRouteUnknown',
               }),
-              style: TextStyle(fontSize: 12, color: colors.onSurface),
+              style: TextStyle(
+                fontSize: TypeScale.caption,
+                color: colors.onSurface,
+              ),
             ),
           ],
         ),
@@ -276,35 +288,64 @@ Color statusDotColor(BuildContext context, HostStatus status) =>
       ).colorScheme.onSurfaceVariant.withValues(alpha: .5),
     };
 
-/// Project, session, terminal and port counts separated by short hairlines.
+/// Project and session counts followed by the assembly's resource counts,
+/// separated by short hairlines.
 class CountsCard extends StatelessWidget {
-  const CountsCard({super.key, required this.host, required this.onOpen});
+  const CountsCard({
+    super.key,
+    required this.host,
+    required this.action,
+    this.browseTasks,
+  });
   final HostConnection host;
 
-  /// Receives projects, sessions, terminals or ports.
-  final ValueChanged<String> onOpen;
+  /// Receives projects or sessions.
+  final VoidCallback? Function(String) action;
+
+  /// Opens the task tab; null when the assembly has none.
+  final ValueChanged<TaskBrowse>? browseTasks;
 
   @override
   Widget build(BuildContext context) {
     final divider = Theme.of(context).colorScheme.outlineVariant;
+    final counts = [
+      for (final feature in ProjectResourcesScope.of(context))
+        ?feature.hostCount,
+    ];
+    final HostResourceView view = (host: host, browseTasks: browseTasks);
     return Surface(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: ListenableBuilder(
-        listenable: host.ports,
+        listenable: Listenable.merge([
+          for (final count in counts)
+            if (count.changes case final changes?) changes(host),
+        ]),
         builder: (context, _) {
           final cells = [
-            ('projects', 'project', objects(host.snapshot['projects']).length),
-            ('sessions', 'chat', objects(host.snapshot['sessions']).length),
             (
-              'terminals',
-              'terminal',
-              objects(host.snapshot['terminals']).length,
+              'projects',
+              'project',
+              objects(host.snapshot['projects']).length,
+              action('projects'),
             ),
-            ('ports', 'activityPorts', host.ports.entries.length),
+            (
+              'sessions',
+              'chat',
+              objects(host.snapshot['sessions']).length,
+              action('sessions'),
+            ),
+            for (final count in counts)
+              (
+                count.id,
+                count.label,
+                count.count(host),
+                count.open(context, view),
+              ),
           ];
           return Row(
             children: [
-              for (final (index, (kind, label, count)) in cells.indexed) ...[
+              for (final (index, (kind, label, count, onTap))
+                  in cells.indexed) ...[
                 if (index > 0)
                   SizedBox(
                     width: 1,
@@ -315,7 +356,7 @@ class CountsCard extends StatelessWidget {
                   child: InkWell(
                     key: ValueKey('host-$kind'),
                     borderRadius: BorderRadius.circular(16),
-                    onTap: () => onOpen(kind),
+                    onTap: onTap,
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(4, 12, 4, 10),
                       child: Column(
@@ -323,7 +364,7 @@ class CountsCard extends StatelessWidget {
                           Text(
                             '$count',
                             style: const TextStyle(
-                              fontSize: 18,
+                              fontSize: TypeScale.heading,
                               height: 1.3,
                               fontWeight: FontWeight.w600,
                               fontFeatures: figures,

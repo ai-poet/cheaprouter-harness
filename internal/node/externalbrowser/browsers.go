@@ -6,6 +6,7 @@ package externalbrowser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,8 @@ const (
 	// idleTimeout closes a browser that no call has used for this long.
 	idleTimeout = 10 * time.Minute
 )
+
+const defaultStartupTimeout = operationTimeout
 
 type Options struct {
 	// Profile is the Node profile directory. Browser profiles and temporary
@@ -50,8 +53,9 @@ type Call struct {
 }
 
 type Browsers struct {
-	options Options
-	clock   clockwork.Clock
+	options        Options
+	clock          clockwork.Clock
+	startupTimeout time.Duration
 	// ctx ends when the Node stops: calls are interrupted and none starts.
 	ctx  context.Context
 	stop context.CancelFunc
@@ -378,7 +382,14 @@ func (browsers *Browsers) acquire(ctx context.Context, id protocol.SessionID, ex
 		closing.close(true)
 		browsers.release(evicted, idlest, true)
 	}
-	started, err := browsers.launch(ctx, id, executable)
+	timeout := browsers.startupTimeout
+	if timeout <= 0 {
+		timeout = defaultStartupTimeout
+	}
+	launchCtx, cancelLaunch := context.WithTimeout(ctx, timeout)
+	started, err := browsers.launch(launchCtx, id, executable)
+	launchTimedOut := errors.Is(launchCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	cancelLaunch()
 	browsers.mu.Lock()
 	current.starting = false
 	if err == nil {
@@ -386,6 +397,9 @@ func (browsers *Browsers) acquire(ctx context.Context, id protocol.SessionID, ex
 	}
 	browsers.mu.Unlock()
 	if err != nil {
+		if launchTimedOut {
+			return fail(unavailable("external browser startup timed out"))
+		}
 		return fail(err)
 	}
 	return current, true, nil

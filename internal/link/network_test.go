@@ -920,4 +920,13 @@ func TestConnectionTelemetrySharesSampler(t *testing.T) {
 			t.Fatal("disconnect removed the peer's slot")
 		}
 	})
+	t.Run("explicit_software_version_advertised_in_envelopes", func(t *testing.T) {
+		link := newFixtureLink(t)
+		link.softwareVersion = "0.3.0"
+		request := link.envelope(wire.Call{})
+		reply := link.endpointReply()
+		if request.SoftwareVersion == nil || *request.SoftwareVersion != "0.3.0" || reply.SoftwareVersion == nil || *reply.SoftwareVersion != "0.3.0" {
+			t.Fatalf("controller advertised unexpected version: request %+v, reply %+v", request.SoftwareVersion, reply.SoftwareVersion)
+		}
+	})
 }

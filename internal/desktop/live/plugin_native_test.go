@@ -3,6 +3,7 @@ package live
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/png"
 
 	"os"
@@ -489,5 +490,82 @@ func testNativeComposerModel(t *testing.T) {
 		if got.Statistics.Model != "small" || got.Statistics.Limit != "32000" {
 			t.Fatalf("selected %q: the statistics carry model %v and window %v of the last request", row.model, got.Statistics.Model, got.Statistics.Limit)
 		}
+	}
+}
+
+func TestUnassignedAndResourceDraftScope(t *testing.T) {
+	node := protocol.NodeID{7}
+	provider := protocol.ProviderID{8}
+	project := protocol.ProjectID{9}
+	projectTree := protocol.WorktreeID{10}
+	unassignedTree := protocol.WorktreeID{11}
+	sshID := protocol.NewSshID()
+
+	snapshot := protocol.DefaultSnapshot()
+	snapshot.Node = node
+	snapshot.Providers = []protocol.ConversationProvider{{
+		ID:           provider,
+		Name:         "Provider",
+		Enabled:      true,
+		DefaultModel: "model-a",
+		Models:       []protocol.ConversationModel{{ID: "model-a"}},
+	}}
+	snapshot.Projects = []protocol.Project{{ID: project, Name: "Local Repo", Path: "/local-repo"}}
+	snapshot.Worktrees = []protocol.Worktree{
+		{ID: projectTree, Project: &project, Path: "/local-repo", Main: true},
+		{ID: unassignedTree, Path: "/unassigned/session", Main: true},
+	}
+	snapshot.Ssh = []protocol.SshProfile{{ID: sshID, Name: "Test Server"}}
+	controller := client.New(&conversationTestTransport{snapshot: snapshot})
+	if err := controller.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	runtime, err := NewWithPreferences(t.Context(), controller, preferences.Open(t.TempDir()+"/preferences.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+
+	// Unassigned drafts never resolve an unassigned worktree even with a stale path.
+	unassignedComp := composer.New(modelKey(provider, "model-a"))
+	if got := runtime.draftWorktree(unassignedComp, nil); got != nil {
+		t.Fatalf("draftWorktree(comp, nil) with empty worktree = %v, want nil", *got)
+	}
+	unassignedComp.Worktree = "/unassigned/session"
+	if got := runtime.draftWorktree(unassignedComp, nil); got != nil {
+		t.Fatalf("draftWorktree(comp, nil) with stale unassigned path = %v, want nil", *got)
+	}
+
+	// newAssistantDraft clears stale project/worktree when the session has no project.
+	state := &pluginNativeState{runtime: runtime, conversations: map[string]*pluginNativeConversation{}}
+	draftKey := fmt.Sprintf("draft/plugin/%p/%s", state, "resource-chat")
+	preExisting := runtime.App.Composer(draftKey)
+	preExisting.Project = project.String()
+	preExisting.Worktree = "/local-repo"
+	resource := &protocol.ConnectionResource{Kind: "ssh", Data: sshID}
+	cfg := protocol.DefaultSessionConfig()
+	cfg.Provider, cfg.Model, cfg.Resource = provider, "model-a", resource
+	target, comp := state.newAssistantDraft("resource-chat", protocol.Session{Config: cfg})
+	if comp.Project != "" || comp.Worktree != "" {
+		t.Fatalf("newAssistantDraft kept stale project/worktree: project=%q worktree=%q", comp.Project, comp.Worktree)
+	}
+
+	// Even if a stale project/worktree lingers on a resource composer,
+	// draftCreationCommand must not combine Project/Worktree with Resource.
+	comp.Project = project.String()
+	comp.Worktree = "/local-repo"
+	cmd, err := runtime.draftCreationCommand(target, comp, composer.Message{
+		Text:       "hello",
+		Model:      modelKey(provider, "model-a"),
+		Mode:       composer.Code,
+		Permission: composer.AskFirst,
+	})
+	if err != nil {
+		t.Fatalf("draftCreationCommand: %v", err)
+	}
+	payload, ok := detail[protocol.CommandCreateSessionPayload](cmd.Data)
+	if !ok || payload.Project != nil || payload.Worktree != nil || payload.Config == nil || payload.Config.Resource == nil {
+		t.Fatalf("resource create_session leaked project/worktree or lost resource: %#v", cmd)
 	}
 }

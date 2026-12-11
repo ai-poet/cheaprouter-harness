@@ -29,9 +29,10 @@ func capturedModel(binding model.Binding) protocol.ConversationModel {
 
 func contextTokens(records []canonical.Record) uint64 {
 	start := 0
-	for i, record := range records {
-		if record.Kind == "compaction" {
+	for i := len(records) - 1; i >= 0; i-- {
+		if records[i].Kind == "compaction" {
 			start = i
+			break
 		}
 	}
 	for i := len(records) - 1; i >= start; i-- {
@@ -114,6 +115,9 @@ func hasSignedReasoning(message *canonical.Message) bool {
 	return false
 }
 func pendingTokens(records []canonical.Record) uint64 {
+	if len(records) == 0 {
+		return 0
+	}
 	var cache output.Cache
 	var count uint64
 	for _, record := range cache.Project(handoff.Pending(records)) {
@@ -153,16 +157,15 @@ const pauseAfter = 3
 // answered. The count is read from the records, so it survives a restart.
 func automaticFailures(binding model.Binding, records []canonical.Record) int {
 	count := 0
-	for _, record := range records {
+	for i := len(records) - 1; i >= 0; i-- {
+		record := records[i]
 		if record.Kind == "compaction" {
-			count = 0
-			continue
+			break
 		}
 		execution := record.Metadata.Execution
 		if execution != nil && execution.Source != nil && execution.Media == nil && (execution.Purpose == nil || *execution.Purpose != canonical.PurposeSearch) &&
 			(execution.Source.ID != binding.Provider.ID || execution.Source.Model != binding.Config.Model) {
-			count = 0
-			continue
+			break
 		}
 		if maintenance := record.Metadata.Compaction; maintenance != nil && maintenance.Failure != nil && maintenance.Failure.Source == protocol.ConversationCompactionSourceAutomatic {
 			count++
@@ -451,7 +454,11 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 			promptText = retryPrompt
 			continue
 		}
+		message := parseErr.Error()
 		if reason == protocol.ConversationCompactionReasonUnexpectedOutput {
+			if preview := compactionSummaryPreview(rawText, 400); preview != "" {
+				message += ": " + preview
+			}
 			logging.Emit(slog.LevelWarn,
 				slog.String("area", "agent"),
 				slog.String("operation", "compaction_summary"),
@@ -461,15 +468,44 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 				slog.String("provider", summaryBinding.Provider.ID.String()),
 				slog.String("model", summaryBinding.Config.Model),
 				slog.Int("output_bytes", len(rawText)),
+				slog.String("output_bytes_bucket", compactionSizeBucket(len(rawText))),
+				slog.String("response_format", string(model.ClassifyResponseFormat([]byte(rawText)))),
 				slog.Int("output_lines", strings.Count(rawText, "\n")+1),
 				slog.Bool("has_fence", strings.Contains(rawText, "```")),
 				slog.Bool("has_brace", strings.Contains(rawText, "{")),
 				slog.Bool("has_heading", strings.Contains(rawText, "## ")),
 			)
 		}
-		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, parseErr.Error()))
+		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, message))
 	}
 	return r.saveCompaction(x, binding, route, state, plan, summaryID, summary.Render(), compactedFiles(summary), plan.carry, usage, attempts)
+}
+
+func compactionSizeBucket(size int) string {
+	switch {
+	case size <= 0:
+		return "empty"
+	case size <= 128:
+		return "tiny"
+	case size <= 1024:
+		return "small"
+	case size <= 8192:
+		return "medium"
+	default:
+		return "large"
+	}
+}
+
+func compactionSummaryPreview(raw string, maxRunes int) string {
+	collapsed := strings.Join(strings.Fields(raw), " ")
+	if collapsed == "" || maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(collapsed)
+	if len(runes) <= maxRunes {
+		return collapsed
+	}
+	return strings.TrimSpace(string(runes[:maxRunes])) + "…"
 }
 
 func (r *Runtime) saveCompaction(x *execution, binding model.Binding, route model.Route, state store.AgentState, plan compactionPlan, summaryID, rendered string, files []canonical.CompactedFile, native *canonical.NativeCompaction, usage canonical.Usage, attempts []model.Attempt) error {

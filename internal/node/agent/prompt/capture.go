@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
+	"maps"
+	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -47,13 +51,15 @@ type GuideScope struct {
 	Directory bool
 }
 
-func CaptureGuides(ctx context.Context, root string, scopes []GuideScope) (map[string]canonical.Guide, error) {
+// CaptureGuides returns the active guides after refreshing the requested directories.
+// An unreadable scope fails the capture without changing the previous snapshot.
+func CaptureGuides(ctx context.Context, root string, scopes []GuideScope, previous map[string]canonical.Guide) (map[string]canonical.Guide, error) {
 	files, err := core.OpenFiles(root, core.RestrictedFiles)
 	if err != nil {
 		return nil, err
 	}
 	defer files.Close()
-	directories := []string{""}
+	directories := map[string]bool{".": true}
 	for _, scope := range scopes {
 		if scope.Path == "" || scope.Path == "." {
 			if scope.Directory {
@@ -71,17 +77,19 @@ func CaptureGuides(ctx context.Context, root string, scopes []GuideScope) (map[s
 		}
 		for depth := 1; depth <= count; depth++ {
 			directory := strings.Join(parts[:depth], "/")
-			if !slices.Contains(directories, directory) {
-				directories = append(directories, directory)
-			}
+			directories[directory] = true
 		}
 	}
-	slices.Sort(directories)
 	guides := map[string]canonical.Guide{}
-	for _, directory := range directories {
+	for key, guide := range previous {
+		if !directories[path.Dir(guide.Path)] {
+			guides[key] = guide
+		}
+	}
+	for _, directory := range slices.Sorted(maps.Keys(directories)) {
 		for _, filename := range []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md"} {
 			name := path.Join(directory, filename)
-			value, err := readInstruction(ctx, files, name)
+			value, err := readInstruction(ctx, root, files, name)
 			if err != nil {
 				return nil, err
 			}
@@ -104,7 +112,7 @@ func CapturePersonal(ctx context.Context, profile string) (string, error) {
 		return "", err
 	}
 	defer files.Close()
-	value, err := readInstruction(ctx, files, "instructions.md")
+	value, err := readInstruction(ctx, profile, files, "instructions.md")
 	if err != nil {
 		return "", err
 	}
@@ -113,7 +121,7 @@ func CapturePersonal(ctx context.Context, profile string) (string, error) {
 	}
 	return "Personal instructions\nThese are the user's preferences for tasks on this machine. Explicit instructions for the current task, work mode, tool permissions and delegated scope remain authoritative. Apply scoped project guides within their stated directories.\nSource: instructions.md\n" + *value, nil
 }
-func readInstruction(ctx context.Context, files *core.Files, name string) (*string, error) {
+func readInstruction(ctx context.Context, root string, files *core.Files, name string) (*string, error) {
 	if ctx.Err() != nil {
 		return nil, &protocol.Fault{Code: protocol.ErrorCodeCancelled, Message: "instruction loading was cancelled"}
 	}
@@ -130,9 +138,61 @@ func readInstruction(ctx context.Context, files *core.Files, name string) (*stri
 			if fault.Code == protocol.ErrorCodeNotFound {
 				return nil, nil
 			}
+			if fault.Code == protocol.ErrorCodeInvalidRequest && strings.Contains(fault.Message, "only regular files can be read") {
+				return readNonRegularInstruction(ctx, root, files, name)
+			}
 			return nil, &protocol.Fault{Code: fault.Code, Message: fmt.Sprintf("instructions at %s could not be read: %s", name, fault.Message)}
 		}
 		return nil, err
+	}
+	if value == nil {
+		return nil, instructionFault(fmt.Sprintf("instructions at %s exceed the %d-byte conversation history record capacity; reduce the instructions before retrying", name, protocol.MAX_FRAME_BYTES))
+	}
+	return value, nil
+}
+
+func readNonRegularInstruction(ctx context.Context, root string, files *core.Files, name string) (*string, error) {
+	fullPath := filepath.Join(root, filepath.FromSlash(name))
+	info, err := os.Lstat(fullPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		slog.Warn("skipping unreadable project instruction path", "path", name, "error", err)
+		return nil, nil
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		if !info.Mode().IsRegular() {
+			slog.Warn("skipping non-regular project instruction path", "path", name, "mode", info.Mode().String())
+		}
+		return nil, nil
+	}
+	canonicalRoot, rootErr := filepath.EvalSymlinks(root)
+	resolved, resErr := filepath.EvalSymlinks(fullPath)
+	if rootErr != nil || resErr != nil {
+		slog.Warn("skipping dangling project instruction symlink", "path", name)
+		return nil, nil
+	}
+	rel, relErr := filepath.Rel(canonicalRoot, resolved)
+	if relErr != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		slog.Warn("skipping project instruction symlink outside worktree", "path", name)
+		return nil, nil
+	}
+	target := filepath.ToSlash(rel)
+	value, readErr := files.BoundedText(ctx, target, protocol.MAX_FRAME_BYTES)
+	if ctx.Err() != nil {
+		return nil, &protocol.Fault{Code: protocol.ErrorCodeCancelled, Message: "instruction loading was cancelled"}
+	}
+	if readErr != nil {
+		var fault *protocol.Fault
+		if errors.As(readErr, &fault) {
+			if fault.Code == protocol.ErrorCodeNotFound || (fault.Code == protocol.ErrorCodeInvalidRequest && strings.Contains(fault.Message, "only regular files can be read")) {
+				slog.Warn("skipping unreadable project instruction symlink target", "path", name, "target", target)
+				return nil, nil
+			}
+			return nil, &protocol.Fault{Code: fault.Code, Message: fmt.Sprintf("instructions at %s could not be read: %s", name, fault.Message)}
+		}
+		return nil, readErr
 	}
 	if value == nil {
 		return nil, instructionFault(fmt.Sprintf("instructions at %s exceed the %d-byte conversation history record capacity; reduce the instructions before retrying", name, protocol.MAX_FRAME_BYTES))
@@ -164,7 +224,16 @@ func Changes(previous canonical.Context, policy, environment, personal string, g
 			delta.Guides[key] = guide
 		}
 	}
-	if delta.Policy == nil && delta.Environment == nil && delta.Personal == nil && len(delta.Guides) == 0 {
+	// nil means no scan (for example a discussion turn); an empty snapshot is authoritative.
+	if guides != nil {
+		for key := range previous.Guides {
+			if _, ok := guides[key]; !ok {
+				delta.RemovedGuides = append(delta.RemovedGuides, key)
+			}
+		}
+		slices.Sort(delta.RemovedGuides)
+	}
+	if delta.Policy == nil && delta.Environment == nil && delta.Personal == nil && len(delta.Guides) == 0 && len(delta.RemovedGuides) == 0 {
 		return nil
 	}
 	return &delta

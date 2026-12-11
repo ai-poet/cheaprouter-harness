@@ -182,3 +182,19 @@ func TestStructuralEvidence(t *testing.T) {
 		t.Fatalf("unsupported Gemini cache estimate: %+v", got)
 	}
 }
+
+func TestDiagnoseUpstreamErrorClass(t *testing.T) {
+	t.Parallel()
+	if got := Diagnose(Round{Status: 502, Failure: "unavailable", UpstreamClass: "html_gateway", ResponseFormat: "html"}, nil); got.Code != "unavailable" || got.CauseKey != "html_gateway" {
+		t.Fatalf("html gateway verdict = %+v, want unavailable/html_gateway", got)
+	}
+	if got := Diagnose(Round{Status: 429, Failure: "rate_limited", UpstreamClass: "concurrency_limit"}, nil); got.Code != "rate_limited" || got.CauseKey != "concurrency_limit" {
+		t.Fatalf("concurrency limit verdict = %+v, want rate_limited/concurrency_limit", got)
+	}
+	if got := Diagnose(Round{Failure: "network", DialTimeout: true, UpstreamClass: "dial_timeout"}, nil); got.Code != "network" || got.CauseKey != "tcp-timeout" {
+		t.Fatalf("dial timeout verdict = %+v, want network/tcp-timeout preserved", got)
+	}
+	if got := Diagnose(Round{Status: 500, Failure: "unavailable", UpstreamClass: "raw secret provider text"}, nil); got.CauseKey != "" {
+		t.Fatalf("arbitrary upstream class leaked into verdict CauseKey: %+v", got)
+	}
+}

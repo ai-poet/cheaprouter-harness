@@ -9,6 +9,31 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
+// DefaultTeamContactID identifies the built-in default group directory contact
+// whose members automatically track all configured roles.
+const DefaultTeamContactID = protocol.DefaultTeamContactID
+
+// DefaultGroupContactKey is the canonical contact key for the built-in default group.
+const DefaultGroupContactKey = "team:" + DefaultTeamContactID
+
+func isDefaultTeamDirectory(a *protocol.ConversationAssociation) bool {
+	return a.IsDefaultTeamDiscussion()
+}
+
+func defaultGroupRoleModel(ctx context.Context, db *sql.Conn) (*protocol.RoleModel, error) {
+	roles, err := ReadRoles(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	for _, role := range roles {
+		if role.Model != nil && role.Model.Provider != (protocol.ProviderID{}) && strings.TrimSpace(role.Model.Model) != "" {
+			cp := *role.Model
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
 func requestsDirectory(a *protocol.ConversationAssociation) bool {
 	return a != nil && a.Namespace == protocol.DirectoryNamespace && a.RequestedDirectory != ""
 }
@@ -51,6 +76,20 @@ func prepareScopedContactStart(ctx context.Context, db *sql.Conn, draft *protoco
 			draft.Role = &protocol.RoleReference{ID: role.ID, Revision: role.Revision}
 		}
 	case protocol.DirectoryTeam:
+		if a.ID == DefaultTeamContactID {
+			if a.Team != nil || a.Bot != nil || draft.Role != nil || draft.Team != nil {
+				return zero, invalid("directory discussion does not match the default group")
+			}
+			roles, err := ReadRoles(ctx, db)
+			if err != nil {
+				return zero, err
+			}
+			if len(roles) == 0 {
+				return zero, fault(protocol.ErrorCodePermissionDenied, "no roles are configured")
+			}
+			bound, name = protocol.NewDefaultTeamDiscussion(), "Default group"
+			break
+		}
 		if a.Team == nil || *a.Team == (protocol.TeamID{}) || a.Team.String() != a.ID || a.Bot != nil ||
 			draft.Role != nil || draft.Team != nil && draft.Team.ID != *a.Team {
 			return zero, invalid("directory discussion does not match its Team")

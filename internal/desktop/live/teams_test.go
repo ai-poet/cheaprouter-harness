@@ -1,6 +1,7 @@
 package live
 
 import (
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -594,5 +595,316 @@ func TestNewDraftDefaultsToSingleModelAndRestoresOnTeamSwitch(t *testing.T) {
 	}
 	if comp.Team != "" || comp.Model != singleID || comp.Effort != 1 {
 		t.Fatalf("switching back to single model did not restore choice: team=%q model=%q effort=%v", comp.Team, comp.Model, comp.Effort)
+	}
+}
+func TestSetSessionTeamRevisionConflictRetriesAndClearsStaleSelection(t *testing.T) {
+	provider := protocol.NewProviderID()
+	leadID := protocol.NewRoleID()
+	teamID := protocol.NewTeamID()
+	sessID := protocol.NewSessionID()
+	baseConfig := protocol.DefaultSessionConfig()
+	baseConfig.Provider, baseConfig.Model = provider, "model-a"
+
+	initialSession := protocol.Session{
+		ID:       sessID,
+		Revision: 2,
+		Config:   baseConfig,
+		Roles:    protocol.DefaultRoleSnapshot(),
+	}
+	fresherSession := initialSession
+	fresherSession.Revision = 3
+
+	attempts := 0
+	transport := &conversationTestTransport{
+		snapshot: protocol.Snapshot{
+			Node: protocol.NodeID{1},
+			Providers: []protocol.ConversationProvider{{
+				ID:           provider,
+				Enabled:      true,
+				DefaultModel: "model-a",
+				Models:       []protocol.ConversationModel{{ID: "model-a"}},
+			}},
+			Roles: []protocol.RoleProfile{{
+				ID: leadID, Key: "lead", Name: "Lead", Revision: 1,
+				Model: &protocol.RoleModel{Provider: provider, Model: "model-a"},
+			}},
+			Teams: []protocol.TeamProfile{{
+				ID: teamID, Key: "team-a", Name: "Team A", Lead: &leadID, Members: []protocol.RoleID{leadID}, Revision: 5,
+			}},
+			Sessions: []protocol.Session{initialSession},
+		},
+	}
+	transport.handle = func(req protocol.Request) (link.Response, bool) {
+		if req.Command.Kind != "set_session_team" {
+			return link.Response{}, false
+		}
+		attempts++
+		payload := req.Command.Data.(protocol.CommandSetSessionExecutionPayload)
+		if payload.ExpectedRevision == 2 {
+			return link.Response{Fault: &protocol.Fault{Code: protocol.ErrorCodeRevisionConflict, Message: "session revision changed"}}, true
+		}
+		updated := fresherSession
+		updated.Revision = 4
+		updated.Roles = protocol.RoleSnapshot{
+			Execution: protocol.ConversationExecutionTeam,
+			Team:      &protocol.TeamReference{ID: teamID, Revision: 5},
+			Profiles:  []protocol.RoleProfile{{ID: leadID, Key: "lead", Name: "Lead", Revision: 1}},
+		}
+		return link.Response{Output: protocol.Output{Kind: "session", Data: updated}}, true
+	}
+
+	local := client.New(transport)
+	if err := local.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	r, err := New(t.Context(), local, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+
+	drain := func() {
+		tester := ui.NewTester(func(c *ui.Context) {
+			for {
+				r.mu.Lock()
+				if len(r.queue) == 0 {
+					r.mu.Unlock()
+					break
+				}
+				pending := r.queue
+				r.queue = nil
+				r.mu.Unlock()
+				for _, fn := range pending {
+					fn(c)
+				}
+			}
+		}, 120, 120)
+		r.workers.Wait()
+		tester.Frame()
+		r.workers.Wait()
+		tester.Frame()
+	}
+
+	// Case 1: session revision advances while set_session_team is in flight -> retries once and succeeds.
+	comp := composer.New(modelKey(provider, "model-a"))
+	comp.Team = teamID.String()
+	staleTeamRev := uint64(4)
+	r.teams.composers[sessID.String()] = &teamComposer{
+		composer:  comp,
+		revision:  2,
+		selecting: true,
+		selection: &protocol.TeamSelection{ID: teamID, Revision: &staleTeamRev},
+	}
+	r.admittedSessions[sessID.String()] = fresherSession
+
+	succeeded := false
+	r.withComposerTeam(initialSession, comp, func(protocol.Session) { succeeded = true })
+	drain()
+	if !succeeded || attempts != 2 {
+		t.Fatalf("expected single retry to succeed: succeeded=%v attempts=%d", succeeded, attempts)
+	}
+
+	// Case 2: persistent revision_conflict with no fresher revision clears selecting/selection instead of looping.
+	attempts = 0
+	transport.handle = func(req protocol.Request) (link.Response, bool) {
+		if req.Command.Kind != "set_session_team" {
+			return link.Response{}, false
+		}
+		attempts++
+		return link.Response{Fault: &protocol.Fault{Code: protocol.ErrorCodeRevisionConflict, Message: "conflict"}}, true
+	}
+	delete(r.admittedSessions, sessID.String())
+	teamRev := uint64(5)
+	state := &teamComposer{
+		composer:  comp,
+		revision:  2,
+		selecting: true,
+		selection: &protocol.TeamSelection{ID: teamID, Revision: &teamRev},
+	}
+	r.teams.composers[sessID.String()] = state
+	succeeded = false
+	r.withComposerTeam(initialSession, comp, func(protocol.Session) { succeeded = true })
+	drain()
+	if succeeded || attempts != 1 {
+		t.Fatalf("expected definite failure without loop: succeeded=%v attempts=%d", succeeded, attempts)
+	}
+	if state.selecting || state.selection != nil {
+		t.Fatalf("expected stale selecting/selection cleared on failure, got selecting=%v selection=%+v", state.selecting, state.selection)
+	}
+
+	// Case 3: set_session_team returning not_found from server reconciles stale team selection so next send does not loop.
+	attempts = 0
+	comp.Team = teamID.String()
+	transport.handle = func(req protocol.Request) (link.Response, bool) {
+		if req.Command.Kind != "set_session_team" {
+			return link.Response{}, false
+		}
+		attempts++
+		return link.Response{Fault: &protocol.Fault{Code: protocol.ErrorCodeNotFound, Message: "team does not exist"}}, true
+	}
+	r.teams.composers[sessID.String()] = &teamComposer{
+		composer:  comp,
+		revision:  2,
+		selecting: true,
+		selection: &protocol.TeamSelection{ID: teamID, Revision: &teamRev},
+	}
+	succeeded = false
+	r.withComposerTeam(initialSession, comp, func(protocol.Session) { succeeded = true })
+	drain()
+	if succeeded || attempts != 1 {
+		t.Fatalf("expected not_found failure without loop: succeeded=%v attempts=%d", succeeded, attempts)
+	}
+	if comp.Team == teamID.String() {
+		t.Fatalf("expected deleted team %s to be cleared from composer after server not_found, got %q", teamID, comp.Team)
+	}
+
+	// Case 4: local snapshot missing the selected team clears stale composer team/selecting state without looping.
+	attempts = 0
+	deletedTeamID := protocol.NewTeamID()
+	comp.Team = deletedTeamID.String()
+	missingState := &teamComposer{
+		composer:  comp,
+		revision:  2,
+		selecting: true,
+		selection: &protocol.TeamSelection{ID: deletedTeamID, Revision: &teamRev},
+	}
+	r.teams.composers[sessID.String()] = missingState
+	succeeded = false
+	r.withComposerTeam(initialSession, comp, func(protocol.Session) { succeeded = true })
+	drain()
+	if succeeded || attempts != 0 {
+		t.Fatalf("expected local not_found failure without server call: succeeded=%v attempts=%d", succeeded, attempts)
+	}
+	if comp.Team == deletedTeamID.String() {
+		t.Fatalf("expected deleted team %s to be cleared from composer after local not_found, got %q", deletedTeamID, comp.Team)
+	}
+	if missingState.selecting || missingState.selection != nil {
+		t.Fatalf("expected stale selecting/selection cleared on local not_found, got selecting=%v selection=%+v", missingState.selecting, missingState.selection)
+	}
+}
+
+func TestJSONRoundTrippedDirectoryRoleAndDefaultGroupNeverSendSetSessionTeam(t *testing.T) {
+	roleID := protocol.NewRoleID()
+	roleProfile := protocol.RoleProfile{ID: roleID, Key: "general-assistant", Name: "Assistant", Revision: 1}
+
+	// Simulate wire JSON deserialization where ConversationAssociation.Directory (json:"-") is empty.
+	roleSession := protocol.Session{
+		ID:       protocol.NewSessionID(),
+		Revision: 2,
+		Association: &protocol.ConversationAssociation{
+			Namespace: protocol.DirectoryNamespace,
+			Kind:      "bot_desk",
+			ID:        roleID.String(),
+		},
+		Roles: protocol.RoleSnapshot{
+			Profiles: []protocol.RoleProfile{roleProfile},
+		},
+	}
+	if !isDirectoryRoleSession(roleSession) {
+		t.Fatal("expected JSON-deserialized directory role session (Directory==\"\") to match isDirectoryRoleSession")
+	}
+	if isFixedRosterSession(roleSession) {
+		t.Fatal("directory role session must not be marked fixed-roster team")
+	}
+
+	defaultGroupSession := protocol.Session{
+		ID:       protocol.NewSessionID(),
+		Revision: 1,
+		Association: &protocol.ConversationAssociation{
+			Namespace: protocol.DirectoryNamespace,
+			Kind:      "squad_desk",
+			ID:        protocol.DefaultTeamContactID,
+		},
+		Roles: protocol.RoleSnapshot{
+			Execution: protocol.ConversationExecutionTeam,
+		},
+	}
+	if !isDefaultDirectoryTeamSession(defaultGroupSession) || !isFixedRosterSession(defaultGroupSession) {
+		t.Fatal("expected JSON-deserialized default group session (Directory==\"\") to match isDefaultDirectoryTeamSession and isFixedRosterSession")
+	}
+
+	ordinaryModelSession := protocol.Session{
+		ID:       protocol.NewSessionID(),
+		Revision: 1,
+		Association: &protocol.ConversationAssociation{
+			Namespace: "studio",
+			Kind:      "docs",
+			ID:        "default",
+		},
+		Roles: protocol.RoleSnapshot{
+			Execution: protocol.ConversationExecutionModel,
+		},
+	}
+	if isDefaultDirectoryTeamSession(ordinaryModelSession) || isFixedRosterSession(ordinaryModelSession) {
+		t.Fatal("ordinary model-mode session with ID=\"default\" must not match default directory team session")
+	}
+
+	var sentTeamCalls int
+	transport := &conversationTestTransport{
+		snapshot: protocol.Snapshot{
+			Node:     protocol.NodeID{1},
+			Roles:    []protocol.RoleProfile{roleProfile},
+			Sessions: []protocol.Session{roleSession, defaultGroupSession},
+		},
+		handle: func(req protocol.Request) (link.Response, bool) {
+			if req.Command.Kind == "set_session_team" {
+				sentTeamCalls++
+				return link.Response{Fault: &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "the directory recipient is fixed"}}, true
+			}
+			return link.Response{}, false
+		},
+	}
+	local := client.New(transport)
+	if err := local.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = local.Close() })
+	r, err := NewWithPreferences(t.Context(), local, preferences.Open(filepath.Join(t.TempDir(), "prefs.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	r.initTeams()
+
+	comp := composer.New("")
+	comp.Team = defaultTeamID
+	r.teams.composers[roleSession.ID.String()] = &teamComposer{
+		composer:  comp,
+		revision:  2,
+		selecting: true,
+	}
+	succeeded := false
+	r.withComposerTeam(roleSession, comp, func(protocol.Session) { succeeded = true })
+	if sentTeamCalls != 0 || !succeeded {
+		t.Fatalf("directory role session must not send set_session_team: sent=%d succeeded=%v", sentTeamCalls, succeeded)
+	}
+
+	groupComp := composer.New("")
+	groupComp.Team = defaultTeamID
+	r.teams.composers[defaultGroupSession.ID.String()] = &teamComposer{
+		composer:  groupComp,
+		revision:  1,
+		selecting: true,
+	}
+	succeeded = false
+	r.withComposerTeam(defaultGroupSession, groupComp, func(protocol.Session) { succeeded = true })
+	if sentTeamCalls != 0 || !succeeded {
+		t.Fatalf("default group session must not send set_session_team: sent=%d succeeded=%v", sentTeamCalls, succeeded)
+	}
+}
+
+func TestConversationActionsMessageInputKeepsTurnContextOutOfVisibleText(t *testing.T) {
+	t.Parallel()
+	actions := &conversationActions{
+		turnContext:  func() string { return "  Active mode: writing  " },
+		extraContext: "Extra note",
+	}
+	input := actions.messageInput(composer.Message{Text: "Write an introduction"})
+	if input.Text != "Write an introduction" {
+		t.Fatalf("visible Text polluted: %q", input.Text)
+	}
+	if input.Context != "Active mode: writing\n\nExtra note" {
+		t.Fatalf("hidden Context = %q", input.Context)
 	}
 }

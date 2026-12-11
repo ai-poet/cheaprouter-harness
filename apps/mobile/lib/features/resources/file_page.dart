@@ -16,14 +16,11 @@ import '../../runtime/session.dart';
 import '../../ui/kit.dart';
 import '../../ui/theme.dart';
 import '../../ui/toast.dart';
+import '../conversations/live/links.dart';
 import 'file_draft.dart';
 import 'files/code_view.dart';
 
-/// Retained by the browser so navigating back never discards a draft or retry ID.
-class FileDocument {
-  FileDraft? draft;
-  String? trashRequest;
-}
+export 'file_draft.dart' show FileDocument;
 
 class ResourceFilePage extends StatefulWidget {
   const ResourceFilePage({
@@ -366,7 +363,7 @@ class _ResourceFilePageState extends State<ResourceFilePage> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 12,
+                  fontSize: TypeScale.caption,
                   color: colors.onSurfaceVariant.withValues(alpha: .65),
                 ),
               ),
@@ -475,7 +472,7 @@ class _ResourceFilePageState extends State<ResourceFilePage> {
           enableSuggestions: false,
           style: const TextStyle(
             fontFamily: 'monospace',
-            fontSize: 14,
+            fontSize: TypeScale.secondary,
             height: 1.6,
           ),
           onChanged: (value) => setState(() => _draft!.text = value),
@@ -488,7 +485,13 @@ class _ResourceFilePageState extends State<ResourceFilePage> {
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
         child: MarkdownContent(
           _draft!.text,
-          onOpenFile: _openLink,
+          onOpenLink: (context, uri) {
+            if (!uri.hasScheme || uri.scheme == 'file') return _openLink(uri);
+            return ConversationLinks(
+              widget.host,
+              widget.worktree,
+            ).openUri(context, uri);
+          },
           imageBuilder: _images.image,
         ),
       );
@@ -507,7 +510,7 @@ class _Note extends StatelessWidget {
     child: Text(
       message,
       style: TextStyle(
-        fontSize: 12,
+        fontSize: TypeScale.caption,
         color: Theme.of(context).colorScheme.onSurfaceVariant,
       ),
     ),

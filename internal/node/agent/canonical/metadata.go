@@ -25,6 +25,7 @@ type Input struct {
 	TextPart       *uint64                          `json:"text_part,omitempty"`
 	CapabilityPart *uint64                          `json:"capability_part,omitempty"`
 	NoticePart     *uint64                          `json:"notice_part,omitempty"`
+	ContextPart    *uint64                          `json:"context_part,omitempty"`
 	NoticeIDs      []string                         `json:"notice_ids,omitempty"`
 	References     []protocol.ConversationReference `json:"references,omitempty"`
 }
@@ -88,13 +89,14 @@ type ToolStarted struct {
 	Name string  `json:"name"`
 }
 type Context struct {
-	Captured    bool             `json:"captured"`
-	Title       *string          `json:"title,omitempty"`
-	Policy      *string          `json:"policy,omitempty"`
-	Environment *string          `json:"environment,omitempty"`
-	Personal    *string          `json:"personal,omitempty"`
-	Guides      map[string]Guide `json:"guides,omitempty"`
-	LoadedTools *[]string        `json:"loaded_tools,omitempty"`
+	Captured      bool             `json:"captured"`
+	Title         *string          `json:"title,omitempty"`
+	Policy        *string          `json:"policy,omitempty"`
+	Environment   *string          `json:"environment,omitempty"`
+	Personal      *string          `json:"personal,omitempty"`
+	Guides        map[string]Guide `json:"guides,omitempty"`
+	RemovedGuides []string         `json:"removed_guides,omitempty"`
+	LoadedTools   *[]string        `json:"loaded_tools,omitempty"`
 }
 type Guide struct {
 	Path     string `json:"path"`

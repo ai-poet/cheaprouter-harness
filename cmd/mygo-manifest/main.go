@@ -34,6 +34,7 @@ import (
 const (
 	maxManifestSize = 1 << 20
 	maxArchiveSize  = 1 << 30
+	maxUnpackedSize = 8 << 30 // matches mygo v0.11.1 internal/update.MaxUnpackedSize
 	maxPreviousKeep = 3
 )
 
@@ -518,6 +519,9 @@ func validateArchive(archivePath, target string) error {
 	tr := tar.NewReader(gz)
 
 	topEntries := map[string]struct{}{}
+	symlinks := map[string]struct{}{}
+	var entryNames []string
+	var unpacked int64
 	hasExe := false
 	entryCount := 0
 	for {
@@ -533,13 +537,23 @@ func validateArchive(archivePath, target string) error {
 		if !fs.ValidPath(name) || name == "." {
 			return fmt.Errorf("invalid tar entry path %q", hdr.Name)
 		}
+		entryNames = append(entryNames, name)
 		switch hdr.Typeflag {
-		case tar.TypeDir, tar.TypeReg:
+		case tar.TypeDir:
+		case tar.TypeReg:
+			if hdr.Size < 0 {
+				return fmt.Errorf("invalid negative tar entry size for %q", hdr.Name)
+			}
+			if hdr.Size > maxUnpackedSize-unpacked {
+				return fmt.Errorf("archive unpacked size exceeds %d bytes", maxUnpackedSize)
+			}
+			unpacked += hdr.Size
 		case tar.TypeSymlink:
 			resolved := path.Join(path.Dir(name), hdr.Linkname)
 			if path.IsAbs(hdr.Linkname) || !fs.ValidPath(resolved) {
 				return fmt.Errorf("symlink %q -> %q escapes archive root", hdr.Name, hdr.Linkname)
 			}
+			symlinks[name] = struct{}{}
 		default:
 			return fmt.Errorf("unsupported tar entry type %v for %q", hdr.Typeflag, hdr.Name)
 		}
@@ -547,6 +561,16 @@ func validateArchive(archivePath, target string) error {
 		topEntries[top] = struct{}{}
 		if strings.HasSuffix(strings.ToLower(name), ".exe") && !strings.Contains(name, "/") {
 			hasExe = true
+		}
+	}
+	// Reject entries traversing a symlink directory, matching mygo v0.11.1 os.Root extraction.
+	if len(symlinks) > 0 {
+		for _, name := range entryNames {
+			for dir := path.Dir(name); dir != "." && dir != "/"; dir = path.Dir(dir) {
+				if _, isLink := symlinks[dir]; isLink {
+					return fmt.Errorf("tar entry %q traverses symlink %q", name, dir)
+				}
+			}
 		}
 	}
 	if entryCount == 0 {

@@ -113,6 +113,8 @@ func (a *Attempt) finishTransport(err error, secrets []protocol.Secret, c *attem
 		round.Failure = string(a.Failure.Kind)
 		round.Forbidden = a.Failure.forbidden
 		round.DialTimeout = a.Failure.tcpDialTimeout
+		round.UpstreamClass = string(a.Failure.UpstreamClass())
+		round.ResponseFormat = string(a.Failure.ResponseFormat())
 		if delay := retryHint(a.Failure, a.Finished); delay > 0 {
 			ms := uint64(delay.Milliseconds())
 			round.RetryAfterMs = &ms
@@ -147,7 +149,14 @@ func (a *Attempt) finishTransport(err error, secrets []protocol.Secret, c *attem
 	if a.Failure != nil {
 		// Provider prose can contain arbitrary request data; the redacted
 		// response sidecar, not the index row, owns that diagnostic.
-		f.Failure = map[string]string{"kind": string(a.Failure.Kind)}
+		failure := map[string]string{"kind": string(a.Failure.Kind)}
+		if class := a.Failure.UpstreamClass(); class != "" {
+			failure["upstream_error_class"] = string(class)
+		}
+		if format := a.Failure.ResponseFormat(); format != "" {
+			failure["response_format"] = string(format)
+		}
+		f.Failure = failure
 	}
 	if a.RetryDelay != nil {
 		f.Retry = map[string]any{"index": a.Index + 1, "limit": a.RetryLimit, "delay_ms": a.RetryDelay.Milliseconds(), "reason": a.Failure.Kind}

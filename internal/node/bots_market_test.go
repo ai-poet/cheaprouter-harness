@@ -304,3 +304,44 @@ func TestMarketBotUpdateKeepsIdentityAndPersonalSkills(t *testing.T) {
 		t.Fatalf("update did not preserve identity or personal data: %+v", got)
 	}
 }
+
+func TestMarketBotCatalogAllowsCustomCategoriesAndRejectsInvalid(t *testing.T) {
+	t.Parallel()
+	custom := []string{"writing", "office", "marketing", "design", "professional", "life", "写作"}
+	items := make([]string, 0, len(custom))
+	for i, cat := range custom {
+		v := marketTestTemplate()
+		v.ID = fmt.Sprintf("custom-bot-%d", i)
+		v.Category = cat
+		if cat == "office" {
+			v.CategoryLabels = map[string]string{"zh-CN": "办公", "en": "Office"}
+		}
+		items = append(items, marketTestItem(t, v))
+	}
+	doc := `{"schema_version":1,"categories":{"writing":{"zh-CN":"写作","en":"Writing"}},"bots":[` + strings.Join(items, ",") + `]}`
+	bots, categories, err := decodeMarketCatalog([]byte(doc))
+	if err != nil {
+		t.Fatalf("expected custom categories to pass validation, got: %v", err)
+	}
+	if len(bots) != len(custom) {
+		t.Fatalf("decoded bots = %d, want %d", len(bots), len(custom))
+	}
+	if categories["writing"]["zh-CN"] != "写作" {
+		t.Fatalf("unexpected catalog categories: %+v", categories)
+	}
+	if bots[0].entry.Category != "writing" || bots[0].entry.CategoryLabels["zh-CN"] != "写作" {
+		t.Fatalf("expected top-level category labels propagated to entry: %+v", bots[0].entry)
+	}
+	if bots[1].entry.Category != "office" || bots[1].entry.CategoryLabels["en"] != "Office" {
+		t.Fatalf("expected entry-level category labels preserved: %+v", bots[1].entry)
+	}
+
+	for _, bad := range []string{"   ", " writing", "writing\n", "bad\x00cat", strings.Repeat("a", 65)} {
+		v := marketTestTemplate()
+		v.Category = bad
+		invalidDoc := marketTestDocument(marketTestItem(t, v))
+		if _, _, err := decodeMarketCatalog([]byte(invalidDoc)); err == nil {
+			t.Fatalf("expected invalid category %q to fail validation", bad)
+		}
+	}
+}

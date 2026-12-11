@@ -30,7 +30,12 @@ type receipt struct {
 // failure it recorded. No receipt is no notice.
 func readReceipt(directory, installed, running string) (string, error) {
 	path := filepath.Join(directory, "receipt.json")
-	file, err := os.Open(path)
+	var file *os.File
+	err := retryWindowsFileOp(func() error {
+		var openErr error
+		file, openErr = os.Open(path)
+		return openErr
+	})
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
@@ -54,7 +59,7 @@ func readReceipt(directory, installed, running string) (string, error) {
 		return "", ioFailure(err)
 	}
 	archived.Close()
-	if err := os.Rename(path, archived.Name()); err != nil {
+	if err := retryWindowsFileOp(func() error { return os.Rename(path, archived.Name()) }); err != nil {
 		_ = os.Remove(archived.Name())
 		return "", ioFailure(err)
 	}
@@ -108,8 +113,15 @@ func cleanup(backup, installed string) {
 		info, err := os.Lstat(path)
 		return err == nil && info.IsDir()
 	}
+	hasBundle := false
+	for _, bundle := range []string{core.MacOSBundleName, core.WindowsInstallDirName, filepath.Base(installed)} {
+		if packageComponent(bundle) && directory(filepath.Join(backup, bundle)) {
+			hasBundle = true
+			break
+		}
+	}
 	if installed == "" || !filepath.IsAbs(backup) || !strings.HasPrefix(filepath.Base(backup), ".sailry-update-backup-") ||
-		!directory(backup) || !directory(filepath.Join(backup, core.MacOSBundleName)) {
+		!directory(backup) || !hasBundle {
 		log.Printf("desktop update: backup kept unverified")
 		return
 	}

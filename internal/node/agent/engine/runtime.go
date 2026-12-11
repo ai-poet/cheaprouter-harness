@@ -43,6 +43,11 @@ type Options struct {
 	Telemetry          *telemetry.Control
 	RequestObserver    func(model.RequestObservation)
 	FollowUps          bool
+	ApprovalAdvice     bool
+	// SmartApproval enables opt-in PermissionSmart automated review for bounded
+	// low-risk approvals. Defaults to false; high-risk operations always fall
+	// back to manual human approval even when enabled.
+	SmartApproval bool
 	// Working, when set, brackets every running turn.
 	Working func() func()
 	// StopCommands, when set, stops a session's background commands. The
@@ -68,6 +73,7 @@ type Runtime struct {
 	stopCommands      func(protocol.SessionID)
 	stopTransient     func(protocol.SessionID)
 	followUps         bool
+	smartApproval     bool
 	db                *store.Handle
 	node              protocol.NodeID
 	profile           string
@@ -90,6 +96,7 @@ type Runtime struct {
 	decisions         sync.Mutex
 	publication       sync.Mutex
 	afterTurnSessions map[protocol.SessionID]struct{} // guarded by publication
+	approvalAdvice    *approvalAdviser
 	statisticsMu      sync.Mutex
 	statistics        map[protocol.SessionID]bool
 	statisticsOwners  sync.WaitGroup
@@ -124,6 +131,8 @@ type execution struct {
 	botMemoryScoped   bool
 	botMemorySaves    map[string]string
 	botMemoryReads    map[string]protocol.BotMemory
+	botSkills         []protocol.RoleSkillSummary
+	botSkillCatalog   string
 	rolePolicy        string
 	foreground        []*delegatedChild
 	foregroundSteered bool
@@ -134,6 +143,7 @@ type execution struct {
 	// sessionRoute: the model keeps the session's history and receives only
 	// new messages, so rewriting earlier ones would replay all of it.
 	sessionRoute          bool
+	contextLimit          uint32
 	childBudget           uint64
 	finishing             bool
 	commandsStopped       bool // guarded by Runtime.publication
@@ -158,6 +168,9 @@ type execution struct {
 	failedInferenceRecord string
 	inferenceCause        error
 	suggestion            suggestionCandidate
+	approvalReviewer      approvalReviewer
+	exploreStreak         int
+	exploreReads          int
 }
 
 func New(db *store.Handle, node protocol.NodeID, profile string, frames *feed.Hub, publish func(), options Options) *Runtime {
@@ -170,8 +183,13 @@ func New(db *store.Handle, node protocol.NodeID, profile string, frames *feed.Hu
 	if options.Model == nil {
 		options.Model = model.New
 	}
-	ctx, cancel := context.WithCancel(model.WithRequestObserver(store.WithPluginAvailability(context.Background(), options.PluginAvailability), options.RequestObserver))
-	return &Runtime{followUps: options.FollowUps, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
+	baseCtx := store.WithSmartApproval(store.WithPluginAvailability(context.Background(), options.PluginAvailability), options.SmartApproval)
+	ctx, cancel := context.WithCancel(model.WithRequestObserver(baseCtx, options.RequestObserver))
+	r := &Runtime{followUps: options.FollowUps, smartApproval: options.SmartApproval, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
+	if options.ApprovalAdvice {
+		r.approvalAdvice = &approvalAdviser{changed: make(chan struct{}), pending: make(map[approvalReviewKey]*approvalReview)}
+	}
+	return r
 }
 
 // Recover closes interrupted owners and holds every surviving queue. It never
@@ -412,9 +430,18 @@ func (r *Runtime) stopTurnCommands(session protocol.SessionID, x *execution) {
 // Committed wakes owners only after a controller transaction has committed.
 // The durable queue remains the sole source of admitted work.
 func (r *Runtime) Committed() {
+	r.CommittedFor()
+}
+
+// CommittedFor wakes only active owners for the given sessions (or all active
+// owners when no sessions are specified).
+func (r *Runtime) CommittedFor(sessions ...protocol.SessionID) {
 	r.mu.Lock()
 	owners := make([]*execution, 0, len(r.active))
 	for _, x := range r.active {
+		if len(sessions) > 0 && !slices.Contains(sessions, x.inv.Session.ID) {
+			continue
+		}
 		owners = append(owners, x)
 	}
 	r.mu.Unlock()

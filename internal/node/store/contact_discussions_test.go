@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/node/admission"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
@@ -137,6 +138,151 @@ func TestDirectoryDiscussionReuseArchiveAndRunningProtection(t *testing.T) {
 		next, _, err := QueueModuleTurn(ctx, db, node, storage.Profile, "fixture-module", protocol.NewOrderedRequestID(), bot.ID, message)
 		if err != nil || next.Session != third.ID {
 			return fmt.Errorf("new module wake did not follow the active directory session: %+v, %v", next, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDefaultGroupDirectoryDiscussionLifecycleAndDynamicRoles(t *testing.T) {
+	storage, node, base, _, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	ctx := t.Context()
+	err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		local, err := LocalUser(ctx, db)
+		if err != nil {
+			return err
+		}
+		ctx := WithUser(ctx, local)
+
+		// Remove any seeded roles to verify default group requires at least one role.
+		if _, err := db.ExecContext(ctx, "DELETE FROM roles"); err != nil {
+			return err
+		}
+		if _, _, err := createSession(ctx, db, node, storage.Profile, protocol.CommandCreateSessionPayload{
+			Association:   protocol.NewDefaultTeamDiscussion(),
+			ReuseExisting: true,
+		}); !privateBotFault(err, protocol.ErrorCodePermissionDenied) {
+			return fmt.Errorf("default group with zero roles = %v, want permission_denied", err)
+		}
+
+		// Reject forged default group association carrying a team ID.
+		bogusTeam := protocol.NewTeamID()
+		forged := protocol.NewDefaultTeamDiscussion()
+		forged.Team = &bogusTeam
+		if _, _, err := createSession(ctx, db, node, storage.Profile, protocol.CommandCreateSessionPayload{
+			Association: forged,
+		}); !privateBotFault(err, protocol.ErrorCodeInvalidRequest) {
+			return fmt.Errorf("forged default group = %v, want invalid_request", err)
+		}
+
+		// Add first role with explicit model; clear defaults so defaultGroupRoleModel fallback is exercised.
+		roleA := protocol.DefaultRoleProfile()
+		roleA.ID, roleA.Key, roleA.Name = protocol.NewRoleID(), "alpha", "Alpha"
+		roleA.Model = &protocol.RoleModel{Provider: base.Config.Provider, Model: base.Config.Model}
+		roleA, err = putRole(ctx, db, roleA, 0)
+		if err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(ctx, "DELETE FROM defaults"); err != nil {
+			return err
+		}
+
+		out, _, err := createSession(ctx, db, node, storage.Profile, protocol.CommandCreateSessionPayload{
+			Association:   protocol.NewDefaultTeamDiscussion(),
+			ReuseExisting: true,
+		})
+		if err != nil {
+			return err
+		}
+		groupSession := out.Data.(protocol.Session)
+		if !groupSession.Association.IsDefaultTeamDiscussion() || groupSession.Roles.Team != nil ||
+			groupSession.Roles.Execution != protocol.ConversationExecutionTeam || groupSession.Activity.Title != "Default group" {
+			return fmt.Errorf("unexpected default group session: %+v", groupSession)
+		}
+		if groupSession.Config.Provider != base.Config.Provider || groupSession.Config.Model != base.Config.Model {
+			return fmt.Errorf("default group did not resolve first role model: %+v", groupSession.Config)
+		}
+
+		// Wire round-trip must preserve IsDefaultTeamDiscussion.
+		raw, err := json.Marshal(groupSession)
+		if err != nil {
+			return err
+		}
+		var wire protocol.Session
+		if err := json.Unmarshal(raw, &wire); err != nil || !wire.Association.IsDefaultTeamDiscussion() {
+			return fmt.Errorf("wire round-trip lost default group binding: %+v, %v", wire.Association, err)
+		}
+
+		// Reuse returns the same active default group session.
+		reused, events, err := createSession(ctx, db, node, storage.Profile, protocol.CommandCreateSessionPayload{
+			Association:   protocol.NewDefaultTeamDiscussion(),
+			ReuseExisting: true,
+		})
+		if err != nil || reused.Data.(protocol.Session).ID != groupSession.ID || len(events) != 0 {
+			return fmt.Errorf("default group reuse failed: %+v, events=%d, err=%v", reused, len(events), err)
+		}
+
+		// Add a second role AFTER session creation and address it in a follow-up turn.
+		roleB := protocol.DefaultRoleProfile()
+		roleB.ID, roleB.Key, roleB.Name = protocol.NewRoleID(), "beta", "Beta"
+		roleB.Model = &protocol.RoleModel{Provider: base.Config.Provider, Model: base.Config.Model}
+		roleB, err = putRole(ctx, db, roleB, 0)
+		if err != nil {
+			return err
+		}
+
+		msg := protocol.DefaultConversationInput()
+		msg.Text = "Hey @Beta, handle this"
+		msg.References = []protocol.ConversationReference{{
+			Target: protocol.ConversationReferenceTarget{Kind: "agent", Data: protocol.RoleReference{ID: roleB.ID, Revision: roleB.Revision}},
+			Label:  roleB.Name,
+		}}
+		req := protocol.NewRequest(node, protocol.Command{
+			Kind: "submit_turn",
+			Data: &protocol.CommandSubmitTurnPayload{
+				Session:          groupSession.ID,
+				ExpectedRevision: groupSession.Revision,
+				Message:          msg,
+			},
+		})
+		body, err := encode(req)
+		if err != nil {
+			return err
+		}
+		if _, err := admission.Admit(ctx, db, node, req, body); err != nil {
+			return err
+		}
+		turnOut, _, err := ExecuteAgentCommand(ctx, db, node, storage.Profile, node, req, now)
+		if err != nil {
+			return err
+		}
+		turn := turnOut.Data.(protocol.QueuedTurn)
+		if len(turn.Roles.Profiles) != 2 {
+			return fmt.Errorf("default group turn did not dynamically include newly added role: %+v", turn.Roles.Profiles)
+		}
+		if turn.Speaker == nil || turn.Speaker.ID != roleB.ID.String() {
+			return fmt.Errorf("default group turn speaker = %+v, want %s", turn.Speaker, roleB.ID)
+		}
+		// readTurnCapture must preserve speaker model for default group turns.
+		captured, err := readTurnCapture(ctx, db, turn.ID)
+		if err != nil {
+			return err
+		}
+		if captured.Speaker == nil || captured.Speaker.ID != roleB.ID.String() || captured.Config.Model != base.Config.Model {
+			return fmt.Errorf("readTurnCapture for default group = %+v", captured)
+		}
+
+		// agentStatisticsBudget fallback when session.Config.Model is empty.
+		statSession := groupSession
+		statSession.Config.Provider, statSession.Config.Model = protocol.ProviderID{}, ""
+		if _, _, err := FinishTurn(ctx, db, turn.ID, protocol.ConversationStatusCompleted, nil, now); err != nil {
+			return err
+		}
+		budget, err := agentStatisticsBudget(ctx, db, statSession)
+		if err != nil || budget == nil || budget.Model != base.Config.Model {
+			return fmt.Errorf("agentStatisticsBudget for default group = %+v, err=%v", budget, err)
 		}
 		return nil
 	})

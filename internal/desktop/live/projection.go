@@ -11,6 +11,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/host"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
@@ -75,7 +76,11 @@ func Sidebar(snapshot protocol.Snapshot, prefs preferences.Data) *viewmodel.Data
 			if contact.Kind == protocol.DirectoryBot && cv.Bot != nil {
 				contact.Name, contact.Avatar = cv.Bot.Name, cv.Bot.Avatar
 			} else if contact.Kind == protocol.DirectoryTeam {
-				contact.Name = teams[*s.Association.Team]
+				if s.Association.Team != nil {
+					contact.Name = teams[*s.Association.Team]
+				} else if contact.ID == protocol.DefaultTeamContactID {
+					contact.Name = i18n.In("en", "team_default")
+				}
 			}
 			cv.Directory = contact
 			if cv.Title == "" {

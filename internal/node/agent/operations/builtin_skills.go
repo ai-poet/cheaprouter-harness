@@ -2,8 +2,11 @@ package operations
 
 import (
 	"embed"
+	"io/fs"
+	"path"
 	"sync"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/node/plugins"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
@@ -44,4 +47,29 @@ func BuiltinSkillKeys() ([]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// ReadBuiltinSkill reads an embedded built-in skill document by skill name.
+func ReadBuiltinSkill(skillName string) (protocol.PluginSkillsDocument, bool, error) {
+	pkgs, err := builtinPackages()
+	if err != nil {
+		return protocol.PluginSkillsDocument{}, false, err
+	}
+	for _, p := range pkgs {
+		for _, s := range p.Skills {
+			if s.Name != skillName {
+				continue
+			}
+			data, err := fs.ReadFile(builtinSkillsFS, path.Join("skills", s.Name, "SKILL.md"))
+			if err != nil {
+				return protocol.PluginSkillsDocument{}, false, err
+			}
+			parsed, err := plugins.ParseSkill(data, "")
+			if err != nil {
+				return protocol.PluginSkillsDocument{}, false, err
+			}
+			return protocol.PluginSkillsDocument{Skill: parsed, Content: string(data)}, true, nil
+		}
+	}
+	return protocol.PluginSkillsDocument{}, false, nil
 }

@@ -80,39 +80,48 @@ type Node struct {
 	watches          *workspaceWatches
 	codeIndex        *codeIndexControls
 	projectRoot      string // canonical directory, when configured
+	smartApproval    bool   // opt-in PermissionSmart feature flag (default off)
 	computerOverlay  computer.Overlay
+	computerScreen   computer.Screen
+	computerMirror   computer.Mirror
 	environment      process.Environment
 	processAfter     func(time.Duration) <-chan time.Time
 	locks            workspaceLocks
 	stored           storedFiles
 	keptWorktrees    keptWorktrees
+	storageCleanMu   sync.Mutex
 	profile          *Profile
 	ctx              context.Context
 	// admitting orders durable writes with their lane enqueue. Stop takes it
 	// before mu so it cannot drain a lane while an admission is in flight.
-	admitting         sync.Mutex
-	mu                sync.Mutex
-	stopped           bool
-	lanes             [2]commandLane
-	work              sync.WaitGroup
-	closed            chan struct{}
-	stopDone          chan struct{}
-	stopErr           error
-	abandoned         atomic.Bool   // shutdown released the profile at its deadline: no collection starts
-	grace             time.Duration // replaces shutdownGrace in tests
-	agent             *engine.Runtime
-	cooldowns         *model.Cooldowns
-	modelFactory      func(context.Context, model.Binding) (fantasy.LanguageModel, error)
-	forward           func(context.Context, protocol.Request) (link.Admission, error) // sends an import to its paired target
-	forwards          atomic.Int32
-	forwarding        sync.Map      // request IDs whose forward is in flight
-	mediaPoll         time.Duration // interval between video job reads
-	imageStudio       *nodeImageStudio
-	botMarket         *botMarket
-	feed              *feed.Hub
-	providerDirectory providers.Directory
-	subscribersMu     sync.Mutex
-	subscribers       map[*events]struct{}
+	admitting              sync.Mutex
+	mu                     sync.Mutex
+	stopped                bool
+	lanes                  [2]commandLane
+	work                   sync.WaitGroup
+	closed                 chan struct{}
+	stopDone               chan struct{}
+	stopErr                error
+	abandoned              atomic.Bool   // shutdown released the profile at its deadline: no collection starts
+	grace                  time.Duration // replaces shutdownGrace in tests
+	agent                  *engine.Runtime
+	cooldowns              *model.Cooldowns
+	modelFactory           func(context.Context, model.Binding) (fantasy.LanguageModel, error)
+	forward                func(context.Context, protocol.Request) (link.Admission, error) // sends an import to its paired target
+	forwards               atomic.Int32
+	forwarding             sync.Map      // request IDs whose forward is in flight
+	mediaPoll              time.Duration // interval between video job reads
+	imageStudio            *nodeImageStudio
+	botMarket              *botMarket
+	marketSourcesOnce      sync.Once
+	marketSources          *MarketSourceRegistry
+	configureMarketSources func(*MarketSourceRegistry)
+	customBotMarketsMu     sync.Mutex
+	customBotMarkets       map[string]*botMarket
+	feed                   *feed.Hub
+	providerDirectory      providers.Directory
+	subscribersMu          sync.Mutex
+	subscribers            map[*events]struct{}
 
 	modules           moduleapi.Assembly
 	registeredModules []registeredModule // indexed in assembly order
@@ -147,6 +156,7 @@ type commandJob struct {
 	admitted   bool
 	completion chan link.Response
 	provider   *providers.Prepared
+	roleSkill  protocol.RoleSkill
 }
 
 var _ link.Handler = (*Node)(nil)
@@ -155,22 +165,32 @@ var _ link.Handler = (*Node)(nil)
 type Options struct {
 	// ProjectRoot restricts project and workspace file paths to an existing
 	// local directory. Empty preserves normal Node behavior.
-	ProjectRoot   string
-	Assembly      moduleapi.Assembly
-	Headless      bool
-	MCP           *mcp.Options
-	Python        *python.Options
-	DispatchClock clockwork.Clock
-	Network       *link.NetworkScope
-	Model         func(context.Context, model.Binding) (fantasy.LanguageModel, error)
-	Fetch         web.FetchOptions
-	Search        web.SearchOptions
-	Environment   *process.Environment
-	Git           workspacegit.Options
-	Process       process.Options
-	Power         power.Backend
-	Telemetry     telemetry.Options
-	ImageStudio   *ImageStudioOptions
+	ProjectRoot            string
+	Assembly               moduleapi.Assembly
+	Headless               bool
+	MCP                    *mcp.Options
+	Python                 *python.Options
+	DispatchClock          clockwork.Clock
+	Network                *link.NetworkScope
+	Model                  func(context.Context, model.Binding) (fantasy.LanguageModel, error)
+	Fetch                  web.FetchOptions
+	Search                 web.SearchOptions
+	Environment            *process.Environment
+	Git                    workspacegit.Options
+	Process                process.Options
+	Power                  power.Backend
+	Telemetry              telemetry.Options
+	ImageStudio            *ImageStudioOptions
+	ConfigureMarketSources func(*MarketSourceRegistry)
+
+	// ApprovalAdvice enables process-local suggestions for the Desktop controller.
+	ApprovalAdvice bool
+
+	// SmartApproval enables opt-in PermissionSmart admission, workspace
+	// auto-approval of reversible edits, automated pre-review for bounded
+	// low-risk commands, and Link capability advertisement. Defaults to false.
+	SmartApproval bool
+
 	// Scripted models opt into auxiliary requests so their turn scripts stay deterministic.
 	scriptedSuggestions bool
 	knowledge           func(*knowledgeservice.Options)
@@ -218,14 +238,15 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 		_ = profile.Close()
 		return nil, err
 	}
-	nodeContext, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	value := &Node{cancel: cancel, profile: profile, projectRoot: options.ProjectRoot, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
+	nodeContext, cancel := context.WithCancel(store.WithSmartApproval(context.WithoutCancel(ctx), options.SmartApproval))
+	value := &Node{cancel: cancel, profile: profile, projectRoot: options.ProjectRoot, smartApproval: options.SmartApproval, ctx: nodeContext, knowledgeAdjust: options.knowledge, closed: make(chan struct{}), stopDone: make(chan struct{}), subscribers: make(map[*events]struct{})}
 	value.modules, value.registeredModules = assembly, registered
 	if len(registered) != 0 {
 		value.moduleClock = options.DispatchClock
 	}
 	value.imageStudio = newNodeImageStudio(profile.Ownership.Path, options.ImageStudio)
 	value.botMarket = newBotMarket(profile.Ownership.Path, os.Getenv(botMarketURL))
+	value.configureMarketSources = options.ConfigureMarketSources
 	for index := range value.lanes {
 		value.lanes[index] = commandLane{wake: make(chan struct{}, 1), done: make(chan struct{})}
 	}
@@ -289,7 +310,7 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 	value.modelFactory = options.Model
 	value.mediaPoll = model.MediaVideoPoll
 	value.telemetry = newTelemetry(options.Telemetry)
-	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{FollowUps: options.Model == nil || options.scriptedSuggestions, Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
+	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{FollowUps: options.Model == nil || options.scriptedSuggestions, ApprovalAdvice: options.ApprovalAdvice, SmartApproval: options.SmartApproval, Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
 	if err := value.agent.Recover(ctx); err != nil {
 		cancel()
 		value.closeAuth()
@@ -646,7 +667,7 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 			return link.Admission{}, nodeFault(err)
 		}
 		node.publish()
-		node.agent.Committed()
+		node.notifyAgentCommitted(request.Command, result)
 		completion <- result
 		close(completion)
 		return accepted, nil
@@ -723,7 +744,7 @@ func externalCommand(command protocol.Command) bool {
 		return true
 	case "submit_turn", "submit_task", "continue_turn", "compact_context", "start_queued_turn", "retry_child_turn", "send_queued_turn", "replace_turn":
 		return true
-	case "create_project", "register_project", "update_project", "remove_project", "register_worktree":
+	case "create_project", "register_project", "update_project", "remove_project", "register_worktree", "install_role_skill":
 		return true
 	case "remove_session", "remove_sessions":
 		// A removal can wait for the turns it stops, so it runs in a lane.
@@ -754,7 +775,7 @@ func supportedCommand(kind string) bool {
 		return true
 	case "deliver_background", "continue_turn":
 		return true
-	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_bot_catalog", "install_market_bot":
+	case "read_bot_memory", "save_bot_memory", "undo_bot_memory", "read_role_skills", "put_role_skill", "remove_role_skill", "set_role_skill_enabled", "install_role_skill", "read_bot_catalog", "list_market_sources", "install_market_bot":
 		return true
 	case "create_project", "update_project", "remove_project", "register_worktree", "create_session", "import_session", "rename_session", "set_session_archived", "set_session_read", "archive_sessions", "remove_session", "remove_sessions", "set_session_order", "mark_notification_read", "mark_notifications_read", "dismiss_read_notifications", "dismiss_notifications", "publish_notification", "save_power_settings", "reset_telemetry_identity", "save_telemetry_settings":
 		return true
@@ -769,10 +790,13 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 	if accessErr != nil {
 		return response(protocol.Output{}, accessErr)
 	}
+	if request.Command.Kind == "list_market_sources" {
+		return response(protocol.Output{Kind: "market_sources", Data: node.listMarketSources(ctx)}, nil)
+	}
 	if request.Command.Kind == "read_bot_catalog" {
 		input := request.Command.Data.(*protocol.ReadBotCatalog)
-		listing := node.botMarket.listing(ctx, input.Revalidate)
-		return response(protocol.Output{Kind: "bot_catalog", Data: listing}, ctx.Err())
+		listing, err := node.readBotCatalog(ctx, input)
+		return response(protocol.Output{Kind: "bot_catalog", Data: listing}, err)
 	}
 	if q, ok := request.Command.Data.(*protocol.TraceExportQuery); ok {
 		out, err := node.transfers.DownloadTrace(ctx, caller, *q)
@@ -887,6 +911,10 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 			value, err := store.ReadBotMemory(ctx, db, request.Command.Data.(*protocol.ReadBotMemory).Role)
 			output = protocol.Output{Kind: "bot_memory", Data: value}
 			return err
+		case "read_role_skills":
+			value, err := store.ReadRoleSkills(ctx, db, request.Command.Data.(*protocol.ReadRoleSkills).Role)
+			output = protocol.Output{Kind: "role_skills", Data: value}
+			return err
 
 		case "read_activity_catalog":
 			value, err := store.ReadActivityCatalog(ctx, db, node.ID())
@@ -953,6 +981,9 @@ func (node *Node) run(lane *commandLane) {
 		if prepareErr == nil && store.SupportsProviderCommand(job.request.Command.Kind) {
 			job.provider, prepareErr = node.prepareProvider(ctx, job.caller, job.request)
 		}
+		if prepareErr == nil && job.request.Command.Kind == "install_role_skill" {
+			job.roleSkill, prepareErr = node.prepareRoleSkillInstall(ctx, job.request.Command.Data.(*protocol.InstallRoleSkill))
+		}
 		// A clone and the checks above run unlocked; recording which roots
 		// exist excludes workspace effects. Creating or removing a worktree
 		// runs Git as an effect that this exclusion waits for (workspaceIO):
@@ -973,7 +1004,7 @@ func (node *Node) run(lane *commandLane) {
 			result = node.unapplied(job.caller, job.request.ID, err)
 		} else {
 			node.publish()
-			node.agent.Committed()
+			node.notifyAgentCommitted(job.request.Command, result)
 			if job.request.Command.Kind == "remove_project" && result.Fault == nil {
 				node.removeProjectCodeIndexes(job.request.Command)
 			}
@@ -995,6 +1026,57 @@ func (node *Node) commandContext(job commandJob) context.Context {
 		}
 	}
 	return ctx
+}
+
+func (node *Node) notifyAgentCommitted(command protocol.Command, result link.Response) {
+	if result.Fault != nil {
+		return
+	}
+	if session, ok := commandWakeSession(command, result); ok {
+		node.agent.CommittedFor(session)
+		return
+	}
+	node.agent.Committed()
+}
+
+// commandWakeSession returns the single target session for commands whose
+// committed effects are strictly scoped to that session, avoiding unnecessary
+// wakes and SQLite reads on unrelated active turns.
+func commandWakeSession(command protocol.Command, result link.Response) (protocol.SessionID, bool) {
+	if result.Fault != nil {
+		return protocol.SessionID{}, false
+	}
+	switch v := command.Data.(type) {
+	case *protocol.CommandSubmitTurnPayload:
+		return v.Session, true
+	case *protocol.CommandQueueTurnPayload:
+		return v.Session, true
+	case *protocol.CommandCompactContextPayload:
+		return v.Session, true
+	case *protocol.CommandSetSessionConfigPayload:
+		return v.Session, true
+	case *protocol.CommandSetQueuePausedPayload:
+		return v.Session, true
+	case *protocol.CommandGuideTurnPayload:
+		switch q := result.Output.Data.(type) {
+		case protocol.QueuedTurn:
+			return q.Session, true
+		case *protocol.QueuedTurn:
+			if q != nil {
+				return q.Session, true
+			}
+		}
+	case *protocol.CommandStartQueuedTurnPayload:
+		switch run := result.Output.Data.(type) {
+		case protocol.ConversationRun:
+			return run.Session, true
+		case *protocol.ConversationRun:
+			if run != nil {
+				return run.Session, true
+			}
+		}
+	}
+	return protocol.SessionID{}, false
 }
 
 func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareErr error) (link.Response, error) {
@@ -1044,6 +1126,8 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 				}
 			case job.request.Command.Kind == "save_bot_memory" || job.request.Command.Kind == "undo_bot_memory":
 				output, operationErr = botMemoryMutation(ctx, db, job.request.Command)
+			case job.request.Command.Kind == "put_role_skill" || job.request.Command.Kind == "remove_role_skill" || job.request.Command.Kind == "set_role_skill_enabled" || job.request.Command.Kind == "install_role_skill":
+				output, changes, operationErr = roleSkillMutation(ctx, db, job.request.Command, job.roleSkill)
 			case job.request.Command.Kind == "install_market_bot":
 				output, changes, operationErr = node.installMarketBot(ctx, db, job.request.Command.Data.(*protocol.InstallMarketBot))
 			case store.SupportsTeamCommand(job.request.Command.Kind):

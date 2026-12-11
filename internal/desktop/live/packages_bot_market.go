@@ -75,10 +75,18 @@ func (r *Runtime) readMarketBots() {
 			// entries. Desktop never needs a remote request or an offline error.
 			snapshot, revision := r.snapshotAt()
 			state.revision = revision
+			locale := r.packageLocale()
 			rows := make([]settings.MarketBot, 0, len(listing.Bots))
 			for _, entry := range listing.Bots {
+				if len(entry.CategoryLabels) == 0 && entry.Category != "" {
+					if labels := listing.Categories[entry.Category]; len(labels) > 0 {
+						entry.CategoryLabels = labels
+					}
+				}
 				rows = append(rows, settings.MarketBot{
-					BotCatalogEntry: entry, Action: settings.MarketBotAction(entry, snapshot.Roles),
+					BotCatalogEntry: entry,
+					CategoryLabel:   resolveLocaleLabel(entry.CategoryLabels, locale),
+					Action:          settings.MarketBotAction(entry, snapshot.Roles),
 				})
 			}
 			m.MarketBots = rows

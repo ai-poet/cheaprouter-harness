@@ -25,7 +25,7 @@ func (r *Runtime) delegationTools(x *execution) []Tool {
 	if !delegationAvailable(x) {
 		return nil
 	}
-	deferred := x.inv.Turn.Config.Mode != protocol.WorkModeFlagship && selectedRole(x.inv.Message) == nil && !selectedSquad(x.inv.Message)
+	deferred := x.inv.Turn.Config.Mode != protocol.WorkModeFlagship && len(selectedRoles(x.inv.Message)) == 0 && !selectedSquad(x.inv.Message)
 	var values []Tool
 	for _, name := range []string{"spawn_agent", "guide_agent", "wait_agent"} {
 		schema := spawnSchema
@@ -86,17 +86,18 @@ func (r *Runtime) delegationTools(x *execution) []Tool {
 	return append(values, list)
 }
 
-func selectedRole(input protocol.ConversationInput) *protocol.RoleReference {
+func selectedRoles(input protocol.ConversationInput) []protocol.RoleReference {
+	var roles []protocol.RoleReference
 	for _, ref := range input.References {
 		if ref.Target.Kind == "agent" {
 			raw, _ := json.Marshal(ref.Target.Data)
 			var role protocol.RoleReference
 			if json.Unmarshal(raw, &role) == nil {
-				return &role
+				roles = append(roles, role)
 			}
 		}
 	}
-	return nil
+	return roles
 }
 
 func selectedSquad(input protocol.ConversationInput) bool {
@@ -108,9 +109,9 @@ func (r *Runtime) selectedAgent(x *execution, state store.AgentState) (bool, err
 	if x.inv.Session.Association.IsDirectoryDiscussion() && x.inv.Run.Speaker != nil {
 		return false, nil
 	}
-	selected := selectedRole(x.inv.Message)
+	addressed := selectedRoles(x.inv.Message)
 	squad := selectedSquad(x.inv.Message)
-	if selected == nil && !squad {
+	if len(addressed) == 0 && !squad {
 		return false, nil
 	}
 	if !delegationAvailable(x) {
@@ -123,25 +124,29 @@ func (r *Runtime) selectedAgent(x *execution, state store.AgentState) (bool, err
 		}
 		if message := record.Message(); message != nil {
 			for _, block := range message.Content {
-				if call, ok := block.Data.(*canonical.ToolRequest); ok && call.ID == id {
+				if call, ok := block.Data.(*canonical.ToolRequest); ok && (call.ID == id || strings.HasPrefix(call.ID, id+"-")) {
 					return false, nil
 				}
 			}
 		}
 	}
-	roles := x.inv.Turn.Roles.Profiles
+	var roles []protocol.RoleProfile
 	if squad {
+		roles = x.inv.Turn.Roles.Profiles
 		if x.inv.Turn.Roles.Team == nil || len(roles) == 0 {
 			return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected team is absent from the frozen roster"}
 		}
 	} else {
-		at := slices.IndexFunc(roles, func(role protocol.RoleProfile) bool {
-			return role.ID == selected.ID && role.Revision == selected.Revision
-		})
-		if at < 0 {
-			return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected role is absent from the frozen roster"}
+		roles = make([]protocol.RoleProfile, 0, len(addressed))
+		for _, selected := range addressed {
+			at := slices.IndexFunc(x.inv.Turn.Roles.Profiles, func(role protocol.RoleProfile) bool {
+				return role.ID == selected.ID && role.Revision == selected.Revision
+			})
+			if at < 0 {
+				return false, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "selected role is absent from the frozen roster"}
+			}
+			roles = append(roles, x.inv.Turn.Roles.Profiles[at])
 		}
-		roles = roles[at : at+1]
 	}
 	task := x.inv.Message.Text
 	if strings.TrimSpace(task) == "" {
@@ -218,14 +223,22 @@ func (r *Runtime) delegationRoster(x *execution, state store.AgentState) string 
 		return ""
 	}
 	text := r.roleRoster(x)
+	spawn := findTool(x.tools, "spawn_agent")
+	if spawn != nil && spawn.Delegation && x.inv.Turn.Config.Mode != protocol.WorkModeFlagship &&
+		modelSupportsTools(x.inv.Provider, x.inv.Turn.Config.Model) {
+		text += "\nHandle single lookups, small edits and tightly coupled work yourself unless the user or team explicitly requests delegation. " +
+			"For larger tasks, use spawn_agent for a bounded, independent read-only research or analysis slice when that saves work. " +
+			"Do not use scale-based delegation for shell commands, MCP or arbitrary plugin actions, or project writes. " +
+			"Choose a matching role by its exact key and follow team instructions, including any restriction on unnamed workers. " +
+			"Keep dependent steps and integration yourself; review the result before reporting it."
+	}
 	if list := findTool(x.tools, "list_subagents"); list != nil {
 		text += "\nBefore reusing earlier delegated work, inspect list_subagents for exact IDs and status. Only continue a child when the user is continuing the same unfinished task and prior calls, receipts or other reliable evidence match its original scope. A title alone is not evidence. Reuse matching completed results as recorded; if needed, collect the result with wait_agent using the exact session and turn. Do not reopen running, queued or stopping work. Never resume a cancelled or separately stopped child without an explicit request to resume that child. Require the same request if an interruption could have been a deliberate stop; a missing stop reason is not proof otherwise."
 		if list.Deferred && !slices.Contains(state.LoadedTools, "list_subagents") {
 			text += "\nLoad it with tool_search using select:list_subagents."
 		}
 	}
-	tool := findTool(x.tools, "spawn_agent")
-	if tool != nil && tool.Deferred && !slices.Contains(state.LoadedTools, "spawn_agent") {
+	if spawn != nil && spawn.Deferred && !slices.Contains(state.LoadedTools, "spawn_agent") {
 		return text + "\nLoad spawn_agent with tool_search to delegate."
 	}
 	if x.childBudget >= uint64(^uint32(0)) {
@@ -255,7 +268,7 @@ func (r *Runtime) spawnChild(x *execution, call canonical.ToolRequest, arguments
 	}
 	var selected *protocol.ConversationInput
 	id := "sailry-selected-" + x.inv.Run.Turn.String()
-	if call.ID == id || selectedSquad(x.inv.Message) && strings.HasPrefix(call.ID, id+"-") {
+	if call.ID == id || (selectedSquad(x.inv.Message) || len(selectedRoles(x.inv.Message)) > 1) && strings.HasPrefix(call.ID, id+"-") {
 		copy := x.inv.Message
 		copy.References = slices.DeleteFunc(slices.Clone(copy.References), func(ref protocol.ConversationReference) bool {
 			return ref.Target.Kind == "agent" || ref.Target.Kind == "team"

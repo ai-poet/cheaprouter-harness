@@ -37,8 +37,9 @@ func (node *Node) agentTools(inv *store.AgentInvocation) ([]engine.Tool, error) 
 	if !restricted {
 		declared = append(declared, node.skillManager(inv), node.mcpManager(inv), node.pluginManager(inv))
 	}
-	if !restricted && (inv.Session.Delegation == nil || *inv.Session.Delegation == nil) && inv.Worktree.Project != nil {
-		declared = append(declared, node.catalogTools(inv)...)
+	if !restricted && (inv.Session.Delegation == nil || *inv.Session.Delegation == nil) {
+		canApplyRoster := inv.Worktree.Project != nil && !inv.Session.Association.IsDirectoryDiscussion()
+		declared = append(declared, node.catalogTools(inv, canApplyRoster)...)
 	}
 	tools := make([]engine.Tool, 0, len(declared))
 	for _, declaration := range declared {

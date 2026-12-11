@@ -24,8 +24,9 @@ import (
 const (
 	maxConnections = 32
 	idleTTL        = 30 * time.Minute
-	maxTools       = 64
-	maxToolBytes   = 256 * 1024
+	maxTools       = 1024
+	maxListedTools = 4096
+	maxToolBytes   = 4 * 1024 * 1024
 	maxMessage     = 8 * 1024 * 1024
 	expiryInterval = time.Minute
 	maxCalls       = 8
@@ -365,7 +366,13 @@ func (connection *connection) open(ctx context.Context, launch Launch) {
 	// A connection closed while it opened did not fail; one that ran out of
 	// time did.
 	interrupted := ctx.Err() != nil && !expired.Load()
-	if err == nil && ctx.Err() != nil {
+	if expired.Load() {
+		err = unavailableWith("MCP server connection timed out")
+		if session != nil {
+			err = errors.Join(err, cleanup(session))
+			session = nil
+		}
+	} else if err == nil && ctx.Err() != nil {
 		err = unavailable()
 		if session != nil {
 			err = errors.Join(err, cleanup(session))
@@ -525,9 +532,11 @@ func (lease *Lease) list(ctx context.Context) ([]*sdk.Tool, error) {
 	defer timer.Stop()
 	finished := make(chan struct{})
 	defer close(finished)
+	var listExpired atomic.Bool
 	go func() {
 		select {
 		case <-timer.Chan():
+			listExpired.Store(true)
 			cancel()
 		case <-finished:
 		case <-listing.Done():
@@ -537,6 +546,7 @@ func (lease *Lease) list(ctx context.Context) ([]*sdk.Tool, error) {
 	names, cursors := map[string]bool{}, map[string]bool{}
 	cursor := ""
 	total := 0
+	seen := 0
 	for {
 		page, err := connection.session.ListTools(listing, &sdk.ListToolsParams{Cursor: cursor})
 		if err != nil {
@@ -549,9 +559,31 @@ func (lease *Lease) list(ctx context.Context) ([]*sdk.Tool, error) {
 				connection.poisoned = true
 				connection.mu.Unlock()
 			}
-			return nil, unavailable()
+			if listExpired.Load() || errors.Is(err, context.DeadlineExceeded) {
+				return nil, unavailableWith("MCP tool listing timed out")
+			}
+			if errors.As(err, &responseFailure) {
+				return nil, unavailableWith("MCP tool listing response was too large or interrupted")
+			}
+			reason := classifyConnectError(lease.config.Launch.Kind, err, 0)
+			if reason == "MCP server is unavailable" {
+				reason = "MCP tool listing failed"
+			}
+			slog.Warn("mcp list tools failed", "server", lease.config.Server, "reason", reason)
+			return nil, unavailableWith(reason)
 		}
 		for _, tool := range page.Tools {
+			if tool.Name == "" {
+				return nil, unavailableWith("MCP server returned a tool with an empty name")
+			}
+			if names[tool.Name] {
+				return nil, unavailableWith("MCP server returned duplicate tool names")
+			}
+			names[tool.Name] = true
+			seen++
+			if seen > maxListedTools {
+				return nil, unavailableWith(fmt.Sprintf("MCP server lists more than %d tools", maxListedTools))
+			}
 			if selected := lease.config.Tools; selected != nil {
 				found := false
 				for _, name := range *selected {
@@ -563,13 +595,15 @@ func (lease *Lease) list(ctx context.Context) ([]*sdk.Tool, error) {
 			}
 			body, err := json.Marshal(tool)
 			if err != nil {
-				return nil, unavailable()
+				return nil, unavailableWith("MCP server returned an invalid tool definition")
 			}
 			total += len(body)
-			if len(tools) >= maxTools || total > maxToolBytes || tool.Name == "" || names[tool.Name] {
-				return nil, unavailable()
+			if len(tools) >= maxTools {
+				return nil, unavailableWith(fmt.Sprintf("MCP server exposes more than %d tools", maxTools))
 			}
-			names[tool.Name] = true
+			if total > maxToolBytes {
+				return nil, unavailableWith("MCP server tool definitions exceed the size limit")
+			}
 			tools = append(tools, tool)
 		}
 		cursor = page.NextCursor
@@ -577,7 +611,7 @@ func (lease *Lease) list(ctx context.Context) ([]*sdk.Tool, error) {
 			break
 		}
 		if len(cursors) >= maxTools || cursors[cursor] {
-			return nil, unavailable()
+			return nil, unavailableWith("MCP server returned an invalid tool pagination cursor")
 		}
 		cursors[cursor] = true
 	}
@@ -755,6 +789,13 @@ func cancelled() error {
 
 func unavailable() error {
 	return &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "MCP server is unavailable"}
+}
+
+func unavailableWith(message string) error {
+	if message == "" {
+		return unavailable()
+	}
+	return &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: message}
 }
 
 func protocolFault(err error) *protocol.Fault {

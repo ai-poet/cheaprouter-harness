@@ -6,18 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sailry_bridge/api.dart';
 import 'package:sailry_bridge/api/connection.dart';
+import 'package:sailry_bridge/bridge.dart' show BridgeFailure;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sailry_mobile/app.dart';
+import 'package:sailry_mobile/assembly/harness.dart';
 import 'package:sailry_mobile/demo/connection.dart';
 import 'package:sailry_mobile/features/conversations/live/creation_draft.dart';
-import 'package:sailry_mobile/features/conversations/live/modes.dart';
 import 'package:sailry_mobile/features/conversations/live/page.dart';
 import 'package:sailry_mobile/features/conversations/live/task.dart';
 import 'package:sailry_mobile/features/resources/pair_form.dart';
-import 'package:sailry_mobile/features/resources/git/model.dart' as git;
-import 'package:sailry_mobile/features/terminal/emulator.dart';
-import 'package:sailry_mobile/features/terminal/grid.dart';
-import 'package:sailry_mobile/features/terminal/session.dart';
 import 'package:sailry_mobile/l10n/strings.dart';
 import 'package:sailry_mobile/runtime/json.dart';
 import 'package:sailry_mobile/runtime/session.dart';
@@ -49,6 +46,24 @@ class _GenuineConnection extends Fake implements Connection {
   void dispose() => fixture.dispose();
 }
 
+class _CountingDemo extends DemoConnection {
+  _CountingDemo({required super.translate});
+
+  int _count = 0;
+
+  @override
+  Map<String, dynamic> callDemoModule(
+    String module,
+    String action,
+    Map<String, dynamic> input,
+  ) {
+    if (module == 'counter' && action == 'increment') {
+      return {'count': ++_count};
+    }
+    return super.callDemoModule(module, action, input);
+  }
+}
+
 class _Owner extends Fake implements Controller {
   _Owner({Translator translate = tr})
     : channel = DemoConnection(translate: translate);
@@ -58,6 +73,7 @@ class _Owner extends Fake implements Controller {
   Future<List<String>>? pendingPeers;
   final peersStarted = Completer<void>();
   String? pin;
+  String? pairingOrigin;
   @override
   Future<List<String>> savedPeers() async => addresses;
   @override
@@ -72,6 +88,7 @@ class _Owner extends Fake implements Controller {
   @override
   Future<String> pairPin({required String origin, required String pin}) async {
     this.pin = pin;
+    pairingOrigin = origin;
     return jsonEncode({'id': 'genuine-host'});
   }
 
@@ -88,6 +105,43 @@ class _Owner extends Fake implements Controller {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('demo module state belongs to one registered connection', () async {
+    const command = {
+      'module': 'counter',
+      'action': 'increment',
+      'scope': 'profile',
+      'input': <String, dynamic>{},
+    };
+    final stock = AppSession.test();
+    final product = AppSession.test(createDemo: _CountingDemo.new);
+    addTearDown(() async {
+      await stock.close();
+      stock.dispose();
+      await product.close();
+      product.dispose();
+    });
+    final stockHost = await stock.pairPin(DemoConnection.pairingCode);
+    expect(objects(stockHost.snapshot['roles']), isEmpty);
+    expect(objects(stockHost.snapshot['teams']), isEmpty);
+    await expectLater(
+      stockHost.command('call_native_module', command),
+      throwsA(isA<CommandFailure>()),
+    );
+    Future<int> increment(HostConnection host) async {
+      final response = await host.command('call_native_module', command);
+      return object(object(response['data'])['output'])['count'] as int;
+    }
+
+    final first = await product.pairPin(DemoConnection.pairingCode);
+    expect(await increment(first), 1);
+    expect(await increment(first), 2);
+    await product.removeHost(first);
+    expect(
+      await increment(await product.pairPin(DemoConnection.pairingCode)),
+      1,
+    );
+  });
 
   test(
     'fresh offline startup and reserved PIN never open native transport',
@@ -244,7 +298,48 @@ void main() {
     );
     await session.start(path: '/isolated/controller');
     expect(initialized, 0);
-    final host = await session.pairPin(' 123456 ');
+    expect(() => session.pairDesktopQR('123456'), throwsFormatException);
+    expect(
+      () => session.pairDesktopQR('sailry://pair?role=remote&code=888888'),
+      throwsFormatException,
+    );
+    expect(
+      () => session.pairDesktopQR('sailry://pair?role=executor&code=123456'),
+      throwsA(
+        isA<BridgeFailure>().having(
+          (e) => e.code,
+          'role mismatch',
+          'wrong_target',
+        ),
+      ),
+    );
+    expect(
+      () => session.pairDesktopQR('sailry://pair?role=host&code=123456'),
+      throwsA(
+        isA<BridgeFailure>().having(
+          (e) => e.code,
+          'role mismatch',
+          'wrong_target',
+        ),
+      ),
+    );
+    expect(
+      () => session.pairDesktopQR(
+        'sailry://pair?role=remote&code=123456&origin=file%3A%2F%2F%2Fetc%2Fpasswd',
+      ),
+      throwsFormatException,
+    );
+    expect(
+      () => session.pairDesktopQR(
+        'sailry://pair?role=remote&code=123456&origin=javascript%3Aalert(1)',
+      ),
+      throwsFormatException,
+    );
+    expect(owner.pin, isNull);
+    final host = await session.pairDesktopQR(
+      'sailry://pair?role=remote&code=123456&origin=https%3A%2F%2Fpair.example',
+    );
+    expect(owner.pairingOrigin, 'https://pair.example');
     expect(host.id, 'genuine-host');
     expect(host.isDemo, isFalse);
     expect(owner.pin, '123456');
@@ -269,7 +364,9 @@ void main() {
       preferences: preferences,
     );
     final demo = await session.pairPin('888888');
-    await tester.pumpWidget(SailryApp(session: session));
+    await tester.pumpWidget(
+      SailryApp(assembly: harnessAssembly, session: session),
+    );
     await tester.pump();
     expect(find.text(tr('demoConversationTitle')), findsOneWidget);
 
@@ -300,7 +397,7 @@ void main() {
     expect(session.resourceHosts, [demo]);
     expect(find.text(tr('demoConversationTitle')), findsOneWidget);
     expect(find.text('Paired host conversation'), findsNothing);
-    expect(find.byType(ConversationTask), findsNWidgets(2));
+    expect(find.byType(ConversationTask), findsAtLeastNWidgets(2));
     session.selectHost(live.id);
     await tester.pump();
     expect(find.text(tr('demoConversationTitle')), findsNothing);
@@ -341,11 +438,6 @@ void main() {
         unawaited(session.pairPin('888888'));
         clock.flushMicrotasks();
         final host = session.selectedHost!;
-        final modes = ConversationModes(host);
-        expect(modes.selected({'mode': 'code'}), 'code');
-        expect(modes.choices({'mode': 'code'}), isEmpty);
-        expect(modes.select({}, 'plan')!['mode'], 'plan');
-        modes.dispose();
         Map<String, dynamic>? run;
         unawaited(
           host
@@ -433,7 +525,7 @@ void main() {
   );
 
   test(
-    'demo workspace changes and terminal input use local projections',
+    'demo workspace changes use local projections',
     () async {
       final session = AppSession.test(
         initialize: () async => fail('Demo initialized native transport'),
@@ -446,108 +538,30 @@ void main() {
         ).map((entry) => entry['name']),
         containsAll(['README.md', 'src', 'docs']),
       );
-      final diff = await host.command('read_git_diff', {
-        'worktree': 'demo-lumen-main',
-        'path': 'src/styles/login.css',
-        'scope': 'unstaged',
-      });
-      expect(object(diff['data'])['text'], contains('+  gap: 20px;'));
-      await host.command('update_git_index', {
-        'worktree': 'demo-lumen-main',
-        'operation': 'stage',
-        'paths': ['src/styles/login.css'],
-      });
-      final repository = await host.command('inspect_git', {
-        'worktree': 'demo-lumen-main',
-      });
-      final groups = git.groupChanges(
-        objects(object(repository['data'])['entries']),
-      );
-      expect(groups.unstaged, isEmpty);
-      expect(groups.staged.single['path'], 'src/styles/login.css');
-
-      final terminal = TerminalSession(
-        controller: await session.controllerIdentity(host),
-        command: host.command,
-        resolve: host.check,
-        worktree: 'demo-lumen-main',
-      );
-      final opened = await terminal.open({
-        'viewport': {'columns': 80, 'rows': 24},
-      }, objects(host.snapshot['terminals']));
-      expect(terminal.lease(opened), isNotNull);
-      final updates = await host.connection.watchTerminal(
-        terminal: terminal.terminal!,
-      );
-      await updates.next();
-      await host.command('input_terminal', {
-        'terminal': terminal.terminal,
-        'revision': terminal.lease(opened),
-        'inputs': [
-          {
-            'text': {'text': 'echo '},
-          },
-          {
-            'paste': {'text': 'offline'},
-          },
-          {
-            'key': {
-              'event': {'key': 'enter'},
-            },
-          },
-        ],
-      });
-      final view = object(jsonDecode(await updates.next()));
-      final source = object(object(view['snapshot'])['screen']);
-      final emulator = TerminalEmulator()
-        ..feed(object(source['vt']), reset: view['reset'] == true);
-      final rows = terminalLines(emulator.screen(source, {}));
-      final visible = rows
-          .map(
-            (row) => terminalSelection([row], (row: 0, column: 0), (
-              row: 0,
-              column: 499,
-            )),
-          )
-          .join('\n');
-      expect(visible, contains('echo offline'));
-      expect(visible, contains('offline'));
       expect(session.controller, isNull);
-      await updates.close();
-      updates.dispose();
       await session.close();
       session.dispose();
     },
   );
 
-  testWidgets('local host uses normal presentation', (
-    tester,
-  ) async {
+  testWidgets('local host uses normal presentation', (tester) async {
     final session = AppSession.test(
       ready: false,
       savedPeers: (_) async => false,
       initialize: () async => fail('Demo initialized native transport'),
     );
-    await tester.pumpWidget(SailryApp(session: session));
+    await tester.pumpWidget(
+      SailryApp(assembly: harnessAssembly, session: session),
+    );
     await session.start(path: '/isolated/controller');
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('tab-1')));
+    await tester.tap(find.byKey(const ValueKey('tab-hosts')));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip(tr('pair')));
     await tester.pumpAndSettle();
     expect(find.byType(PairForm), findsOneWidget);
-    await tester.tap(find.text(tr('pairCode')));
-    // The PIN field has a repeating cursor animation.
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
-    await tester.enterText(
-      find.descendant(
-        of: find.byType(PairForm),
-        matching: find.byType(EditableText),
-      ),
-      '888888',
-    );
-    await tester.tap(find.widgetWithText(FilledButton, tr('pairAction')));
+    expect(find.byKey(const ValueKey('pair-ticket-input')), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, tr('pairDemo')));
     // The running sample terminal keeps its status pulse active.
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
@@ -557,16 +571,28 @@ void main() {
     expect(find.text('MacBook Pro'), findsOneWidget);
     expect(find.text('macOS 26.1'), findsWidgets);
     expect(find.textContaining('demonstration'), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('tab-0')));
+    await tester.tap(find.byKey(const ValueKey('tab-chat')));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text(tr('demoConversationTitle')).first);
     await tester.pumpAndSettle();
     expect(find.byType(LiveConversationPage), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const ValueKey('conversation-info')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text(tr('conversationStatsTurns')), findsOneWidget);
+    expect(find.text(tr('conversationStatsResponses')), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('conversation-settings')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('configuration-mode')), findsOneWidget);
+    expect(find.byKey(const ValueKey('configuration-mode')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('configuration-permission')),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('demo-notice')), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

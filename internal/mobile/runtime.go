@@ -27,6 +27,8 @@ type envelope struct {
 	Count  string          `json:"count,omitempty"`
 }
 
+type rawObservation []byte
+
 type object interface {
 	invoke(context.Context, *Runtime, uint64, string, json.RawMessage) (any, error)
 	close() error
@@ -49,6 +51,7 @@ type Runtime struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	callback Callback
+	closing  []<-chan struct{}
 	mu       sync.Mutex
 	next     uint64
 	handles  map[uint64]*owned
@@ -59,12 +62,23 @@ type Runtime struct {
 	emitted  uint64
 }
 
-func New(callback Callback) *Runtime {
+func New(callback Callback, closing ...<-chan struct{}) *Runtime {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Runtime{
-		ctx: ctx, cancel: cancel, callback: callback,
+		ctx: ctx, cancel: cancel, callback: callback, closing: closing,
 		handles: map[uint64]*owned{}, pending: map[uint64]*operation{},
 	}
+}
+
+func (runtime *Runtime) waitForClosing(ctx context.Context) error {
+	for _, done := range runtime.closing {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 func (runtime *Runtime) Invoke(handle uint64, method string, data []byte, request uint64) bool {
@@ -214,9 +228,16 @@ func (runtime *Runtime) release(handle, current uint64) error {
 }
 
 func (runtime *Runtime) emit(request uint64, value envelope) {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		encoded, _ = json.Marshal(result(nil, invalid("native result could not be encoded")))
+	var encoded []byte
+	if view, ok := value.Value.(rawObservation); ok {
+		// A NUL prefix marks an opted-in success carrying the original JSON bytes.
+		encoded = append(make([]byte, 1, len(view)+1), view...)
+	} else {
+		var err error
+		encoded, err = json.Marshal(value)
+		if err != nil {
+			encoded, _ = json.Marshal(result(nil, invalid("native result could not be encoded")))
+		}
 	}
 	runtime.emission.Lock()
 	runtime.emitted++
