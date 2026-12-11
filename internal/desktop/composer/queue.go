@@ -22,11 +22,12 @@ import (
 // row starts with the same slot (queueLead), so the labels share one edge. A child
 // session's strip is read-only: Read opens the text with Copy, Close and
 // Remove, and nothing is sent ahead or dragged (live/queue/render.rs). Rows
-// come in and go out collapsing, as the strip does. The strip's first row
-// counts the messages and folds the rest away; it is folded until the user
-// unfolds it, for each conversation's composer. The strip lists queued
-// input only: a row says nothing about why it waits, and background results
-// held back from delivery are not rows (AGENTS.md, Removed UI).
+// fade in and out where the strip's own motion takes them. One message is its
+// row alone; from two, the strip's first row counts the messages and folds
+// the rest away; it is folded until the user unfolds it, for each
+// conversation's composer. The strip lists queued input only: a row says
+// nothing about why it waits, and background results held back from
+// delivery are not rows (AGENTS.md, Removed UI).
 
 // queueState is the strip's: the message edited and its draft.
 type queueState struct {
@@ -38,13 +39,29 @@ type queueState struct {
 	original        string
 }
 
-// queueMotion is how rows and the strip come and go: Kit's normal
-// duration, collapsing and fading.
-var queueMotion = ui.ElementTransition{
+// trayMotion is how the tray comes, goes and changes height, in Kit's normal
+// duration: its lower edge stays on the surface while its upper edge rises or
+// falls, so it comes out from behind the surface and goes back there, fading.
+// It is the strip's one change of size; what is inside moves with it.
+var trayMotion = ui.ElementTransition{
 	Duration: 180 * time.Millisecond,
 	Ease:     ui.CubicBezier(0.2, 0, 0, 1),
-	Enter:    &ui.Motion{Collapse: true, Opacity: 0},
-	Exit:     &ui.Motion{Collapse: true, Opacity: 0},
+	Enter:    &ui.Motion{Collapse: true, YPercent: 100, Opacity: 0},
+	Exit:     &ui.Motion{Collapse: true, YPercent: 100, Opacity: 0},
+}
+
+// queueFade is how the header, the rows' body and the rows the strip lays
+// out itself come and go: fading in place, carried by the tray. A part the
+// layout moves inside the tray, as the body under a header appearing, moves
+// in step with the tray's height, so it holds still on the screen where
+// nothing else moves it.
+var queueFade = ui.ElementTransition{
+	Duration: trayMotion.Duration,
+	Ease:     trayMotion.Ease,
+	Position: true,
+	Colors:   true,
+	Enter:    &ui.Motion{Opacity: 0},
+	Exit:     &ui.Motion{Opacity: 0},
 }
 
 // queueLabel is a row's text: a continuation's marker, a notice's title,
@@ -66,55 +83,188 @@ func queueLabel(c *ui.Context, q Queued) string {
 	return q.Text
 }
 
-// queueTray is 8 in from the surface's sides, padding 4, the top corners
-// rounded 2xl, a step lighter than the surface in a light theme, its lower
-// edge tucked a corner's radius behind the surface so no gap shows beside
-// the surface's rounded corners: the header naming how many messages
-// wait, which folds the tray to that one row and unfolds it again, then a
-// hairline and the rows, scrolling past 132 DIPs, or the editor of one of
-// them. The tray is folded until the user unfolds it (State.queueOpen), and
-// unfolded whatever that says while a message is edited, so an editor and
-// its draft are never hidden.
-func (s *State) queueTray(c *ui.Context, ctx *Context, actions Actions) {
-	q := &s.queue
-	if q.editing != "" && !queued(ctx, q.editing) {
-		q.editing = "" // sent, removed or no longer editable
+// noticeTray renders a status strip cleanly above the composer surface (or
+// above the queue tray when both are visible) with an 8 DIP gap so its tinted
+// fill never tucks behind or bleeds through the frosted composer box.
+func (s *State) noticeTray(c *ui.Context, ctx *Context) {
+	p := theme.Of(c)
+	const gap float32 = 8
+	shown := ctx.Notice != nil && strings.TrimSpace(ctx.Notice.Text) != ""
+	queueShown := len(ctx.Queue) > 0 || s.queue.editing != "" || ctx.Outgoing != nil
+	inset := float32(18)
+	if queueShown {
+		inset = 26
 	}
-	ui.Column(c.Key("queue-slot")).FillWidth().Children(func() {
-		if len(ctx.Queue) == 0 && q.editing == "" && ctx.Outgoing == nil {
-			return
+	room := func() float32 {
+		if h := s.noticeBox.Bounds(c).H; h > 0 {
+			return h + gap
 		}
-		p := theme.Of(c)
-		r := p.Radius2xl()
-		// The tray tucks behind the composer; a child session has none, so
-		// its tray is closed below too.
-		below, tuck := float32(0), r
-		if ctx.Child {
-			below, tuck = r, 0
+		return 0
+	}
+	ui.Column(c.Key("notice-slot")).FillWidth().Children(func() {
+		reserve := ui.Box(c.Key("notice-room")).FillWidth()
+		var held float32
+		if shown {
+			held = reserve.Jump("room", room())
+		} else {
+			held = reserve.AnimateTo("room", 0, ui.Animation{Duration: trayMotion.Duration, Ease: trayMotion.Ease})
 		}
-		fill := p.Muted
-		if !p.Dark {
-			fill = fill.Alpha(0.5)
-		}
-		open := s.queueOpen || q.editing != ""
-		kit.Frost(c, ui.Column(c.Key("queue")).Margin(0, 8, -tuck, 8).Padding(4, 4, 4+tuck, 4).Radius(r, r, below, below), fill, kit.SurfaceTint).
-			Label(i18n.T(c, "queue_count", "count", len(ctx.Queue))).Transition(queueMotion).Children(func() {
-			s.queueHeader(c, ctx, open)
-			if !open {
+		reserve.Height(held)
+		ui.Column(c.Key("notice-edge")).FillWidth().Height(0).Children(func() {
+			if !shown {
 				return
 			}
-			// The hairline 4 under the header, then the rows 4 under it,
-			// coming and going as the rows do.
-			ui.Column(c.Key("queue-body")).FillWidth().Shrink(0).Padding(4, 0, 0, 0).Gap(4).Transition(queueMotion).Children(func() {
-				ui.Divider(c.Key("queue-line")).Background(p.Border)
-				if q.editing != "" {
-					s.queueEditor(c, ctx, actions)
-					return
+			notice := ctx.Notice
+			fill := surfaceFill(p)
+			borderColor := p.Border
+			textColor := p.MutedForeground
+			if !p.Dark {
+				fill = fill.Alpha(0.5)
+			}
+			if notice.Warning {
+				wash, ink := float32(0.12), float32(0.45)
+				if p.Dark {
+					wash, ink = 0.16, 0.2
 				}
-				s.queueList(c, ctx, actions)
+				fill = p.Warning.Alpha(wash)
+				borderColor = p.Warning.Alpha(0.28)
+				textColor = p.Warning.Mix(p.Foreground, ink)
+			}
+			tray := ui.Column(c.Key("notice")).Absolute().Left(inset).Right(inset).Bottom(gap).Padding(4).Radius(p.RadiusLg).Border(1, borderColor)
+			tray = kit.Frost(c, tray, fill, kit.SurfaceTint)
+			tray.Bind(&s.noticeBox).Label(notice.Text).Transition(trayMotion).DrawOver(func(*ui.Painter, ui.Rect) {
+				if d := room() - held; d > 0.5 || d < -0.5 {
+					c.Invalidate()
+				}
+			}).Children(func() {
+				ui.Row(c.Key("notice-row")).FillWidth().MinWidth(0).Height(32).PaddingX(10).Gap(8).AlignItems(ui.Center).Children(func() {
+					if notice.Warning {
+						ui.Box(c.Key("icon")).Size(20, 20).Center().Shrink(0).Children(func() {
+							ui.Icon(c, icons.TriangleAlert).FontSize(14).TextColor(textColor)
+						})
+					}
+					ui.Text(c.Key("msg"), notice.Text).FontSize(kit.RowFont).TextColor(textColor).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+					if notice.ActionLabel != "" && notice.OnAction != nil {
+						btn := ui.ButtonBase(c.Key("action")).Label(notice.ActionLabel).Height(24).PaddingX(10).Radius(p.RadiusLg).
+							Cursor(ui.CursorPointer).Center().Shrink(0).FocusRingColor(p.Ring)
+						if notice.Warning {
+							alpha := float32(0.14)
+							switch {
+							case btn.Pressed():
+								alpha = 0.32
+							case btn.Hovered() || btn.FocusVisible():
+								alpha = 0.24
+							}
+							btn.Background(p.Warning.Alpha(alpha))
+						} else if btn.Hovered() || btn.FocusVisible() {
+							btn.Background(p.Hover)
+						}
+						btn.Children(func() {
+							ui.Text(c, notice.ActionLabel).FontSize(kit.CaptionFont).TextColor(textColor).SingleLine()
+						}).OnClick(notice.OnAction)
+					}
+				})
 			})
 		})
 	})
+}
+
+// queueTray is 8 in from the surface's sides, padding 4, the top corners
+// rounded 2xl, a step lighter than the surface in a light theme, its lower
+// edge tucked a corner's radius behind the surface so no gap shows beside
+// the surface's rounded corners. One message waiting is its row alone, with
+// its actions. From two, the header naming how many wait, which folds the
+// tray to that one row and unfolds it again, then a hairline and the rows,
+// scrolling past 132 DIPs, or the editor of one of them. The tray is folded
+// until the user unfolds it (State.queueOpen), and unfolded whatever that
+// says while a message is edited, so an editor and its draft are never
+// hidden.
+//
+// The tray hangs from the surface's edge (queue-edge), which stays where it
+// is as the dock grows and shrinks above the surface, so the tray's lower
+// edge holds still as it comes, goes or changes height, and a tray going
+// leaves from where it showed. Taken out of the flow for that, it takes its
+// room in the dock as the room above the edge (queue-room), as tall as the
+// tray showed last frame; a frame drawn with less room asks for the next.
+// The tray gone, the room closes over the tray's own duration and curve, as
+// the tray's copy goes, rather than at once: the transcript resting on the
+// dock follows it down instead of jumping.
+func (s *State) queueTray(c *ui.Context, ctx *Context, actions Actions) {
+	q := &s.queue
+	if q.editing != "" && !queued(ctx, q.editing) {
+		q.editing = "" // sent or removed meanwhile
+	}
+	p := theme.Of(c)
+	r := p.Radius2xl()
+	// The tray tucks behind the composer; a child session has none, so
+	// its tray is closed below too.
+	below, tuck := float32(0), r
+	if ctx.Child {
+		below, tuck = r, 0
+	}
+	shown := len(ctx.Queue) > 0 || q.editing != "" || ctx.Outgoing != nil
+	room := func() float32 { return max(s.queueBox.Bounds(c).H-tuck, 0) }
+	ui.Column(c.Key("queue-slot")).FillWidth().Children(func() {
+		reserve := ui.Box(c.Key("queue-room")).FillWidth()
+		var held float32
+		if shown {
+			held = reserve.Jump("room", room())
+		} else {
+			held = reserve.AnimateTo("room", 0, ui.Animation{Duration: trayMotion.Duration, Ease: trayMotion.Ease})
+		}
+		reserve.Height(held)
+		ui.Column(c.Key("queue-edge")).FillWidth().Height(tuck).Margin(0, 0, -tuck, 0).Children(func() {
+			if !shown {
+				return
+			}
+			fill := surfaceFill(p)
+			if !p.Dark {
+				fill = fill.Alpha(0.75)
+			}
+			folds := waiting(ctx) > 1
+			open := !folds || s.queueOpen || q.editing != ""
+			tray := ui.Column(c.Key("queue")).Absolute().Left(8).Right(8).Bottom(0).Padding(4, 4, 4+tuck, 4).Radius(r, r, below, below)
+			kit.Frost(c, tray, fill, kit.SurfaceTint).Bind(&s.queueBox).Label(i18n.T(c, "queue_count", "count", len(ctx.Queue))).
+				Transition(trayMotion).DrawOver(func(*ui.Painter, ui.Rect) {
+				if d := room() - held; d > 0.5 || d < -0.5 {
+					c.Invalidate()
+				}
+			}).Children(func() {
+				if folds {
+					s.queueHeader(c, ctx, open)
+				}
+				if !open {
+					return
+				}
+				// The hairline 4 under the header, then the rows 4 under
+				// it; without a header, the rows alone.
+				body := ui.Column(c.Key("queue-body")).FillWidth().Shrink(0).Gap(4).Transition(queueFade)
+				if folds {
+					body.Padding(4, 0, 0, 0)
+				}
+				body.Children(func() {
+					if folds {
+						ui.Divider(c.Key("queue-line")).Background(p.Border)
+					}
+					if q.editing != "" {
+						s.queueEditor(c, ctx, actions)
+						return
+					}
+					s.queueList(c, ctx, actions)
+				})
+			})
+		})
+	})
+}
+
+// waiting is how many messages the tray lists: the queue's, and the one on
+// its way to it.
+func waiting(ctx *Context) int {
+	n := len(ctx.Queue)
+	if ctx.Outgoing != nil {
+		n++
+	}
+	return n
 }
 
 // queueHeader is the tray's first row, as high as a message's and quieter:
@@ -125,14 +275,10 @@ func (s *State) queueTray(c *ui.Context, ctx *Context, actions Actions) {
 // message is edited.
 func (s *State) queueHeader(c *ui.Context, ctx *Context, open bool) {
 	p := theme.Of(c)
-	n := len(ctx.Queue)
-	if ctx.Outgoing != nil {
-		n++ // on its way to the queue, and a row already
-	}
-	label := count(c, "queue_messages_one", "queue_messages_count", n)
+	label := count(c, "queue_messages_one", "queue_messages_count", waiting(ctx))
 	editing := s.queue.editing != ""
 	t := ui.ButtonBase(c.Key("queue-header")).Label(label).Expanded(open).Disabled(editing).FillWidth().MinWidth(0).Height(32).
-		PaddingX(8).Gap(8).Radius(p.Radius2xl()).Shrink(0).Justify(ui.Start).AlignItems(ui.Center).TextColor(p.MutedForeground)
+		PaddingX(8).Gap(8).Radius(p.Radius2xl()).Shrink(0).Justify(ui.Start).AlignItems(ui.Center).TextColor(p.MutedForeground).Transition(queueFade)
 	if !editing {
 		t.Cursor(ui.CursorPointer)
 		if t.Hovered() || t.FocusVisible() {
@@ -145,13 +291,14 @@ func (s *State) queueHeader(c *ui.Context, ctx *Context, open bool) {
 	}
 	t.Children(func() {
 		queueLead(c, false, chevron)
-		ui.Text(c, label).FontSize(14).SingleLine().Grow(1).Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
+		ui.Text(c, label).FontSize(kit.RowFont).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
 	}).OnClick(func() { s.queueOpen = !s.queueOpen })
 }
 
-// queueList is the tray's rows, scrolling past 132 DIPs.
+// queueList is the tray's rows, scrolling past 132 DIPs, moving in step with
+// the tray as the hairline over them comes or goes.
 func (s *State) queueList(c *ui.Context, ctx *Context, actions Actions) {
-	ui.Scroll(c.Key("queue-list")).FillWidth().MaxHeight(132).Gap(4).Children(func() {
+	ui.Scroll(c.Key("queue-list")).FillWidth().MaxHeight(132).Gap(4).Transition(queueFade).Children(func() {
 		if ctx.Child {
 			// Nothing is reordered from a child's strip.
 			for _, item := range ctx.Queue {
@@ -189,7 +336,7 @@ func promotable(ctx *Context) string {
 func queued(ctx *Context, id string) bool {
 	for _, q := range ctx.Queue {
 		if q.ID == id {
-			return !q.NoEdit
+			return true
 		}
 	}
 	return false
@@ -236,7 +383,7 @@ func (s *State) queueRow(c *ui.Context, ctx *Context, actions Actions, item Queu
 	label := queueLabel(c, item)
 	blocked := queueBlocked(ctx)
 	row := ui.Row(c.Key(item.ID)).FillWidth().MinWidth(0).Height(32).PaddingX(8).Gap(8).Radius(p.Radius2xl()).
-		AlignItems(ui.Center).Shrink(0).Label(label).Transition(queueMotion)
+		AlignItems(ui.Center).Shrink(0).Label(label).Transition(queueFade)
 	if row.Hovered() {
 		row.Background(p.Hover)
 	}
@@ -253,11 +400,16 @@ func (s *State) queueRow(c *ui.Context, ctx *Context, actions Actions, item Queu
 		default:
 			queueLead(c, false, icons.Chat)
 		}
-		ui.Text(c, label).FontSize(14).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		if item.Marker != nil && strings.TrimSpace(item.Summary) != "" {
+			ui.Text(c.Key("label"), label).FontSize(kit.RowFont).SingleLine().Shrink(0)
+			ui.Text(c.Key("summary"), strings.TrimSpace(item.Summary)).FontSize(kit.RowFont).TextColor(p.MutedForeground).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+		} else {
+			ui.Text(c, label).FontSize(kit.RowFont).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0)
+		}
 		if len(item.Attachments) > 0 {
 			ui.Icon(c, icons.File).FontSize(16).Shrink(0)
 		}
-		if !item.Notice && !item.Compaction && !item.NoEdit {
+		if !item.Notice && !item.Compaction {
 			icon, tip := icons.Replace, "queue_edit"
 			if ctx.Child {
 				icon, tip = icons.FileText, "queue_read"
@@ -270,8 +422,8 @@ func (s *State) queueRow(c *ui.Context, ctx *Context, actions Actions, item Queu
 		if item.Guided {
 			queueSmall(c, "withdraw", icons.Undo, i18n.T(c, "queue_withdraw"), blocked, func() { actions.WithdrawGuidance(item.ID) })
 		}
-		if !item.Notice && !ctx.Child {
-			queueSmall(c, "send", icons.ArrowUp, i18n.T(c, "queue_send_now"), blocked || item.Guided && !item.Joining, func() { actions.SendQueued(item.ID) })
+		if !item.Notice && !ctx.Child && !item.Guided {
+			queueSmall(c, "send", icons.ArrowUp, i18n.T(c, "queue_send_now"), blocked, func() { actions.SendQueued(item.ID) })
 		}
 		queueSmall(c, "delete", icons.Delete, i18n.T(c, "queue_delete"), blocked || item.Guided, func() { actions.RemoveQueued(item.ID) })
 	})
@@ -284,14 +436,16 @@ func (s *State) outgoingRow(c *ui.Context, item Queued) {
 	p := theme.Of(c)
 	label := queueLabel(c, item)
 	ui.Row(c.Key("outgoing")).FillWidth().MinWidth(0).Height(32).PaddingX(8).Gap(8).Radius(p.Radius2xl()).
-		AlignItems(ui.Center).Shrink(0).Label(label).Transition(queueMotion).Children(func() {
+		AlignItems(ui.Center).Shrink(0).Label(label).Transition(queueFade).Children(func() {
 		queueLead(c, true, nil)
-		ui.Text(c, label).FontSize(14).SingleLine().Grow(1).Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
+		ui.Text(c, label).FontSize(kit.RowFont).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
 		if len(item.Attachments) > 0 {
 			ui.Icon(c, icons.File).FontSize(16).Shrink(0)
 		}
 		queueSmall(c, "edit", icons.Replace, i18n.T(c, "queue_edit"), true, func() {})
-		queueSmall(c, "send", icons.ArrowUp, i18n.T(c, "queue_send_now"), true, func() {})
+		if !item.Guided {
+			queueSmall(c, "send", icons.ArrowUp, i18n.T(c, "queue_send_now"), true, func() {})
+		}
 		queueSmall(c, "delete", icons.Delete, i18n.T(c, "queue_delete"), true, func() {})
 	})
 }
@@ -385,7 +539,8 @@ func (s *State) queueEditor(c *ui.Context, ctx *Context, actions Actions) {
 			}
 			ui.Spacer(c)
 			button := func(key, label string) ui.Element {
-				return kit.Ghost(c.Key(key), label, false).Height(28).PaddingX(12).Radius(14).Border(1, p.Border)
+				return kit.GhostLook(c, ui.ButtonBase(c.Key(key)).Label(label), false).Height(28).PaddingX(12).Radius(14).Border(1, p.Border).
+					Children(func() { ui.Text(c, label).FontSize(kit.RowFont) })
 			}
 			if ctx.Child {
 				kit.IconButton(c.Key("copy"), icons.Copy, i18n.T(c, "message_copy"), 28, false).Radius(14).Disabled(q.loading).

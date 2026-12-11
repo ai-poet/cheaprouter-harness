@@ -182,8 +182,14 @@ func (c *Control) eventLocked(kind string, fields logging.Fields, trace *sentry.
 		Tags:        c.tagsLocked(),
 		Sdk:         sentry.SdkInfo{Name: "Sailry", Version: "1"},
 	}
-	if reason, ok := fields["reason_code"].(string); ok {
-		event.Tags["sailry.reason_code"] = reason
+	for _, tag := range []struct{ field, name string }{
+		{"reason_code", "sailry.reason_code"},
+		{"response_format", "sailry.response_format"},
+		{"upstream_error_class", "sailry.upstream_error_class"},
+	} {
+		if value, ok := fields[tag.field].(string); ok && value != "" {
+			event.Tags[tag.name] = value
+		}
 	}
 	if len(fields) > 0 {
 		// sentry-go's event has no free "extra" object; the public fields

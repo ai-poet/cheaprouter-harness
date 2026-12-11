@@ -1,10 +1,10 @@
 package cc.cheaprouter.harness
 
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
 import ai.sailry.bridge.Native
+import com.sailry.mobile.pairing.PairingScannerActivity
+import io.flutter.embedding.engine.FlutterEngine
 
-class MainActivity : FlutterActivity() {
+class MainActivity : PairingScannerActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         Native.initialize(applicationContext)
         super.configureFlutterEngine(flutterEngine)

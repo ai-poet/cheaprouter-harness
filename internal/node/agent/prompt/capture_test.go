@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
@@ -39,7 +40,7 @@ func TestCaptureInstructionsBeyondToolPage(t *testing.T) {
 	}
 	writeInstruction(t, root, "AGENTS.md", []byte(content))
 	writeInstruction(t, root, "instructions.md", []byte(content))
-	guides, err := CaptureGuides(t.Context(), root, nil)
+	guides, err := CaptureGuides(t.Context(), root, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestCaptureGuidePrecedenceAndScopes(t *testing.T) {
 	} {
 		writeInstruction(t, root, name, []byte(content))
 	}
-	guides, err := CaptureGuides(t.Context(), root, []GuideScope{{Path: "src/deep/file.go"}})
+	guides, err := CaptureGuides(t.Context(), root, []GuideScope{{Path: "src/deep/file.go"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,9 +79,24 @@ func TestCaptureGuidePrecedenceAndScopes(t *testing.T) {
 		}
 	}
 	writeInstruction(t, root, "AGENTS.md", []byte(" \n\t"))
-	guides, err = CaptureGuides(t.Context(), root, nil)
-	if err != nil || len(guides) != 0 {
-		t.Fatalf("an empty higher-priority guide unexpectedly selected a fallback: %v", err)
+	previous := guides
+	guides, err = CaptureGuides(t.Context(), root, nil, previous)
+	if err != nil || len(guides) != 2 {
+		t.Fatalf("root refresh should retain only the two unscanned guides: %v, %v", guides, err)
+	}
+	unchanged := ""
+	state := canonical.Context{Policy: &unchanged, Environment: &unchanged, Personal: &unchanged, Guides: previous}
+	rootKey := "sailry.context.guide:" + digest("AGENTS.md")
+	delta := Changes(state, "", "", "", guides)
+	if delta == nil || len(delta.Guides) != 0 || len(delta.RemovedGuides) != 1 || delta.RemovedGuides[0] != rootKey {
+		t.Fatalf("blank root guide must retire only the root, without selecting a fallback: %+v", delta)
+	}
+	if delta := Changes(state, "", "", "", nil); delta != nil {
+		t.Fatalf("skipping capture changed the previous snapshot: %+v", delta)
+	}
+	writeInstruction(t, root, "src/deep/AGENTS.md", []byte("bad\xff"))
+	if partial, err := CaptureGuides(t.Context(), root, []GuideScope{{Path: "src/deep", Directory: true}}, previous); err == nil || partial != nil || len(previous) != 3 {
+		t.Fatalf("failed scan returned a partial snapshot or changed the previous one: %v, %v", partial, err)
 	}
 }
 
@@ -95,7 +111,7 @@ func TestCaptureInstructionReadBoundaries(t *testing.T) {
 			root := instructionDirectory(t)
 			writeInstruction(t, root, "AGENTS.md", []byte(row.content))
 			writeInstruction(t, root, "CLAUDE.md", []byte("Must not replace unreadable instructions"))
-			_, err := CaptureGuides(t.Context(), root, nil)
+			_, err := CaptureGuides(t.Context(), root, nil, nil)
 			var fault *protocol.Fault
 			if !errors.As(err, &fault) || fault.Code != protocol.ErrorCodeInvalidRequest || !strings.Contains(fault.Message, row.want) || !strings.Contains(fault.Message, "AGENTS.md") {
 				t.Fatalf("instruction read error = %v", err)
@@ -109,7 +125,7 @@ func TestCaptureInstructionReadBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeInstruction(t, root, "CLAUDE.md", []byte("Must not replace oversized instructions"))
-		_, err := CaptureGuides(t.Context(), root, nil)
+		_, err := CaptureGuides(t.Context(), root, nil, nil)
 		var fault *protocol.Fault
 		if !errors.As(err, &fault) || fault.Code != protocol.ErrorCodeInvalidRequest || !strings.Contains(fault.Message, "AGENTS.md") || !strings.Contains(fault.Message, "conversation history record capacity") {
 			t.Fatalf("oversized instruction error = %v", err)
@@ -119,7 +135,7 @@ func TestCaptureInstructionReadBoundaries(t *testing.T) {
 		root := instructionDirectory(t)
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := CaptureGuides(ctx, root, nil)
+		_, err := CaptureGuides(ctx, root, nil, nil)
 		var fault *protocol.Fault
 		if !errors.As(err, &fault) || fault.Code != protocol.ErrorCodeCancelled {
 			t.Fatalf("cancelled instruction read = %v", err)
@@ -131,18 +147,62 @@ func TestCaptureInstructionReadBoundaries(t *testing.T) {
 		if err := os.Symlink(filepath.Join(outside, "guide.md"), filepath.Join(root, "AGENTS.md")); err != nil {
 			t.Skipf("symbolic link fixture unavailable: %v", err)
 		}
-		if _, err := CaptureGuides(t.Context(), root, nil); err == nil {
-			t.Fatal("instructions escaped the captured worktree")
+		guides, err := CaptureGuides(t.Context(), root, nil, nil)
+		if err != nil {
+			t.Fatalf("outside symlink blocked chat: %v", err)
+		}
+		if len(guides) != 0 {
+			t.Fatalf("instructions escaped the captured worktree: %+v", guides)
+		}
+	})
+	t.Run("in-worktree symlink", func(t *testing.T) {
+		root := instructionDirectory(t)
+		writeInstruction(t, root, "docs/guide.md", []byte("Shared worktree guide"))
+		if err := os.Symlink("docs/guide.md", filepath.Join(root, "AGENTS.md")); err != nil {
+			t.Skipf("symbolic link fixture unavailable: %v", err)
+		}
+		guides, err := CaptureGuides(t.Context(), root, nil, nil)
+		if err != nil {
+			t.Fatalf("in-worktree symlink failed: %v", err)
+		}
+		guide := guides["sailry.context.guide:"+digest("AGENTS.md")]
+		if len(guides) != 1 || guide.Path != "AGENTS.md" || !strings.HasSuffix(guide.Content, "Shared worktree guide") {
+			t.Fatalf("in-worktree symlink guides = %+v", guides)
+		}
+	})
+	t.Run("dangling symlink falls through", func(t *testing.T) {
+		root := instructionDirectory(t)
+		writeInstruction(t, root, "CLAUDE.md", []byte("Fallback claude guide"))
+		if err := os.Symlink(filepath.Join(root, "missing-target.md"), filepath.Join(root, "AGENTS.md")); err != nil {
+			t.Skipf("symbolic link fixture unavailable: %v", err)
+		}
+		guides, err := CaptureGuides(t.Context(), root, nil, nil)
+		if err != nil {
+			t.Fatalf("dangling symlink failed: %v", err)
+		}
+		guide := guides["sailry.context.guide:"+digest("CLAUDE.md")]
+		if len(guides) != 1 || guide.Path != "CLAUDE.md" || !strings.HasSuffix(guide.Content, "Fallback claude guide") {
+			t.Fatalf("dangling symlink fallback guides = %+v", guides)
+		}
+	})
+	t.Run("directory instruction skipped", func(t *testing.T) {
+		root := instructionDirectory(t)
+		if err := os.MkdirAll(filepath.Join(root, "AGENTS.md"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		guides, err := CaptureGuides(t.Context(), root, nil, nil)
+		if err != nil || len(guides) != 0 {
+			t.Fatalf("directory instruction = %+v, %v", guides, err)
 		}
 	})
 	t.Run("invalid scope", func(t *testing.T) {
-		if _, err := CaptureGuides(t.Context(), instructionDirectory(t), []GuideScope{{Path: "../outside"}}); err == nil {
+		if _, err := CaptureGuides(t.Context(), instructionDirectory(t), []GuideScope{{Path: "../outside"}}, nil); err == nil {
 			t.Fatal("parent scope was admitted")
 		}
 	})
 	t.Run("absent", func(t *testing.T) {
 		root := instructionDirectory(t)
-		guides, err := CaptureGuides(t.Context(), root, nil)
+		guides, err := CaptureGuides(t.Context(), root, nil, nil)
 		if err != nil || len(guides) != 0 {
 			t.Fatalf("absent guides = %v, %v", guides, err)
 		}

@@ -81,13 +81,28 @@ func T(c *ui.Context, key string, args ...any) string {
 	return In(Match(c.Locale()), key, args...)
 }
 
+// Lookup finds key in the frame's language (falling back to English) and
+// reports whether a translation was defined.
+func Lookup(c *ui.Context, key string, args ...any) (string, bool) {
+	return LookupIn(c.Locale(), key, args...)
+}
+
 // In says key in the catalog lang.
 func In(lang, key string, args ...any) string {
+	if s, ok := LookupIn(lang, key, args...); ok {
+		return s
+	}
+	return key
+}
+
+// LookupIn finds key in the catalog lang (falling back to English) and reports
+// whether a translation was defined.
+func LookupIn(lang, key string, args ...any) (string, bool) {
 	lang = Match(lang)
 	s, ok := catalogs[lang][key]
 	if !ok {
 		if s, ok = catalogs["en"][key]; !ok {
-			return key
+			return "", false
 		}
 	}
 	for i := 0; i+1 < len(args); i += 2 {
@@ -95,7 +110,7 @@ func In(lang, key string, args ...any) string {
 		name, v := fmt.Sprint(args[i]), fmt.Sprint(args[i+1])
 		s = strings.ReplaceAll(strings.ReplaceAll(s, "%{"+name+"}", v), "{"+name+"}", v)
 	}
-	return s
+	return s, true
 }
 
 // Keys returns the keys of a catalog.

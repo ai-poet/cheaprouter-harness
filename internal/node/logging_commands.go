@@ -69,12 +69,12 @@ var transientCommands = func() map[string]observation {
 			"inspect_plugin_upload", "read_plugin", "read_plugin_version", "read_plugin_settings", "read_plugin_mcp", "list_plugin_keys",
 			"search_plugin_values", "resolve_plugin_model", "read_plugin_connection", "read_plugin_view", "list_roles", "list_teams",
 			"read_compaction_settings", "read_suggestion_settings", "read_team_settings", "list_providers", "read_provider_key", "list_channel_presets",
-			"read_bot_memory", "read_role_skills", "read_bot_catalog",
-			"request_provider_http", "discover_models", "list_associated_sessions", "read_usage", "read_usage_v2", "read_activity",
+			"read_bot_memory", "read_role_skills", "read_bot_catalog", "list_market_sources",
+			"request_provider_http", "discover_models", "list_associated_sessions", "list_project_task_work", "read_usage", "read_usage_v2", "read_activity",
 			"search_conversation", "list_conversation_assets", "list_file_checkpoints", "read_turn_diff", "read_turn_hunks",
 			"read_queued_turn", "list_terminals", "list_terminal_tools", "list_commands", "read_command", "read_terminal_settings",
 			"read_trace_settings", "read_power_settings", "read_telemetry_settings", "send_diagnostics", "read_network_settings", "list_network_presets", "probe_network",
-			"read_sandbox_settings", "read_search_settings", "read_backup_settings", "list_backups", "read_python_settings", "read_installations",
+			"read_sandbox_settings", "read_search_settings", "read_backup_settings", "list_backups", "clean_storage", "read_python_settings", "read_installations",
 			"decide", "list_shells", "read_plugin_secret",
 			"list_media_models", "read_media_settings", "synthesize_speech", "search_models", "read_model_versions", "resolve_model", "query_knowledge",
 			"read_knowledge_citation", "read_knowledge_candidates", "list_knowledge_collections", "read_resource_catalog", "inspect_terminal", "inspect_request", "list_credentials",
@@ -232,6 +232,14 @@ func rejectCommand(span *logging.Span, kind string, fault *protocol.Fault, aband
 	expected := fault.Code == protocol.ErrorCodeNotFound || fault.Code == protocol.ErrorCodeInvalidRequest ||
 		fault.Code == protocol.ErrorCodePermissionDenied && fault.Message == resourceAccessDenied ||
 		fault.Code == protocol.ErrorCodeUnavailable && fault.Details != nil && fault.Details.Kind == "network"
+	if (kind == "read_turn" || kind == "read_conversation_run") && fault.Code == protocol.ErrorCodeRevisionConflict {
+		// History pagination checks ExpectedRevision and the client refreshes on conflict.
+		expected = true
+	}
+	if (kind == "set_session_team" || kind == "set_session_config" || kind == "set_session_member_model") && fault.Code == protocol.ErrorCodeRevisionConflict {
+		// Optimistic-concurrency composer saves check ExpectedRevision and retry/refresh on conflict.
+		expected = true
+	}
 	if fault.Code == protocol.ErrorCodeNotConfigured && fault.Details == nil && (kind == "inspect_git" || kind == "list_worktrees") {
 		// The native Git service reports a missing executable without a configuration reason.
 		expected = true

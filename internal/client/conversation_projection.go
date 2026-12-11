@@ -5,9 +5,13 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
+	"sync/atomic"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
+
+var nextConversationStatsVersion atomic.Uint64
 
 // ConversationProjection retains one session's loaded canonical range.
 type ConversationProjection struct {
@@ -15,9 +19,13 @@ type ConversationProjection struct {
 	session        protocol.SessionID
 	generation     uint64
 	snapshot       *protocol.ConversationSnapshot
+	draftText      strings.Builder
+	entryEpoch     *byte
+	transcript     uint64
 	recovering     bool
 	liveStart      *uint64
 	artifactCursor uint64
+	statsVersion   uint64
 	statisticsErr  error
 	hidden         map[string]bool
 	revealed       map[string]protocol.ConversationEntry
@@ -49,6 +57,7 @@ func (p *ConversationProjection) settle() {
 			}
 			s.Page.Entries = append(s.Page.Entries, entry)
 			slices.SortFunc(s.Page.Entries, func(a, b protocol.ConversationEntry) int { return cmp.Compare(a.Sequence, b.Sequence) })
+			p.draftText.Reset()
 			s.Drafts = slices.DeleteFunc(s.Drafts, func(d protocol.ConversationDraft) bool { return d.Turn == entry.Turn && d.ID == entry.ID })
 			if entry.Author == "user" {
 				for i := range s.Page.Runs {
@@ -119,10 +128,14 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 		if p.artifactCursor == ^uint64(0) {
 			return Ignored, fault(protocol.ErrorCodeInvalidRequest, "artifact cursor exhausted")
 		}
+		p.draftText.Reset()
 		p.snapshot = new(copyValue(v))
+		p.entryEpoch = nil
+		p.transcript++
 		p.recovering = false
 		p.liveStart = nil
 		p.artifactCursor++
+		p.statsVersion = nextConversationStatsVersion.Add(1)
 		p.statisticsErr = nil
 		p.hidden = map[string]bool{}
 		p.revealed = map[string]protocol.ConversationEntry{}
@@ -155,6 +168,8 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 	f = copyValue(f)
 	v := p.snapshot
 	page := &v.Page
+	transcriptChanged := true
+	draftsBefore := len(v.Drafts)
 	switch f.Change.Kind {
 	case "entry", "revealed":
 		x, e := payload[protocol.ConversationEntry](f.Change.Data)
@@ -202,7 +217,12 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 		}
 		p.hidden[x.ID] = true
 		delete(p.revealed, x.ID)
+		entryCount := len(page.Entries)
 		page.Entries = slices.DeleteFunc(page.Entries, func(e protocol.ConversationEntry) bool { return e.ID == x.ID && e.Turn == x.Turn })
+		if len(page.Entries) != entryCount {
+			// A later reveal may restore this sequence with new projection data.
+			p.entryEpoch = nil
+		}
 		v.Drafts = slices.DeleteFunc(v.Drafts, func(d protocol.ConversationDraft) bool { return d.ID == x.ID && d.Turn == x.Turn })
 	case "run":
 		x, e := payload[protocol.ConversationRun](f.Change.Data)
@@ -219,16 +239,21 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 			if !sameRun(page.Runs[i], x) && !recapturedGuidance(page.Runs[i], x) {
 				return Ignored, fault(protocol.ErrorCodeInvalidRequest, "sent turn identity changed")
 			}
-			page.Runs[i] = x
+			transcriptChanged = !reflect.DeepEqual(page.Runs[i], x)
+			if transcriptChanged {
+				page.Runs[i] = x
+			}
 		} else {
 			if slices.ContainsFunc(page.Runs, func(r protocol.ConversationRun) bool { return r.Sequence == x.Sequence }) {
 				return Ignored, fault(protocol.ErrorCodeInvalidRequest, "turn order repeats a sequence")
 			}
 			page.Runs = append(page.Runs, x)
+			slices.SortFunc(page.Runs, func(a, b protocol.ConversationRun) int { return cmp.Compare(a.Sequence, b.Sequence) })
 		}
-		slices.SortFunc(page.Runs, func(a, b protocol.ConversationRun) int { return cmp.Compare(a.Sequence, b.Sequence) })
 		if !activeConversationRun(x.Status) {
+			before := len(v.Drafts)
 			v.Drafts = slices.DeleteFunc(v.Drafts, func(d protocol.ConversationDraft) bool { return d.Turn == x.Turn })
+			transcriptChanged = transcriptChanged || len(v.Drafts) != before
 		}
 	case "delta":
 		x, e := payload[protocol.ConversationDraft](f.Change.Data)
@@ -251,7 +276,7 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 					if ae != nil || be != nil {
 						return Ignored, fault(protocol.ErrorCodeInvalidRequest, "invalid streaming text")
 					}
-					parts[n-1].Data = a + b
+					parts[n-1].Data = p.appendDraftText(a, b)
 				} else {
 					parts = append(parts, part)
 				}
@@ -270,6 +295,10 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 		}
 		if err := validateConversationQueue(x); err != nil {
 			return Ignored, err
+		}
+		if x.Revision == page.Queue.Revision {
+			transcriptChanged = false // identical by the revision check above
+			break
 		}
 		for _, item := range x.Items {
 			if i := slices.IndexFunc(page.Queue.Items, func(v protocol.ConversationPending) bool { return v.Turn == item.Turn }); i >= 0 {
@@ -326,6 +355,7 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 		// A child whose delegation call is on an unloaded older page arrives
 		// with that page; its progress meanwhile must not force a reload.
 		if (page.NextBefore != nil || len(v.Missing) != 0) && !slices.ContainsFunc(page.Entries, func(e protocol.ConversationEntry) bool { return e.Turn == x.Origin.Turn && e.ID == x.Origin.Entry }) {
+			transcriptChanged = false
 			break
 		}
 		if err := mergeConversationChild(page, x, false); err != nil {
@@ -345,14 +375,18 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 			return Ignored, e
 		}
 		v.Statistics = &x
+		p.statsVersion = nextConversationStatsVersion.Add(1)
 		p.statisticsErr = nil
+		transcriptChanged = false
 	case "statistics_failed":
 		x, e := payload[protocol.Fault](f.Change.Data)
 		if e != nil {
 			return Ignored, e
 		}
 		v.Statistics = nil
+		p.statsVersion = nextConversationStatsVersion.Add(1)
 		p.statisticsErr = &x
+		transcriptChanged = false
 	case "artifact":
 		x, e := payload[protocol.ArtifactSummary](f.Change.Data)
 		if e != nil {
@@ -371,9 +405,28 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 			return Ignored, fault(protocol.ErrorCodeInvalidRequest, "unknown conversation frame change")
 		}
 	}
+	if len(v.Drafts) < draftsBefore {
+		p.draftText.Reset()
+	}
 	v.Sequence = f.Sequence
+	entries := len(page.Entries)
 	p.settle()
+	if transcriptChanged || entries != len(page.Entries) {
+		p.transcript++
+	}
 	return Applied, nil
+}
+
+// Readers can keep any prefix: Builder appends beyond it and never edits it.
+// Keep only the last growing part, not a buffer per historical draft.
+func (p *ConversationProjection) appendDraftText(prefix, delta string) string {
+	if p.draftText.String() != prefix {
+		p.draftText.Reset()
+		p.draftText.Grow(len(prefix) + len(delta))
+		p.draftText.WriteString(prefix)
+	}
+	p.draftText.WriteString(delta)
+	return p.draftText.String()
 }
 
 func activeConversationRun(s protocol.ConversationStatus) bool {

@@ -3,9 +3,15 @@ package settings
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/egoist/mygo/ui"
 )
+
+// Version advances whenever shortcut overrides change, allowing callers to
+// skip rebuilding the portable map on unchanged frames.
+func (k *Keys) Version() uint64 {
+	return k.version
+}
 
 // Overrides uses the controller's portable GPUI keystroke notation.
 func (k *Keys) Overrides() map[string]string {
@@ -19,7 +25,7 @@ func (k *Keys) Overrides() map[string]string {
 func (k *Keys) SetOverrides(values map[string]string) {
 	k.set = map[string]Chord{}
 	for id, value := range values {
-		if _, ok := find(id); !ok {
+		if _, ok := find(id); !ok && !panelShortcut(id) {
 			continue
 		}
 		if value == "" {
@@ -30,6 +36,7 @@ func (k *Keys) SetOverrides(values map[string]string) {
 			k.set[id] = ch
 		}
 	}
+	k.version++
 }
 
 var portableKeys = map[ui.Key]string{

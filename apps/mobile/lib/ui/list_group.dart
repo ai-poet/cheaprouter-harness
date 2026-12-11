@@ -25,7 +25,10 @@ class ListGroup extends StatelessWidget {
               header: true,
               child: Text(
                 title,
-                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+                style: TextStyle(
+                  fontSize: TypeScale.secondary,
+                  color: colors.onSurfaceVariant,
+                ),
               ),
             ),
           ),
@@ -62,6 +65,7 @@ class ListGroupRow extends StatelessWidget {
   const ListGroupRow({
     super.key,
     required this.title,
+    this.leading,
     this.subtitle,
     this.trailing,
     this.color,
@@ -70,6 +74,7 @@ class ListGroupRow extends StatelessWidget {
   });
 
   final String title;
+  final Widget? leading;
   final String? subtitle;
   final Widget? trailing;
 
@@ -102,6 +107,10 @@ class ListGroupRow extends StatelessWidget {
                 opacity: onTap == null ? .5 : 1,
                 child: Row(
                   children: [
+                    if (leading case final leading?) ...[
+                      leading,
+                      const SizedBox(width: 10),
+                    ],
                     Expanded(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -111,7 +120,7 @@ class ListGroupRow extends StatelessWidget {
                           Text(
                             title,
                             style: TextStyle(
-                              fontSize: 15,
+                              fontSize: TypeScale.body,
                               color:
                                   color ??
                                   (chosen ? brand.color : colors.onSurface),
@@ -121,7 +130,7 @@ class ListGroupRow extends StatelessWidget {
                             Text(
                               subtitle,
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: TypeScale.caption,
                                 height: 1.3,
                                 color: colors.onSurfaceVariant,
                               ),

@@ -39,9 +39,9 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // ResultStatus picks a Result's icon and its tint.
@@ -91,19 +91,37 @@ func Result(c *ui.Context, p ResultProps) ui.Element {
 	}
 	root := ui.Column(c).Padding(40, 16).Gap(12).AlignItems(ui.Center)
 	if p.Card {
-		// The surface cards' frost (Card), dashed as a group without rows.
-		Frost(c, root.Border(1, pal.Border).BorderStyle(ui.BorderDashed).Radius(pal.RadiusLg), pal.Surface, CardTint)
+		root.Border(1, DashedBorder(pal)).BorderStyle(ui.BorderDashed).Radius(pal.RadiusLg)
 	}
 	return root.Children(func() {
 		ui.Row(c.Key("media")).Size(48, 48).Radius(24).Center().Background(bg).Shrink(0).Children(func() {
 			ui.Icon(c, glyph).FontSize(24).TextColor(fg)
 		})
-		ui.Text(c, p.Title).FontSize(14).TextAlign(ui.Center).MaxWidth(resultWidth).TextColor(pal.MutedForeground)
+		ui.Text(c, p.Title).FontSize(RowFont).TextAlign(ui.Center).MaxWidth(resultWidth).TextColor(pal.HeadingInk())
 		if p.SubTitle != "" {
-			ui.Text(c, p.SubTitle).FontSize(14).TextAlign(ui.Center).MaxWidth(resultWidth).TextColor(pal.Description())
+			ui.Text(c, p.SubTitle).FontSize(CaptionFont).LineHeight(1.45).TextAlign(ui.Center).MaxWidth(resultWidth).TextColor(pal.Description())
 		}
 		if p.Extra != nil {
 			ui.Row(c).Padding(4, 0, 0, 0).Gap(8).Wrap().Justify(ui.Center).AlignItems(ui.Center).Children(p.Extra)
 		}
+	})
+}
+
+// DashedBorder returns a clearly legible semantic border color for dashed
+// empty-state boxes across dark and light themes.
+func DashedBorder(p *theme.Palette) ui.Color {
+	if p.Dark {
+		return p.Foreground.Alpha(0.22)
+	}
+	return p.Foreground.Alpha(0.18)
+}
+
+// EmptyBox renders a compact, centered empty-state box with a legible rounded
+// dashed border, for overview cards, inspector tabs, panels, and dialogs.
+func EmptyBox(c *ui.Context, key any, text string) ui.Element {
+	pal := theme.Of(c)
+	return ui.Column(c.Key(key)).FillWidth().Center().Padding(20, 16).
+		Radius(pal.Radius).Border(1, DashedBorder(pal)).BorderStyle(ui.BorderDashed).Children(func() {
+		ui.Text(c.Key("text"), text).FontSize(RowFont).TextColor(pal.MutedForeground).TextAlign(ui.Center)
 	})
 }

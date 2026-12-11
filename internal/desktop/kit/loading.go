@@ -1,10 +1,10 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/plugins/loading"
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/plugins/loading"
+	"github.com/egoist/mygo/ui"
 )
 
 // The app's loading marks are MyGo's (plugins/loading, after loading.dev),

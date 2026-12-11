@@ -1,13 +1,69 @@
 package sidebar
 
 import (
+	"strings"
+	"time"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
-	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/egoist/mygo/ui"
 )
+
+// formatBotTimestamp formats a directory contact's latest activity time
+// adapted from upstream modules/bot/desktop/sidebar.go: "15:04" today,
+// localized "Yesterday" yesterday, or "01/02" earlier.
+func formatBotTimestamp(c *ui.Context, t, now time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	t = t.Local()
+	now = now.Local()
+	ty, tm, td := t.Date()
+	ny, nm, nd := now.Date()
+	if ty == ny && tm == nm && td == nd {
+		return t.Format("15:04")
+	}
+	yy, ym, yd := now.AddDate(0, 0, -1).Date()
+	if ty == yy && tm == ym && td == yd {
+		return i18n.T(c, "bot_yesterday")
+	}
+	return t.Format("01/02")
+}
+
+// latestDirectoryConversation returns the most recently updated live
+// conversation associated with contact so the sidebar contact card reflects
+// real running/waiting state, timestamp, and preview copy.
+func (s *State) latestDirectoryConversation(contact viewmodel.DirectoryContact) *preview.Conversation {
+	var best *preview.Conversation
+	s.each(func(cv *preview.Conversation) {
+		if cv == nil || cv.Archived || !cv.Directory.Matches(&contact) {
+			return
+		}
+		if best == nil || cv.Updated.After(best.Updated) {
+			best = cv
+		}
+	})
+	return best
+}
+
+func renderDirectoryAvatar(c *ui.Context, contact viewmodel.DirectoryContact, size float32, motion kit.BotMotion) {
+	if contact.Kind == "team" {
+		if contact.Avatar != "" {
+			kit.TeamAvatar(c, contact.ID, contact.Avatar, size)
+			return
+		}
+		kit.SquadAvatarMoving(c, contact.ID, nil, size, motion)
+		return
+	}
+	avatar := contact.Avatar
+	if avatar == "" {
+		avatar = kit.BotAvatarFor(contact.ID)
+	}
+	kit.BotAvatarMoving(c, avatar, size, motion)
+}
 
 func directoryRows(c *ui.Context, s *State) {
 	var selected *viewmodel.DirectoryContact
@@ -20,7 +76,11 @@ func directoryRows(c *ui.Context, s *State) {
 	} else if cv := s.Data.Find(s.Selected); cv != nil {
 		selected = cv.Directory
 	}
-	p := theme.Of(c)
+	pal := theme.Of(c)
+	now := preview.Now
+	if s.Actions != nil {
+		now = c.Now()
+	}
 	for _, group := range []struct{ kind, key string }{{"bot", "settings_bots"}, {"team", "settings_teams"}} {
 		var rows []viewmodel.DirectoryContact
 		for _, contact := range s.Data.Directory {
@@ -34,24 +94,83 @@ func directoryRows(c *ui.Context, s *State) {
 		section(c, s, group.kind+"s", i18n.T(c, group.key), nil, func() {
 			ui.Column(c).Gap(rowGap).Children(func() {
 				for _, contact := range rows {
-					active := s.Terminal == "" && selected.Matches(&contact)
+					ct := contact
+					active := s.Terminal == "" && selected.Matches(&ct)
 					canOpen := open != nil
-					b := ui.ButtonBase(c.Key([2]string{contact.Node, contact.ID})).Label(contact.Name).
-						FillWidth().Height(rowHeight).PaddingX(8).Gap(8).Radius(p.Radius).
-						Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.Start).AccessSelected(active)
-					b.Background(p.SidebarItem(active, b.Hovered())).TextColor(p.SidebarForeground)
-					b.Children(func() {
-						if contact.Kind == "bot" {
-							kit.RoleAvatar(c, contact.ID, contact.Avatar, 20)
-						} else {
-							ui.Icon(c, icons.Users).FontSize(20).Shrink(0)
+					latest := s.latestDirectoryConversation(ct)
+					running := latest != nil && latest.Status == preview.Running
+					waiting := latest != nil && latest.Status == preview.Waiting
+
+					row := ui.ButtonBase(c.Key([2]string{ct.Node, ct.ID})).Label(ct.Name).
+						FillWidth().Padding(6, 8).Gap(10).Radius(pal.RadiusLg).
+						AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).
+						AccessSelected(active)
+					hovered := row.Hovered()
+					row.Background(pal.SidebarItem(active, hovered))
+					under := pal.Sidebar
+					if under.A < 255 {
+						under = pal.Background
+					}
+					switch {
+					case active:
+						under = under.Mix(pal.SidebarForeground, 0.11)
+					case hovered:
+						under = under.Mix(pal.SidebarForeground, 0.06)
+					}
+					row.Children(func() {
+						motion := kit.BotIdle
+						switch {
+						case running:
+							motion = kit.BotWorking
+						case waiting:
+							motion = kit.BotUnread
 						}
-						ui.Text(c, contact.Name).FontSize(14).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-					}).Disabled(!canOpen).OnClick(func() { open(contact, false) })
+						ui.Box(c.Key("avatar-wrap")).Size(34, 34).Shrink(0).Children(func() {
+							renderDirectoryAvatar(c, ct, 34, motion)
+							switch {
+							case waiting:
+								ui.Box(c.Key("wait-badge")).Size(10, 10).Radius(5).
+									Background(pal.Warning).Border(1.5, under).
+									Absolute().Top(-1).Right(-1)
+							case running:
+								ui.Box(c.Key("run-badge")).Size(10, 10).Radius(5).
+									Background(pal.Primary).Border(1.5, under).
+									Absolute().Top(-1).Right(-1)
+							}
+						})
+						ui.Column(c.Key("meta")).Grow(1).MinWidth(0).Gap(2).Children(func() {
+							ui.Row(c.Key("top-line")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+								nameColor := pal.SidebarForeground
+								if active {
+									nameColor = pal.SidebarAccentForeground
+								}
+								ui.Text(c.Key("name"), ct.Name).FontSize(kit.RowFont).
+									TextColor(nameColor).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+								if latest != nil {
+									if ts := formatBotTimestamp(c, latest.Updated, now); ts != "" {
+										ui.Text(c.Key("ts"), ts).FontSize(kit.CaptionFont).FontFeatures("tnum").
+											TextColor(pal.SecondaryInk()).SingleLine().Shrink(0)
+									}
+								}
+							})
+							previewText := i18n.T(c, "bot_chat_start_hint")
+							if latest != nil {
+								if title := strings.TrimSpace(Title(c, latest)); title != "" {
+									previewText = title
+								}
+							}
+							previewColor := pal.Description()
+							if waiting || running {
+								previewColor = pal.HeadingInk()
+							}
+							ui.Text(c.Key("preview"), previewText).FontSize(kit.CaptionFont).
+								TextColor(previewColor).SingleLine().Ellipsis("…")
+						})
+					}).Disabled(!canOpen).OnClick(func() { open(ct, false) })
 					if canOpen {
-						b.ContextMenu(func(m *ui.Menu) {
+						row.ContextMenu(func(m *ui.Menu) {
 							if m.Item(i18n.T(c, "directory_new_chat")).Chosen() {
-								open(contact, true)
+								open(ct, true)
 							}
 						})
 					}

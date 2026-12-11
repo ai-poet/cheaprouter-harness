@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/Masterminds/semver/v3"
-	"github.com/egoist/mygo/netproxy"
 	sailry "github.com/ai-poet/cheaprouter-harness"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/netproxy"
 )
 
 const ThemeCatalogURL = "https://sailry.dev/themes/catalog.json"

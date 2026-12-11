@@ -41,6 +41,7 @@ type State struct {
 	ImageStudioActive bool
 	OpenImageStudio   func()
 	Preview           bool
+	Archived          bool // show archived sessions across the sidebar, without changing selection
 	// Sort is the order of the projects and of the conversations in the
 	// chats and in each project, as a Sort: the session order preference,
 	// which the sort menu sets. New gives the sidebar its own, SortUpdated;
@@ -162,13 +163,13 @@ func (s *State) sort() Sort {
 	return Sort(*s.Sort)
 }
 
-// sessions returns the conversations of a list that are not archived, in
-// the order chosen. The list is in creation order, newest first.
+// sessions returns the conversations of a list matching the active/archived
+// filter, in the order chosen. The list is in creation order, newest first.
 func (s *State) sessions(list []*preview.Conversation) []*preview.Conversation {
 	byID := map[string]*preview.Conversation{}
 	var entries []Entry
 	for _, cv := range list {
-		if !cv.Archived && !cv.OwnerReview {
+		if cv.Archived == s.Archived && !cv.OwnerReview {
 			byID[cv.ID] = cv
 			entries = append(entries, Entry{ID: cv.ID, Name: cv.Title, Updated: cv.Updated})
 		}
@@ -226,33 +227,31 @@ func (s *State) Order() []string {
 // View builds the navigation column's content.
 func View(c *ui.Context, s *State) {
 	s.drawn = false
-	ui.Column(c).Padding(16, 12, 8, 12).Gap(6).Children(func() {
-		b := kit.PrimaryLook(c, ui.ButtonBase(c.Key("new")), i18n.T(c, "conversation"), false).FillWidth()
-		if v := theme.Of(c).Variant; v != nil {
-			kit.Fill(c, b, v.NewSession, false)
-		}
-		kit.NewSessionArt(c, b).Children(func() {
-			ui.Icon(c, icons.Plus).FontSize(16)
-			ui.Text(c, i18n.T(c, "conversation")).FontSize(14).SingleLine()
-		}).OnClick(s.NewChat)
-		if s.OpenImageStudio != nil {
-			p := theme.Of(c)
-			label := i18n.T(c, "image_studio")
-			studio := ui.ButtonBase(c.Key("image-studio")).Label(label).FillWidth().Height(32).PaddingX(10).Gap(8).
-				Radius(p.Radius).Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.Start)
-			hovered := studio.Hovered()
-			studio.Background(p.SidebarItem(s.ImageStudioActive, hovered))
-			color := p.MutedForeground
-			if s.ImageStudioActive || hovered {
-				color = p.SidebarForeground
+	kit.SidebarPane{
+		Key: "sessions",
+		Header: func() {
+			kit.NewSessionButton(c, "new", i18n.T(c, "conversation")).OnClick(s.NewChat)
+			if s.OpenImageStudio != nil {
+				p := theme.Of(c)
+				label := i18n.T(c, "image_studio")
+				studio := ui.ButtonBase(c.Key("image-studio")).Label(label).FillWidth().Height(32).PaddingX(10).Gap(8).
+					Radius(p.Radius).Cursor(ui.CursorPointer).AlignItems(ui.Center).Justify(ui.Start)
+				hovered := studio.Hovered()
+				studio.Background(p.SidebarItem(s.ImageStudioActive, hovered))
+				color := p.MutedForeground
+				if s.ImageStudioActive || hovered {
+					color = p.SidebarForeground
+				}
+				studio.TextColor(color).Children(func() {
+					ui.Icon(c, icons.Image).FontSize(15).Shrink(0)
+					ui.Text(c, label).FontSize(kit.RowFont).SingleLine().Grow(1).Shrink(1)
+				}).OnClick(s.OpenImageStudio)
 			}
-			studio.TextColor(color).Children(func() {
-				ui.Icon(c, icons.Image).FontSize(15).Shrink(0)
-				ui.Text(c, label).FontSize(14).SingleLine().Grow(1).Shrink(1)
-			}).OnClick(s.OpenImageStudio)
-		}
-	})
-	ui.Scroll(c.Key("sessions")).Grow(1).Padding(8, 12).Gap(4).Children(func() {
+		},
+		Footer: func() {
+			s.footer(c)
+		},
+	}.Draw(c, func() {
 		if s.Data.Workspace != nil && len(s.Data.Workspace.Hosts) > 0 {
 			section(c, s, "hosts", i18n.T(c, "hosts"), nil, func() {
 				ui.Column(c).Gap(rowGap).Children(func() {
@@ -287,12 +286,10 @@ func View(c *ui.Context, s *State) {
 			})
 		})
 	})
-	metricsFooter(c, s.Metrics)
 	s.dialogs(c)
 }
 
 func (s *State) host(c *ui.Context, host viewmodel.Host) {
-	p := theme.Of(c)
 	title := host.Name
 	if title == "" {
 		title = host.ID
@@ -301,19 +298,11 @@ func (s *State) host(c *ui.Context, host viewmodel.Host) {
 		title = i18n.T(c, title)
 	}
 	selected := host.ID == s.SelectedHost
-	b := ui.ButtonBase(c.Key(host.ID)).Label(title).Height(rowHeight).PaddingX(8).Gap(8).Radius(p.Radius)
-	hovered := b.Hovered()
-	b.Background(p.SidebarItem(selected, hovered))
-	color := p.MutedForeground
-	if selected || hovered {
-		color = p.SidebarForeground
-	}
-	if selected {
-		b.AccessSelected(true)
-	}
+	b := ui.ButtonBase(c.Key(host.ID)).Label(title)
+	color := kit.SidebarRowLook(c, b, selected, false, false, 8)
 	b.TextColor(color).Children(func() {
 		ui.Icon(c, icons.Platform(host.Platform)).FontSize(14).TextColor(color)
-		ui.Text(c, title).FontSize(14).SingleLine().Grow(1).Shrink(1)
+		kit.Level(c, ui.Text(c, title).FontSize(kit.RowFont).SingleLine().Grow(1).Shrink(1), 14, title)
 	}).OnClick(func() {
 		if s.Actions != nil && s.Actions.OpenHost != nil {
 			s.Actions.OpenHost(host.ID)
@@ -335,51 +324,29 @@ type add struct {
 // conversations take the icon.group.recent slot.
 var groupIcons = map[string]string{"pinned": "group.recent", "unassigned": "group.unassigned", "projects": "group.projects"}
 
-// section is a collapsible group under a muted title whose chevron shows
-// while the pointer is over it. Its actions always show at the header's
-// right, as the rows' buttons: the projects' sort menu, then the group's
-// "+" when it has one. A theme with an icon for the group shows it before
-// the title. The group grows open and closed (MyGo's collapsible motion);
-// an empty one is its header alone.
+// section renders a collapsible sidebar group via kit.SidebarGroup.
 func section(c *ui.Context, s *State, key, title string, plus *add, body func()) {
-	p := theme.Of(c)
-	ui.Column(c.Key(key)).Children(func() {
-		muted := p.MutedForeground.Alpha(0.7)
-		var parts ui.CollapsibleParts
-		ui.Row(c).Height(32).AlignItems(ui.Center).Children(func() {
-			parts = ui.CollapsibleBase(c, s.opened(key))
-			hovered := parts.Trigger.Hovered()
-			parts.Trigger.Grow(1).Shrink(1).MinWidth(0).Height(32).PaddingX(8).Gap(4).Radius(p.Radius).Cursor(ui.CursorPointer).
-				TextColor(muted).Children(func() {
-				if icon := groupIcons[key]; kit.HasArtIcon(c, icon) {
-					kit.ArtIcon(c, icon, nil, 16, ui.Color{}).Margin(0, 4, 0, 0)
-				}
-				kit.Level(c, ui.Text(c, title).FontSize(14).SingleLine(), 14, title)
-				chevron := ui.Icon(c, icons.ChevronDown).FontSize(12).Rotate(-90 * (1 - parts.Progress()))
-				if !hovered {
-					chevron.Opacity(0)
-				}
-			})
-			if plus == nil {
-				return
+	group := kit.SidebarGroup{
+		Key:   key,
+		Title: title,
+		Art:   groupIcons[key],
+		Open:  s.opened(key),
+	}
+	if plus != nil {
+		if key == "projects" {
+			group.Actions = func(color ui.Color) { s.sortMenu(c, color) }
+			group.AddProject = plus.run
+		} else {
+			group.Actions = func(color ui.Color) {
+				kit.IconButton(c.Key("add"), icons.Plus, i18n.T(c, plus.label), 20, false).TextColor(color).OnClick(plus.run)
 			}
-			// The rows' buttons: 20 square, 8 apart and from the edge.
-			ui.Row(c).Gap(8).PaddingEnd(8).AlignItems(ui.Center).Children(func() {
-				icon := icons.Plus
-				if key == "projects" {
-					s.sortMenu(c, muted)
-					icon = icons.FolderPlus
-				}
-				kit.IconButton(c.Key("add"), icon, i18n.T(c, plus.label), 20, false).TextColor(muted).OnClick(plus.run)
-			})
-		})
-		parts.Panel(body)
-	})
+		}
+	}
+	group.Draw(c, body)
 }
 
-// sortMenu is the projects' sort button: a menu of the orders with a check
-// on the one chosen, which also orders the conversations of the chats and
-// of each project.
+// sortMenu is the projects' sort button: a menu of the orders with a fill
+// on the one chosen, plus Active/Archived session filter.
 func (s *State) sortMenu(c *ui.Context, color ui.Color) {
 	label := i18n.T(c, "sidebar_sort")
 	kit.MenuButton(c.Key("sort"), "sidebar-sort", func(b ui.Element) {
@@ -390,7 +357,14 @@ func (s *State) sortMenu(c *ui.Context, color ui.Color) {
 				*s.Sort = int(o.Sort)
 			}
 		}
-	}, kit.MenuOptions{CheckRight: true})
+		m.Separator()
+		if m.Item(i18n.T(c, "sidebar_sessions_active")).Checked(!s.Archived).Chosen() {
+			s.Archived = false
+		}
+		if m.Item(i18n.T(c, "sidebar_sessions_archived")).Checked(s.Archived).Chosen() {
+			s.Archived = true
+		}
+	}, kit.MenuOptions{Fill: true})
 }
 
 // limited shows the first Initial conversations of a list and a toggle for
@@ -412,60 +386,36 @@ func (s *State) limited(c *ui.Context, key string, list []*preview.Conversation,
 }
 
 // project is a project row and, while it is open, its conversations hanging
-// from the tree guide. They grow in and out as it opens and closes. Its
-// right-click menu is the system's.
+// from the tree guide. Rendered via kit.SidebarProjectRow.
 func (s *State) project(c *ui.Context, pr *preview.Project) {
 	p := theme.Of(c)
-	ui.Column(c.Key(pr.Host + "/" + pr.ID)).Gap(rowGap).Children(func() {
-		var parts ui.CollapsibleParts
-		row := ui.Row(c.Key("header")).Height(rowHeight).Radius(p.Radius).AlignItems(ui.Center).
-			ContextMenu(func(m *ui.Menu) { s.projectMenu(c, m, pr) })
-		hovered := row.Hovered() || row.FocusWithin()
-		if hovered {
-			row.Background(p.SidebarItem(false, true))
-		}
-		row.Children(func() {
-			parts = ui.CollapsibleBase(c, s.opened("project/"+pr.ID))
-			triggerEnd := float32(8)
-			if hovered {
-				triggerEnd = 4
+	row := kit.SidebarProjectRow{
+		Key:   pr.Host + "/" + pr.ID,
+		Title: pr.Name,
+		Icon:  pr.Icon,
+		Color: pr.Color,
+		Open:  s.opened("project/" + pr.ID),
+		Menu:  func(m *ui.Menu) { s.projectMenu(c, m, pr) },
+		Trailing: func(hovered bool) {
+			if pr.Offline {
+				badge := ui.Text(c, i18n.T(c, "resource_offline")).FontSize(kit.CaptionFont).TextColor(p.MutedForeground)
+				label := i18n.T(c, "resource_offline_action")
+				if !pr.LastSyncedAt.IsZero() {
+					label = i18n.T(c, "resource_last_synced", "time", pr.LastSyncedAt.Format(time.RFC3339))
+				}
+				kit.Tooltip(c, badge, label)
 			}
-			parts.Trigger.Label(pr.Name).Grow(1).Shrink(1).MinWidth(0).Height(rowHeight).PaddingStart(8).PaddingEnd(triggerEnd).Gap(8).
-				Radius(p.Radius).TextColor(p.SidebarForeground).Cursor(ui.CursorPointer).
-				ContextMenu(func(m *ui.Menu) { s.projectMenu(c, m, pr) }).Children(func() {
-				kit.ProjectGlyph(c, pr.Icon, pr.Color, 14).Label(i18n.T(c, "project_icon_"+appearanceIcon(pr.Icon)))
-				kit.Level(c, ui.Text(c, pr.Name).FontSize(14).SingleLine().Grow(1).Shrink(1), 14, pr.Name)
-				if pr.Offline {
-					badge := ui.Text(c, i18n.T(c, "resource_offline")).FontSize(12).TextColor(p.MutedForeground)
-					label := i18n.T(c, "resource_offline_action")
-					if !pr.LastSyncedAt.IsZero() {
-						label = i18n.T(c, "resource_last_synced", "time", pr.LastSyncedAt.Format(time.RFC3339))
-					}
-					kit.Tooltip(c, badge, label)
-				}
-				label := i18n.T(c, "workspace_collapse")
-				if !*s.opened("project/" + pr.ID) {
-					label = i18n.T(c, "workspace_expand")
-				}
-				chevron := ui.Icon(c, icons.ChevronDown).FontSize(14).TextColor(p.MutedForeground).Label(label).
-					Rotate(-90 * (1 - parts.Progress()))
-				if !hovered {
-					chevron.Opacity(0)
-				}
-			})
 			if hovered {
 				kit.IconButton(c.Key("new"), icons.Plus, i18n.T(c, "workspace_new_session"), 20, false).
-					TextColor(p.MutedForeground).MarginEnd(4).OnClick(func() { s.newIn(pr) })
+					TextColor(p.MutedForeground).OnClick(func() { s.newIn(pr) })
 			}
+		},
+	}
+	row.Draw(c, func() {
+		s.limited(c, pr.ID, s.sessions(pr.Conversations), func(cv *preview.Conversation) {
+			s.conversation(c, cv, rowTree)
 		})
-		parts.Panel(func() {
-			ui.Column(c).Gap(rowGap).Children(func() {
-				s.limited(c, pr.ID, s.sessions(pr.Conversations), func(cv *preview.Conversation) {
-					s.conversation(c, cv, rowTree)
-				})
-				s.terminals(c, pr)
-			})
-		})
+		s.terminals(c, pr)
 	})
 }
 
@@ -492,19 +442,9 @@ func (s *State) conversation(c *ui.Context, cv *preview.Conversation, kind rowKi
 	}
 	selected := s.Terminal == "" && cv.ID == s.Selected
 	title := Title(c, cv)
-	b := ui.ButtonBase(c.Key(cv.ID)).Label(title).Height(rowHeight).PaddingStart(indent).PaddingEnd(8).Gap(8).Radius(p.Radius)
+	b := ui.ButtonBase(c.Key(cv.ID)).Label(title)
 	hovered := b.Hovered()
-	b.Background(p.SidebarItem(selected, hovered))
-	if selected {
-		b.AccessSelected(true)
-	}
-	text := p.MutedForeground
-	switch {
-	case selected:
-		text = p.SidebarAccentForeground
-	case hovered || cv.Status == preview.Running:
-		text = p.SidebarForeground
-	}
+	text := kit.SidebarRowLook(c, b, selected, cv.Status == preview.Running, false, indent)
 	b.Drag(panes.Drag{Target: panes.Target{Kind: panes.Session, ID: cv.ID}, Title: title})
 	switch {
 	case kind == rowPinned:

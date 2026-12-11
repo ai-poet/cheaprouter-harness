@@ -191,10 +191,18 @@ func (a *App) MountPanel() {
 				}
 				a.Panel.Mount(tabs, active, kept.restored)
 				a.PanelOpen = a.PanelOpen || kept.Open
+				if kept.Width > 0 {
+					a.PanelWidth = max(kept.Width, PanelMin)
+					a.panelResized = true
+				}
 			}
 		} else {
 			if len(a.Panel.Tabs) > 0 || a.PanelOpen {
-				a.park(p.mounted, &ConversationPanel{Tabs: slices.Clone(a.Panel.Tabs), Active: a.Panel.Active, Open: a.PanelOpen, Width: a.PanelWidth})
+				savedW := float32(0)
+				if a.panelWidthCustomized() {
+					savedW = a.PanelWidth
+				}
+				a.park(p.mounted, &ConversationPanel{Tabs: slices.Clone(a.Panel.Tabs), Active: a.Panel.Active, Open: a.PanelOpen, Width: savedW})
 			}
 			if kept == nil {
 				kept = &ConversationPanel{}
@@ -203,6 +211,11 @@ func (a *App) MountPanel() {
 			a.PanelOpen = kept.Open
 			if kept.Width > 0 {
 				a.PanelWidth = max(kept.Width, PanelMin)
+				a.panelResized = true
+			} else {
+				a.PanelWidth = 0
+				a.panelAutoWidth = 0
+				a.panelResized = false
 			}
 		}
 		p.mounted = selected
@@ -409,12 +422,17 @@ func (a *App) keepsPanel(id string) bool {
 // to conversations names none, and the first conversation shown takes its
 // tabs.
 func (a *App) restorePanels(p Prefs) {
+	var width float32
+	if p.PanelWidth > 0 {
+		width = max(p.PanelWidth, PanelMin)
+	}
 	tabs, active := keptTabs(p.PanelTabs), p.PanelTab
 	if p.PanelOf != "" && p.PanelOf != a.panelOwner() {
 		if len(tabs) > 0 || p.PanelOpen {
-			a.park(p.PanelOf, &ConversationPanel{Tabs: tabs, Active: active, Open: p.PanelOpen, restored: true})
+			a.park(p.PanelOf, &ConversationPanel{Tabs: tabs, Active: active, Open: p.PanelOpen, Width: width, restored: true})
 		}
 		a.PanelOpen = false
+		a.PanelWidth, a.panelAutoWidth, a.panelResized = 0, 0, false
 	} else {
 		for _, t := range tabs {
 			a.Panel.Show(t)

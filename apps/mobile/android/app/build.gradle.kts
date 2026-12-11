@@ -17,7 +17,15 @@ require(System.getenv("SAILRY_ANDROID_RELEASE") != "1" || hasReleaseSigning) {
     "Android distribution requires release signing credentials"
 }
 
-val sailryJniDir = rootProject.file("../../../.runtime/native/android-mobile-jni")
+val harnessRoot = rootProject.file(providers.environmentVariable("SAILRY_HARNESS_ROOT").orElse("../../..").get())
+val checkedOutRevision = providers.exec {
+    workingDir(harnessRoot)
+    commandLine("git", "--no-pager", "rev-parse", "--verify", "HEAD")
+}.standardOutput.asText.map { it.trim() }
+val harnessRevision = providers.environmentVariable("SAILRY_HARNESS_REVISION").orElse(checkedOutRevision)
+val sailryJniDir = rootProject.file(providers.environmentVariable("SAILRY_NATIVE_DIR")
+    .orElse(File(harnessRoot, ".runtime/native/android-mobile-jni").path).get())
+val nativeBuilder = rootProject.file("../tool/build_native.sh")
 
 android {
     namespace = "cc.cheaprouter.harness"
@@ -25,6 +33,7 @@ android {
     ndkVersion = flutter.ndkVersion
 
     sourceSets.getByName("main").jniLibs.srcDir(sailryJniDir)
+    sourceSets.getByName("main").java.srcDir(File(harnessRoot, "apps/mobile/platform/android"))
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -71,7 +80,7 @@ android {
 // The iroh library verifies relay TLS through the platform verifier; its
 // companion Android library ships inside the locked Rust crate.
 val rustMetadata = providers.exec {
-    workingDir(rootProject.file("../../.."))
+    workingDir(harnessRoot)
     commandLine("rustup", "run", "1.98.0", "cargo", "metadata", "--locked", "--format-version", "1",
         "--manifest-path", "native/iroh/Cargo.toml",
         "--filter-platform", "aarch64-linux-android")
@@ -84,6 +93,7 @@ repositories {
     }
 }
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("rustls:rustls-platform-verifier:${verifier["version"]}")
 }
@@ -99,12 +109,14 @@ val nativeAbis = nativePlatforms.map {
     }
 }
 val prepareSailryNative = tasks.register("prepareSailryNative") {
-    val sourceRoot = rootProject.file("../../..")
-    inputs.files(fileTree(File(sourceRoot, "internal/client")), fileTree(File(sourceRoot, "internal/link")),
-        fileTree(File(sourceRoot, "internal/protocol")), fileTree(File(sourceRoot, "internal/mobile")),
-        fileTree(File(sourceRoot, "assets/catalogs")), fileTree(File(sourceRoot, "cmd/sailry-mobile")),
-        fileTree(File(sourceRoot, "native/iroh/src")), File(sourceRoot, "go.mod"), File(sourceRoot, "go.sum"),
-        File(sourceRoot, "native/iroh/Cargo.toml"), File(sourceRoot, "native/iroh/Cargo.lock"))
+    inputs.files(nativeBuilder, fileTree(File(harnessRoot, "internal")),
+        fileTree(File(harnessRoot, "assets/catalogs")), fileTree(File(harnessRoot, "cmd/sailry-mobile")),
+        fileTree(File(harnessRoot, "native/iroh/src")),
+        File(harnessRoot, "go.mod"), File(harnessRoot, "go.sum"),
+        File(harnessRoot, "native/iroh/Cargo.toml"), File(harnessRoot, "native/iroh/Cargo.lock"))
+    inputs.property("harnessRoot", harnessRoot.absolutePath)
+    inputs.property("harnessRevision", harnessRevision)
+    inputs.property("checkedOutRevision", checkedOutRevision)
     inputs.property("abis", nativeAbis.joinToString(","))
     inputs.property("ndkVersion", flutter.ndkVersion)
     outputs.files(nativeAbis.flatMap { abi ->
@@ -113,10 +125,12 @@ val prepareSailryNative = tasks.register("prepareSailryNative") {
     doLast {
         nativeAbis.forEach { abi ->
             providers.exec {
-                workingDir(sourceRoot)
                 environment("ANDROID_NDK_HOME", androidComponents.sdkComponents.ndkDirectory.get().asFile.absolutePath)
                 environment("SAILRY_ANDROID_API", android.defaultConfig.minSdk.toString())
-                commandLine("sh", "cmd/sailry-mobile/build.sh", "android", abi)
+                environment("SAILRY_HARNESS_ROOT", harnessRoot.absolutePath)
+                environment("SAILRY_HARNESS_REVISION", harnessRevision.get())
+                environment("SAILRY_NATIVE_DIR", sailryJniDir.absolutePath)
+                commandLine("sh", nativeBuilder.absolutePath, "android", abi)
             }.result.get().assertNormalExitValue()
         }
     }

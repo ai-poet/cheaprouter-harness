@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,7 +54,7 @@ func (r *Runtime) chooseAttachmentDestination(descriptor attachmentDescriptor) {
 		r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "native save panel is unavailable"))
 		return
 	}
-	native.SaveFile(filepath.Base(descriptor.name), func(path string) {
+	native.SaveFile(safePreviewBaseName(descriptor.name), func(path string) {
 		if path == "" {
 			return
 		}
@@ -177,6 +178,9 @@ func (r *Runtime) ownedDownloadDirectory() (string, func(), error) {
 		release()
 		return "", nil, context.Canceled
 	}
+	if state.temporary == nil {
+		state.temporary = map[string]func(){}
+	}
 	state.temporary[directory] = release
 	state.mu.Unlock()
 	return directory, func() { state.mu.Lock(); delete(state.temporary, directory); state.mu.Unlock(); release() }, nil
@@ -196,7 +200,7 @@ func (r *Runtime) openExternalAttachment(descriptor attachmentDescriptor, reveal
 			r.Report(err)
 			return
 		}
-		path := filepath.Join(directory, filepath.Base(descriptor.name))
+		path := filepath.Join(directory, safePreviewBaseName(descriptor.name))
 		r.enqueue(func(*ui.Context) {
 			r.beginAttachmentDownload(descriptor, path, false, func(path string, err error) {
 				if err != nil {
@@ -243,7 +247,7 @@ func (r *Runtime) localImageAction(a *composer.Attachment, action kit.ImageActio
 			r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "native save panel is unavailable"))
 			return
 		}
-		native.SaveFile(a.Name, func(path string) {
+		native.SaveFile(safePreviewBaseName(a.Name), func(path string) {
 			if path != "" {
 				write(path, nil)
 			}
@@ -260,7 +264,7 @@ func (r *Runtime) localImageAction(a *composer.Attachment, action kit.ImageActio
 				return
 			}
 			r.enqueue(func(*ui.Context) {
-				path := filepath.Join(directory, filepath.Base(a.Name))
+				path := filepath.Join(directory, safePreviewBaseName(a.Name))
 				write(path, func(err error) {
 					if err != nil {
 						release()
@@ -344,4 +348,23 @@ func (r *Runtime) InsertWorkspaceReferences(worktree protocol.WorktreeID, paths 
 		}
 		r.App.Composer(selected).InsertFiles(paths, "")
 	})
+}
+
+func safePreviewBaseName(name string) string {
+	base := path.Base(strings.ReplaceAll(strings.TrimSpace(name), "\\", "/"))
+	base = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return '_'
+		}
+		switch r {
+		case '<', '>', ':', '"', '|', '?', '*':
+			return '_'
+		}
+		return r
+	}, base)
+	base = strings.TrimRight(strings.TrimSpace(base), ". ")
+	if base == "" || base == "." || base == ".." || base == "/" {
+		return "document"
+	}
+	return base
 }

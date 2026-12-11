@@ -3,8 +3,16 @@ package node
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/computer"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/mcp"
@@ -14,6 +22,34 @@ import (
 
 func computerCommand(kind string) bool {
 	return kind == "read_computer_permissions" || kind == "request_computer_permission"
+}
+
+func computerTaskLabel(inv *store.AgentInvocation) string {
+	title := strings.Join(strings.FieldsFunc(inv.Session.Activity.Title, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if title == "" {
+		title = inv.Session.ID.String()[:8]
+	}
+	label := []rune(title)
+	if len(label) > 48 {
+		title = string(label[:48]) + "…"
+	}
+	return fmt.Sprintf("%s #%d", title, inv.Run.Sequence)
+}
+
+// computerWait publishes only in the waiting turn. Its draft survives a client
+// reconnect while queued and is removed as soon as the wait ends.
+func (node *Node) computerWait(inv *store.AgentInvocation, owner string) func() {
+	id := protocol.NewRequestID().String()
+	data, _ := json.Marshal(map[string]string{"type": "computer_screen_wait", "owner": owner})
+	draft := protocol.ConversationDraft{ID: id, Turn: inv.Run.Turn, Author: "sailry", Parts: []protocol.ConversationPart{{Kind: "resource", Data: json.RawMessage(data)}}}
+	if err := node.feed.Delta(inv.Session.ID, draft); err != nil {
+		return nil
+	}
+	return func() {
+		node.feed.Publish(inv.Session.ID, protocol.ConversationChange{Kind: "hidden", Data: protocol.ConversationChangeHiddenPayload{Turn: inv.Run.Turn, ID: id}})
+	}
 }
 
 // dispatchComputer reads or requests the computer helper's system grants.
@@ -145,4 +181,96 @@ func (node *Node) retainComputerOverlay(name string, contexts ...context.Context
 		}
 		node.computerOverlay.Retain(owner, nil)
 	}()
+}
+
+func (node *Node) nativeComputerHome() (dataDir, homeDir string, err error) {
+	dataDir = filepath.Join(node.profile.Ownership.Path, "computer")
+	if err = os.MkdirAll(dataDir, 0o700); err != nil {
+		return "", "", &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "computer helper data directory is unavailable"}
+	}
+	homeDir = filepath.Join(dataDir, "agent-desktop")
+	if err = computer.PrepareHome(dataDir, homeDir); err != nil {
+		return "", "", &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "computer helper home is unavailable"}
+	}
+	return dataDir, homeDir, nil
+}
+
+func (node *Node) nativeComputerInvocation() (computer.Invocation, error) {
+	exe, err := computer.Executable()
+	if err != nil {
+		return computer.Invocation{}, err
+	}
+	dataDir, homeDir, err := node.nativeComputerHome()
+	if err != nil {
+		return computer.Invocation{}, err
+	}
+	env := map[string]string{"AGENT_DESKTOP_HOME": homeDir}
+	computer.Session(env)
+	environment := slices.Clone(node.environment.TerminalValues())
+	slices.Sort(environment)
+	return computer.Invocation{
+		Command:     exe,
+		Directory:   dataDir,
+		Env:         env,
+		Environment: environment,
+	}, nil
+}
+
+// ComputerScreen returns the Node's computer-use screen gate (used by local desktop controls).
+func (node *Node) ComputerScreen() *computer.Screen { return &node.computerScreen }
+
+// ComputerMirror returns the Node's live computer-use activity and window mirror controller.
+func (node *Node) ComputerMirror() *computer.Mirror { return &node.computerMirror }
+
+// ComputerInvocation returns the local helper launch specification for mirror operations.
+func (node *Node) ComputerInvocation() (computer.Invocation, error) {
+	return node.nativeComputerInvocation()
+}
+
+func extractComputerToolHint(args map[string]any, result *sdk.CallToolResult) (app, windowID string) {
+	if args != nil {
+		if v, ok := args["app"].(string); ok {
+			app = strings.TrimSpace(v)
+		}
+		if v, ok := args["window_id"].(string); ok {
+			windowID = strings.TrimSpace(v)
+		}
+	}
+	if result == nil {
+		return app, windowID
+	}
+	for _, content := range result.Content {
+		tc, ok := content.(*sdk.TextContent)
+		if !ok || strings.TrimSpace(tc.Text) == "" {
+			continue
+		}
+		var env struct {
+			Data map[string]any `json:"data"`
+		}
+		if json.Unmarshal([]byte(tc.Text), &env) != nil || env.Data == nil {
+			continue
+		}
+		if app == "" {
+			if v, ok := env.Data["app"].(string); ok && strings.TrimSpace(v) != "" {
+				app = strings.TrimSpace(v)
+			} else if v, ok := env.Data["app_name"].(string); ok && strings.TrimSpace(v) != "" {
+				app = strings.TrimSpace(v)
+			}
+		}
+		if windowID == "" {
+			if v, ok := env.Data["window_id"].(string); ok && strings.TrimSpace(v) != "" {
+				windowID = strings.TrimSpace(v)
+			} else if w, ok := env.Data["window"].(map[string]any); ok {
+				if v, ok := w["id"].(string); ok && strings.TrimSpace(v) != "" {
+					windowID = strings.TrimSpace(v)
+				}
+				if app == "" {
+					if v, ok := w["app_name"].(string); ok && strings.TrimSpace(v) != "" {
+						app = strings.TrimSpace(v)
+					}
+				}
+			}
+		}
+	}
+	return app, windowID
 }

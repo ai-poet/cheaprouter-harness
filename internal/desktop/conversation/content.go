@@ -10,9 +10,9 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 // Content blocks of a message beyond text and tools (live/messages/*,
@@ -29,16 +29,49 @@ const (
 // Kind is a file's kind label (content/files kind): the office formats,
 // PDF, notebooks, HTML and Markdown by extension, else its MIME type.
 func Kind(c *ui.Context, f File) string {
-	ext := strings.ToLower(f.Path[strings.LastIndexByte(f.Path, '.')+1:])
+	base := f.Path[strings.LastIndexByte(f.Path, '/')+1:]
+	dot := strings.LastIndexByte(base, '.')
+	if dot <= 0 {
+		return f.Mime
+	}
+	ext := strings.ToLower(base[dot+1:])
 	switch ext {
-	case "docx", "doc":
+	case "docx", "doc", "dot", "dotx", "docm", "wps", "wpt":
 		return "Word"
-	case "xlsx", "xls":
+	case "rtf":
+		return "RTF"
+	case "odt", "ott":
+		return "OpenDocument Text"
+	case "wpd":
+		return "WordPerfect"
+	case "hwp", "hwpx":
+		return "Hangul"
+	case "pages":
+		return "Pages"
+	case "xlsx", "xls", "xlsm", "xlsb", "xltx", "et", "ett":
 		return "Excel"
-	case "pptx", "ppt":
+	case "ods", "ots":
+		return "OpenDocument Spreadsheet"
+	case "numbers":
+		return "Numbers"
+	case "pptx", "ppt", "pptm", "ppsx", "potx", "dps", "dpt":
 		return "PowerPoint"
+	case "odp", "otp":
+		return "OpenDocument Presentation"
+	case "key":
+		return "Keynote"
 	case "pdf":
 		return "PDF"
+	case "ofd":
+		return "OFD"
+	case "epub", "mobi", "azw3", "fb2":
+		return "eBook"
+	case "eml", "msg":
+		return "Email"
+	case "xmind":
+		return "Mindmap"
+	case "chm":
+		return "CHM"
 	case "ipynb":
 		return "Notebook"
 	case "html", "htm":
@@ -199,13 +232,7 @@ func visual(c *ui.Context, key string, v *Visual) {
 		return
 	}
 	box := ui.Column(c.Key(key)).FillWidth().MinWidth(0)
-	if showVisual(c, box, v.Mermaid, v.Title) {
-		return
-	}
-	box.Gap(visualGap).Children(func() {
-		caption(c, v.Title)
-		kit.Code(c, ui.Column(c.Key("source")), v.Mermaid, kit.CodeOptions{Tint: true})
-	})
+	kit.Mermaid(c, box, v.Mermaid, v.Title, textSize(c), drawMermaidChart)
 }
 
 // grounding is a web search's row: it opens the result over the window,

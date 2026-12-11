@@ -34,8 +34,8 @@ package kit
 import (
 	"unicode"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // InputOTPProps are an InputOTP's options.

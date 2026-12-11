@@ -178,7 +178,7 @@ func (state *pluginNativeState) assistantHistory(current client.ConversationStat
 	for _, call := range client.ToolCalls(page) {
 		name, owned := strings.CutPrefix(call.Name, prefix)
 		source, sourced := entries[call.Source.Entry]
-		if !owned || !sourced || call.Reference == nil || call.Summary == nil || !call.Summary.HasDetails {
+		if !owned || !sourced || call.Reference == nil || call.Summary == nil {
 			continue
 		}
 		detail, loaded := state.runtime.controller.ConversationDetail(*call.Reference)

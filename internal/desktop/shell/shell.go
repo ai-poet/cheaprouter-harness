@@ -31,14 +31,15 @@ import (
 
 // Layout metrics.
 const (
-	HeaderHeight = 48
-	RailWidth    = 56
-	NavWidth     = 240
-	NavMin       = 200
-	NavMax       = 320
-	MainMin      = 320 // the conversation's least width
-	PanelWidth   = 560
-	PanelMin     = 360
+	HeaderHeight    = 48
+	RailWidth       = 56
+	NavWidth        = 240
+	NavMin          = 200
+	NavMax          = 320
+	MainMin         = 320 // the conversation's least width
+	PanelWidth      = 420
+	PanelWidthRatio = 0.35
+	PanelMin        = 360
 	// trafficLights is the room macOS's window controls need at (12, 16).
 	trafficLights = 80
 	// handle is the width of a column's resize handle, over its edge.
@@ -121,6 +122,8 @@ type App struct {
 	PluginDetailsHeader func(*ui.Context)
 	PluginDetailsLabel  string
 	PanelWidth          float32
+	panelAutoWidth      float32
+	panelResized        bool
 	// resourceColumn is the last frame's full-page resource owning details.
 	// Changing owners settles the destination; folding within it animates.
 	resourceColumn panel.Kind
@@ -130,6 +133,8 @@ type App struct {
 	pluginNavigationMin  float32
 	pluginDetailsMin     float32
 	pluginDetailsDefault float32
+	pluginDetailsRatio   float32
+	pluginDetailsWide    bool
 	// DiffSplit is the window's diff layout, side by side when set: the
 	// button at the end of a diff's footer writes it (kit.DiffSplit), and
 	// it is saved with the window's other choices (prefs.go).
@@ -280,7 +285,7 @@ func NewLive(d *viewmodel.Data) *App {
 
 func newApp(d *viewmodel.Data, selected string, st *settings.State) *App {
 	a := &App{
-		Data: d, NavOpen: true, NavWidth: NavWidth, PanelWidth: PanelWidth, Effects: true, Surfaces: theme.DefaultSurfaces,
+		Data: d, NavOpen: true, NavWidth: NavWidth, Effects: true, Surfaces: theme.DefaultSurfaces,
 		Sidebar: sidebar.New(d, selected), Settings: st, Messages: conversation.New(),
 		Panel: panel.New(d.Workspace), Projects: panel.NewProjects(d.Workspace),
 		drafts: map[string]*composer.State{}, unpinned: map[string]bool{}, Host: "local",
@@ -496,7 +501,18 @@ func (a *App) frame(c *ui.Context, root ui.Element) frame {
 	// Whether the panel fits is judged where the sidebar will end, so the
 	// sidebar's motion does not toggle it.
 	nav := f.navWidth * navTarget
-	f.panelW = ClampPanel(a.PanelWidth, w, nav)
+	room := w - RailWidth - nav
+	if a.panelWidthCustomized() {
+		a.panelResized = true
+	}
+	if !a.panelResized {
+		auto := ClampPanel(a.defaultPanelWidth(room), w, nav)
+		a.PanelWidth = auto
+		a.panelAutoWidth = auto
+		f.panelW = auto
+	} else {
+		f.panelW = ClampPanel(a.PanelWidth, w, nav)
+	}
 	if a.workspaceDetails() {
 		f.panelW = a.clampPluginDetails(a.pluginWorkspacePrefs().Width, w, nav)
 	}
@@ -568,15 +584,30 @@ func (a *App) details(c *ui.Context, f frame, fill ui.Color) {
 	p := theme.Of(c)
 	if f.details >= 0.999 {
 		w, _ := c.Size()
-		width, reset := &a.PanelWidth, float32(PanelWidth)
-		clamp := func(v float32) float32 {
-			return ClampPanel(v, w, f.navWidth*f.nav)
-		}
+		nav := f.navWidth * f.nav
 		if a.workspaceDetails() {
-			width, reset = &a.pluginWorkspacePrefs().Width, a.pluginDetailsDefault
-			clamp = func(v float32) float32 { return a.clampPluginDetails(v, w, f.navWidth*f.nav) }
+			width, reset := &a.pluginWorkspacePrefs().Width, a.pluginDetailsDefault
+			clamp := func(v float32) float32 { return a.clampPluginDetails(v, w, nav) }
+			before := *width
+			resize(c, "panel-handle", i18n.T(c, "details"), -1, width, reset, clamp)
+			if (a.pluginDetailsWide || a.pluginDetailsRatio > 0) && *width != before && *width == clamp(0) {
+				*width = 0
+			}
+		} else {
+			room := w - RailWidth - nav
+			reset := a.defaultPanelWidth(room)
+			clamp := func(v float32) float32 { return ClampPanel(v, w, nav) }
+			before := a.PanelWidth
+			resize(c, "panel-handle", i18n.T(c, "details"), -1, &a.PanelWidth, reset, clamp)
+			if a.PanelWidth != before {
+				if a.PanelWidth == clamp(reset) {
+					a.panelResized = false
+					a.panelAutoWidth = a.PanelWidth
+				} else {
+					a.panelResized = true
+				}
+			}
 		}
-		resize(c, "panel-handle", i18n.T(c, "details"), -1, width, reset, clamp)
 	}
 	ui.Row(c.Key("details")).Width(f.panelW * f.details).Shrink(0).ClipX().Justify(ui.End).AlignItems(ui.Stretch).Children(func() {
 		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.panelW).Shrink(0), fill, a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).BorderWidth(0, 0, 0, 1).BorderColor(p.Border)
@@ -679,6 +710,20 @@ func resize(c *ui.Context, key, label string, dir float32, width *float32, reset
 	if h.DoubleClicked() {
 		*width = clamp(reset)
 	}
+}
+
+func (a *App) panelWidthCustomized() bool {
+	return a.panelResized || (a.PanelWidth > 0 && a.PanelWidth != a.panelAutoWidth)
+}
+
+func (a *App) defaultPanelWidth(room float32) float32 {
+	if w := a.Panel.ActiveDefaultWidth(room); w > 0 {
+		return w
+	}
+	if room > 0 {
+		return room * PanelWidthRatio
+	}
+	return PanelWidth
 }
 
 // togglePanel opens or closes the right panel (⌘⌥B, the header button);

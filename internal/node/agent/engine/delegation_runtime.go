@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
@@ -58,9 +61,23 @@ func (r *Runtime) admitChild(x *execution, arguments json.RawMessage, background
 	go func() {
 		defer r.workers.Done()
 		defer release()
+		sent := false
+		sendResult := func(res ToolResult) {
+			sent = true
+			returned <- res
+		}
+		defer func() {
+			if rec := recover(); rec != nil {
+				logging.Emit(slog.LevelError, slog.String("area", "agent"), slog.String("operation", "child_admission"), slog.String("phase", logging.Failed),
+					slog.String("session", x.inv.Session.ID.String()), slog.String("turn", x.inv.Run.Turn.String()), slog.String("exception", fmt.Sprintf("panic: %v", rec)))
+				if !sent {
+					returned <- toolFault(&protocol.Fault{Code: protocol.ErrorCodeInternal, Message: fmt.Sprintf("child admission panic: %v", rec)})
+				}
+			}
+		}()
 		ctx := store.WithCapturedUser(store.WithUser(r.ctx, x.inv.User), x.inv.StorageUser)
 		if err := r.preflightChildWorkspace(parent, x, arguments); err != nil {
-			returned <- toolFault(err)
+			sendResult(toolFault(err))
 			return
 		}
 		unlock := r.LockPublication()
@@ -86,13 +103,13 @@ func (r *Runtime) admitChild(x *execution, arguments json.RawMessage, background
 			return err
 		})
 		if err != nil {
-			returned <- toolFault(err)
+			sendResult(toolFault(err))
 			return
 		}
 		if inv == nil {
 			r.publish()
 			r.RefreshCommitted(x.inv.Session.ID)
-			returned <- ToolResult{}
+			sendResult(ToolResult{})
 			r.Wake()
 			return
 		}
@@ -124,7 +141,7 @@ func (r *Runtime) admitChild(x *execution, arguments json.RawMessage, background
 			value := map[string]json.RawMessage{"foreground_subagent": json.RawMessage("true"), "subagent_session_id": session}
 			result.Meta = &value
 		}
-		returned <- result
+		sendResult(result)
 		r.Wake()
 	}()
 	select {
@@ -305,21 +322,65 @@ func (r *Runtime) settleQueuedChildren() {
 }
 
 func (r *Runtime) foregroundStep(x *execution) (bool, error) {
+	for {
+		delivered, guidance, err := r.waitForeground(x, true)
+		if err != nil || delivered {
+			return delivered, err
+		}
+		if !guidance {
+			return false, nil
+		}
+		joined, err := r.guidance(x)
+		if err != nil {
+			return false, err
+		}
+		if joined {
+			x.foregroundSteered = true
+			x.exploreStreak = 0
+			x.exploreReads = 0
+			return true, nil
+		}
+		// Distinguish a withdrawn/already-consumed guidance race (where
+		// PendingGuidance is now false and future guidance must still wake
+		// waitForeground) from an unconsumable pending row (where re-entering
+		// with acceptGuidance=true would spin).
+		var stillPending bool
+		if err := r.db.Read(x.ctx, func(db *sql.Conn) error {
+			var err error
+			stillPending, err = store.PendingGuidance(x.ctx, db, x.inv.Run.Turn)
+			return err
+		}); err != nil {
+			return false, err
+		}
+		if !stillPending {
+			continue
+		}
+		delivered, _, err = r.waitForeground(x, false)
+		return delivered, err
+	}
+}
+
+// waitForeground delivers the next settled foreground child. With
+// acceptGuidance=true it yields early when pending guidance is waiting so the
+// parent turn can consume it before collecting more children.
+func (r *Runtime) waitForeground(x *execution, acceptGuidance bool) (bool, bool, error) {
 	if x.foregroundSteered {
-		return false, nil
+		return false, false, nil
 	}
 	r.mu.Lock()
 	children := slices.Clone(x.foreground)
 	r.mu.Unlock()
 	if len(children) == 0 {
-		return false, nil
+		return false, false, nil
 	}
 	var release []protocol.TurnID
+	r.mu.Lock()
 	for _, child := range children {
 		if !child.released {
 			release = append(release, child.turn)
 		}
 	}
+	r.mu.Unlock()
 	if len(release) > 0 {
 		unlock := r.LockPublication()
 		err := r.db.Write(x.ctx, func(db *sql.Conn) error {
@@ -331,31 +392,34 @@ func (r *Runtime) foregroundStep(x *execution) (bool, error) {
 			return err
 		})
 		if err == nil {
+			r.mu.Lock()
 			for _, child := range children {
 				child.released = true
 			}
+			r.mu.Unlock()
 			r.publish()
 		}
 		unlock()
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		r.Wake()
 	}
 	for {
 		changed := r.activitySignal()
-		var guidance bool
-		err := r.db.Read(x.ctx, func(db *sql.Conn) error {
-			var err error
-			guidance, err = store.PendingGuidance(x.ctx, db, x.inv.Run.Turn)
-			return err
-		})
-		if err != nil {
-			return false, err
-		}
-		if guidance {
-			// The loop continues so the guidance joins before the next request.
-			return true, nil
+		if acceptGuidance {
+			var guidance bool
+			err := r.db.Read(x.ctx, func(db *sql.Conn) error {
+				var err error
+				guidance, err = store.PendingGuidance(x.ctx, db, x.inv.Run.Turn)
+				return err
+			})
+			if err != nil {
+				return false, false, err
+			}
+			if guidance {
+				return false, true, nil
+			}
 		}
 		pending := false
 		for _, child := range children {
@@ -374,23 +438,23 @@ func (r *Runtime) foregroundStep(x *execution) (bool, error) {
 			})
 			unlock()
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			if childPending(state.Run) {
 				pending = true
 				continue
 			}
 			if err := r.deliverForeground(x, state); err != nil {
-				return false, err
+				return false, false, err
 			}
-			return true, nil
+			return true, false, nil
 		}
 		if !pending {
-			return false, nil
+			return false, false, nil
 		}
 		select {
 		case <-x.ctx.Done():
-			return false, x.ctx.Err()
+			return false, false, x.ctx.Err()
 		case <-changed:
 		}
 	}

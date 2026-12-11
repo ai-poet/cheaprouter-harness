@@ -48,6 +48,7 @@ func init() {
 		protocol.ExternalBrowserActionElementState:           elementState,
 		protocol.ExternalBrowserActionPageInfo:               pageInfo,
 		protocol.ExternalBrowserActionPageSource:             pageSource,
+		protocol.ExternalBrowserActionSnapshot:               snapshot,
 		protocol.ExternalBrowserActionEvaluateJs:             evaluate,
 		protocol.ExternalBrowserActionScreenshot:             screenshot,
 		protocol.ExternalBrowserActionPrintToPdf:             printToPDF,
@@ -679,6 +680,113 @@ func elementState(ctx context.Context, session *session, arguments map[string]an
 		return nil, err
 	}
 	return session.inspect(ctx, readState, arguments, selector)
+}
+
+// snapshotScript collects a read-only structured snapshot of visible
+// interactive elements and text without mutating page attributes.
+const snapshotScript = `function(a){
+const doc=document,view=window;
+const maxEl=Math.max(1,Math.min(Number(a.max_elements)||100,120));
+const viewportOnly=a.viewport_only===true;
+const isVisible=el=>{
+  const r=el.getBoundingClientRect();
+  if(r.width<=0||r.height<=0)return false;
+  const s=view.getComputedStyle(el);
+  return s.visibility!=='hidden'&&s.display!=='none'&&s.opacity!=='0';
+};
+const inViewport=el=>{
+  const r=el.getBoundingClientRect();
+  return r.bottom>0&&r.right>0&&r.top<view.innerHeight&&r.left<view.innerWidth;
+};
+const query='a[href],button,input:not([type="hidden"]),textarea,select,iframe,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="radio"],[role="combobox"],[role="menuitem"],[role="tab"],[contenteditable="true"],summary,[tabindex]:not([tabindex="-1"])';
+const visible=[];
+for(const el of doc.querySelectorAll(query)){
+  if(!isVisible(el))continue;
+  const inView=inViewport(el);
+  if(viewportOnly&&!inView)continue;
+  visible.push({el,inView});
+}
+visible.sort((x,y)=>(x.inView===y.inView)?0:(x.inView?-1:1));
+const elements=[];
+let truncated=visible.length>maxEl;
+for(let i=0;i<Math.min(visible.length,maxEl);i++){
+  const {el,inView}=visible[i];
+  const tag=el.tagName.toLowerCase();
+  const type=(el.getAttribute('type')||'').toLowerCase();
+  const label=(el.getAttribute('aria-label')||el.innerText||el.getAttribute('placeholder')||el.getAttribute('title')||el.getAttribute('name')||'').replace(/\s+/g,' ').trim().slice(0,200);
+  const item={tag,in_viewport:inView};
+  const id=String(el.getAttribute('id')||'').trim().slice(0,200);
+  if(id)item.id=id;
+  if(label)item.label=label;
+  const role=el.getAttribute('role');
+  if(role)item.role=role;
+  if(type)item.type=type;
+  const name=el.getAttribute('name');
+  if(name)item.name=name;
+  const placeholder=el.getAttribute('placeholder');
+  if(placeholder)item.placeholder=placeholder;
+  if(el.disabled)item.disabled=true;
+  if(tag==='input'&&(type==='checkbox'||type==='radio'))item.checked=!!el.checked;
+  if((tag==='input'||tag==='textarea'||tag==='select')&&type!=='password'){
+    const val=String(el.value||'').slice(0,200);
+    if(val)item.value=val;
+  }
+  if(tag==='a'&&el.href)item.href=el.href;
+  if(tag==='select'&&el.options){
+    item.options=Array.from(el.options).slice(0,30).map(o=>({value:o.value,label:String(o.label||'').slice(0,120),selected:o.selected,disabled:o.disabled}));
+  }
+  elements.push(item);
+}
+const parts=[];
+let textLen=0,visited=0;
+const root=doc.body||doc.documentElement;
+if(root){
+  const walker=doc.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  while(walker.nextNode()&&textLen<12000&&visited++<15000){
+    const node=walker.currentNode;
+    const t=(node.textContent||'').replace(/\s+/g,' ').trim();
+    if(!t)continue;
+    const parent=node.parentElement;
+    if(!parent)continue;
+    const ptag=parent.tagName;
+    if(ptag==='SCRIPT'||ptag==='STYLE'||ptag==='NOSCRIPT')continue;
+    const st=view.getComputedStyle(parent);
+    if(st.visibility==='hidden'||st.display==='none')continue;
+    parts.push(t);
+    textLen+=t.length+1;
+  }
+}
+if(textLen>=12000||visited>=15000)truncated=true;
+return {
+  success:true,
+  url:view.location.href,
+  title:doc.title,
+  viewport:{width:view.innerWidth,height:view.innerHeight,scroll_x:view.scrollX,scroll_y:view.scrollY,scroll_height:doc.documentElement?doc.documentElement.scrollHeight:0},
+  text:parts.join('\n').slice(0,12000),
+  elements:elements,
+  count:elements.length,
+  truncated:truncated
+};
+}`
+
+func snapshotArguments(arguments map[string]any) map[string]any {
+	maxElements := min(max(integer(arguments, "max_elements", snapshotDefaultElements), 1), snapshotMaxElements)
+	return map[string]any{
+		"viewport_only": boolean(arguments, "viewport_only", false),
+		"max_elements":  maxElements,
+	}
+}
+
+func snapshot(ctx context.Context, session *session, arguments map[string]any) (map[string]any, error) {
+	value, err := session.call(ctx, scriptTimeout, snapshotScript, snapshotArguments(arguments))
+	if err != nil {
+		return nil, failed("Snapshot failed", err)
+	}
+	result, _ := value.(map[string]any)
+	if result == nil {
+		return nil, unavailable("Snapshot returned empty result")
+	}
+	return result, nil
 }
 
 func pageInfo(ctx context.Context, session *session, _ map[string]any) (map[string]any, error) {

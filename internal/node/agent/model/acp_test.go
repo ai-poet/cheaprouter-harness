@@ -489,6 +489,91 @@ func TestACPRoute(t *testing.T) {
 		})
 	}
 
+	t.Run("cancels and keeps valid calls on stray closing tag degeneration", func(t *testing.T) {
+		fixture := acpFixtureModel(t, "meta", []acpFixtureReply{
+			{
+				Chunks: []string{
+					`<tool_call>{"name":"read","arguments":{"path":"a.go"}}</tool_call>`,
+					"\n\n选\n</tool_",
+					`call><tool_call>{"name":"read","arguments":{"path":"b.go"}}</tool_call>`,
+				},
+				Hang: true,
+			},
+			{Chunks: []string{"recovered"}},
+		}, nil)
+		first := fixture.run(t.Context(), acpRequest(t, "", acpUser, "read"), nil)
+		if first.failure != nil || first.finish != fantasy.FinishReasonToolCalls || len(first.calls) != 1 || first.calls[0].ToolCallInput != `{"path":"a.go"}` {
+			t.Fatalf("reply = %#v", first)
+		}
+		if cancels := fixture.received("session/cancel"); len(cancels) != 1 {
+			t.Fatalf("session/cancel count = %d, want 1", len(cancels))
+		}
+		history := fmt.Sprintf(`[{"role":"user","parts":[{"kind":"text","text":"hi"}]},
+			{"role":"assistant","parts":[{"kind":"tool_call","id":%q,"name":"read","arguments":{"path":"a.go"}}]},
+			{"role":"tool","call_id":%q,"name":"read","is_error":false,"parts":[{"kind":"json","value":"ok"}]}]`,
+			first.calls[0].ID, first.calls[0].ID)
+		second := fixture.run(t.Context(), acpRequest(t, "", history, "read"), nil)
+		if second.failure != nil || second.text != "recovered" || len(fixture.received("session/new")) != 2 {
+			t.Fatalf("follow-up reply = %#v, sessions = %d", second, len(fixture.received("session/new")))
+		}
+	})
+
+	t.Run("cancels on 3rd identical tool call in one reply", func(t *testing.T) {
+		fixture := acpFixtureModel(t, "meta", []acpFixtureReply{
+			{
+				Chunks: []string{
+					`<tool_call>{"name":"read","arguments":{"path":"dup.go"}}</tool_call>`,
+					`<tool_call>{"name":"read","arguments":{"path":"dup.go"}}</tool_call>`,
+					`<tool_call>{"name":"read","arguments":{ "path" : "dup.go" }}</tool_call>`,
+					`<tool_call>{"name":"read","arguments":{"path":"after.go"}}</tool_call>`,
+				},
+				Hang: true,
+			},
+		}, nil)
+		result := fixture.run(t.Context(), acpRequest(t, "", acpUser, "read"), nil)
+		if result.failure != nil || result.finish != fantasy.FinishReasonToolCalls || len(result.calls) != acpMaxDuplicateCalls {
+			t.Fatalf("reply = %#v, want %d calls", result, acpMaxDuplicateCalls)
+		}
+		if cancels := fixture.received("session/cancel"); len(cancels) != 1 {
+			t.Fatalf("session/cancel count = %d, want 1", len(cancels))
+		}
+	})
+
+	t.Run("caps tool calls per reply and cancels excess stream", func(t *testing.T) {
+		chunks := make([]string, 0, acpMaxToolCalls+2)
+		for i := range acpMaxToolCalls + 2 {
+			chunks = append(chunks, fmt.Sprintf(`<tool_call>{"name":"read","arguments":{"path":"f%d.go"}}</tool_call>`, i))
+		}
+		fixture := acpFixtureModel(t, "meta", []acpFixtureReply{{Chunks: chunks, Hang: true}}, nil)
+		result := fixture.run(t.Context(), acpRequest(t, "", acpUser, "read"), nil)
+		if result.failure != nil || result.finish != fantasy.FinishReasonToolCalls || len(result.calls) != acpMaxToolCalls {
+			t.Fatalf("reply = %#v, want %d calls", result, acpMaxToolCalls)
+		}
+		if cancels := fixture.received("session/cancel"); len(cancels) != 1 {
+			t.Fatalf("session/cancel count = %d, want 1", len(cancels))
+		}
+	})
+
+	t.Run("cancels on runaway non-whitespace trailing chatter after a call", func(t *testing.T) {
+		fixture := acpFixtureModel(t, "meta", []acpFixtureReply{
+			{
+				Chunks: []string{
+					`<tool_call>{"name":"read","arguments":{"path":"a.go"}}</tool_call>`,
+					strings.Repeat("x", acpMaxTrailingBytes+16),
+					`<tool_call>{"name":"read","arguments":{"path":"b.go"}}</tool_call>`,
+				},
+				Hang: true,
+			},
+		}, nil)
+		result := fixture.run(t.Context(), acpRequest(t, "", acpUser, "read"), nil)
+		if result.failure != nil || result.finish != fantasy.FinishReasonToolCalls || len(result.calls) != 1 {
+			t.Fatalf("reply = %#v, want 1 call", result)
+		}
+		if cancels := fixture.received("session/cancel"); len(cancels) != 1 {
+			t.Fatalf("session/cancel count = %d, want 1", len(cancels))
+		}
+	})
+
 	t.Run("maps the stop reasons", func(t *testing.T) {
 		fixture := acpFixtureModel(t, "meta", []acpFixtureReply{{Chunks: []string{"cut"}, Stop: "max_tokens"}, {Stop: "refusal"}}, nil)
 		if result := fixture.run(t.Context(), acpRequest(t, "", acpUser), nil); result.failure != nil || result.finish != fantasy.FinishReasonLength || result.text != "cut" {

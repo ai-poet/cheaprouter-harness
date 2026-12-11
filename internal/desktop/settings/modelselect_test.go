@@ -72,13 +72,15 @@ func TestModelFields(t *testing.T) {
 		if w.HasText(id) || w.HasText(ch.ID) || !w.HasText(ch.Name) {
 			t.Errorf("the popover names ids or no channel: %q", w.Texts())
 		}
+		// Filter to the channel's brand so its models sit at the top of the list.
+		click(w, ui.RoleOption, ch.Name)
 		// Another model starts from Auto and without the old one's features.
 		click(w, ui.RoleOption, x.Name)
 		if model != id || effort != "" || features != nil {
 			t.Fatalf("chose %q at %q with %v, want %q at Auto", model, effort, features, id)
 		}
 		level := x.Efforts[len(x.Efforts)-1]
-		click(w, ui.RoleOption, level)
+		click(w, ui.RoleRadio, level)
 		if model != id || effort != level {
 			t.Fatalf("chose %q at %q, want %q at %q", model, effort, id, level)
 		}
@@ -88,11 +90,12 @@ func TestModelFields(t *testing.T) {
 		// An effort of the same model keeps its features.
 		features = map[string]string{"speed": "fast"}
 		click(w, ui.RoleButton, "Model")
-		click(w, ui.RoleOption, auto)
+		click(w, ui.RoleRadio, auto)
 		if model != id || effort != "" || features["speed"] != "fast" {
 			t.Errorf("Auto set %q at %q with %v", model, effort, features)
 		}
 		click(w, ui.RoleButton, "Model")
+		click(w, ui.RoleOption, ch.Name)
 		click(w, ui.RoleOption, follow)
 		if model != "" || effort != "" || features != nil {
 			t.Errorf("following set %q at %q with %v", model, effort, features)
@@ -115,7 +118,7 @@ func TestModelFields(t *testing.T) {
 			t.Errorf("the popover names ids: %q", w.Texts())
 		}
 		for _, level := range x.Efforts {
-			if _, listed := w.AccessByRole(ui.RoleOption, level); listed {
+			if _, listed := w.AccessByRole(ui.RoleRadio, level); listed {
 				t.Errorf("a field that stores a model offers the effort %q", level)
 			}
 		}

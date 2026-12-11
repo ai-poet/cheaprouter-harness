@@ -27,9 +27,9 @@ const (
 // Modes are the modes' copy, icons and tints, in the menu's order: Code
 // neutral, Plan blue, Flagship violet.
 var Modes = []choice{
-	{"composer_mode_code", "composer_mode_code_description", icons.Terminal, [2]ui.Color{}},
-	{"composer_mode_plan", "composer_mode_plan_description", icons.Map, theme.Tints[0]},
-	{"composer_mode_flagship", "composer_mode_flagship_description", icons.Bot, theme.Tints[1]},
+	{"composer_mode_code", "composer_mode_code_description", icons.Code, [2]ui.Color{}},
+	{"composer_mode_plan", "composer_mode_plan_description", icons.ListChecks, theme.Tints[0]},
+	{"composer_mode_flagship", "composer_mode_flagship_description", icons.Users, theme.Tints[1]},
 }
 
 // Permission is what the agent may do without asking.
@@ -44,9 +44,9 @@ const (
 // Permissions are the permission modes' copy, icons and tints: asking
 // neutral, project access teal, full access amber.
 var Permissions = []choice{
-	{"composer_permission_ask", "composer_permission_ask_description", icons.CircleUser, [2]ui.Color{}},
-	{"composer_permission_project", "composer_permission_project_description", icons.CircleCheck, theme.Tints[2]},
-	{"composer_permission_full", "composer_permission_full_description", icons.TriangleAlert, theme.Tints[3]},
+	{"composer_permission_ask", "composer_permission_ask_description", icons.ShieldQuestion, [2]ui.Color{}},
+	{"composer_permission_project", "composer_permission_project_description", icons.Folder, theme.Tints[2]},
+	{"composer_permission_full", "composer_permission_full_description", icons.ShieldAlert, theme.Tints[3]},
 }
 
 // choice is a label over a description, with the icon and the tint of its
@@ -67,15 +67,10 @@ func modeTint(key string) [2]ui.Color {
 	return theme.Tints[h.Sum32()%uint32(len(theme.Tints)-1)]
 }
 
-// subtle is crate::theme::subtle_button on a round trigger: a ghost
-// button of Kit's default size, 32 high, 10 at each end, with an icon 8
-// before its label.
+// subtle is Kit's Subtle trigger (crate::theme::subtle_button) with icon
+// before its label in color.
 func subtle(c *ui.Context, b ui.Element, icon *ui.SVG, label string, color ui.Color) ui.Element {
-	return kit.GhostLook(c, b, false).Label(label).Height(32).PaddingX(10).Gap(8).Radius(16).TextColor(color).
-		Children(func() {
-			ui.Icon(c, icon).FontSize(16)
-			ui.Text(c, label).FontSize(14).SingleLine()
-		})
+	return kit.Subtle(c, b, kit.SubtleProps{Text: label, Icon: icon, Color: color})
 }
 
 // menuID names one of this composer's menus. Kit keeps a menu's open state

@@ -121,14 +121,6 @@ abstract class AppLocalizations {
   String get guidanceWithdraw;
 
 
-
-
-
-
-
-
-
-
   /// No description provided for @welcomeTitle.
   ///
   /// In en, this message translates to:
@@ -273,17 +265,29 @@ abstract class AppLocalizations {
   /// **'Waiting for the host to respond'**
   String get conversationReconnectingHint;
 
-  /// No description provided for @conversationUnavailableHint.
+  /// No description provided for @connectionFailureNetwork.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t load messages'**
-  String get conversationUnavailableHint;
+  /// **'The network is unreachable'**
+  String get connectionFailureNetwork;
 
-  /// No description provided for @connectionDetails.
+  /// No description provided for @connectionFailureHost.
   ///
   /// In en, this message translates to:
-  /// **'Details'**
-  String get connectionDetails;
+  /// **'The host did not respond in time'**
+  String get connectionFailureHost;
+
+  /// No description provided for @connectionFailureAuthentication.
+  ///
+  /// In en, this message translates to:
+  /// **'Host authentication failed'**
+  String get connectionFailureAuthentication;
+
+  /// No description provided for @connectionFailureUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t determine the cause'**
+  String get connectionFailureUnknown;
 
   /// No description provided for @conversationFailed.
   ///
@@ -402,13 +406,13 @@ abstract class AppLocalizations {
   /// No description provided for @conversationWaitingChild.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for 1 subagent'**
+  /// **'Waiting for 1 Bot'**
   String get conversationWaitingChild;
 
   /// No description provided for @conversationWaitingChildren.
   ///
   /// In en, this message translates to:
-  /// **'Waiting for {count} subagents'**
+  /// **'Waiting for {count} Bots'**
   String conversationWaitingChildren(String count);
 
   /// No description provided for @conversationCompacting.
@@ -1335,24 +1339,6 @@ abstract class AppLocalizations {
   /// **'Handle page alert'**
   String get tool_handle_alert;
 
-  /// No description provided for @tool_database_catalog.
-  ///
-  /// In en, this message translates to:
-  /// **'Browse database'**
-  String get tool_database_catalog;
-
-  /// No description provided for @tool_database_query.
-  ///
-  /// In en, this message translates to:
-  /// **'Query database'**
-  String get tool_database_query;
-
-  /// No description provided for @tool_database_execute.
-  ///
-  /// In en, this message translates to:
-  /// **'Execute database operation'**
-  String get tool_database_execute;
-
   /// No description provided for @tool_search_memory.
   ///
   /// In en, this message translates to:
@@ -1410,7 +1396,7 @@ abstract class AppLocalizations {
   /// No description provided for @tool_spawn_agent.
   ///
   /// In en, this message translates to:
-  /// **'Subagent'**
+  /// **'Bot'**
   String get tool_spawn_agent;
 
   /// No description provided for @tool_browser_tabs.
@@ -1520,18 +1506,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Capture page'**
   String get tool_browser_screenshot;
-
-  /// No description provided for @tool_ssh_run.
-  ///
-  /// In en, this message translates to:
-  /// **'Run SSH command'**
-  String get tool_ssh_run;
-
-  /// No description provided for @tool_ssh_transfer.
-  ///
-  /// In en, this message translates to:
-  /// **'Transfer SSH file'**
-  String get tool_ssh_transfer;
 
   /// No description provided for @tool_list_worktrees.
   ///
@@ -1938,7 +1912,7 @@ abstract class AppLocalizations {
   /// No description provided for @hosts.
   ///
   /// In en, this message translates to:
-  /// **'Hosts'**
+  /// **'Devices'**
   String get hosts;
 
   /// No description provided for @resources.
@@ -2034,7 +2008,7 @@ abstract class AppLocalizations {
   /// No description provided for @projectRemovalMayHaveClosedTerminals.
   ///
   /// In en, this message translates to:
-  /// **'Some project terminals may already be closed.'**
+  /// **'Some project terminals may already be closed'**
   String get projectRemovalMayHaveClosedTerminals;
 
   /// No description provided for @worktree.
@@ -2046,7 +2020,7 @@ abstract class AppLocalizations {
   /// No description provided for @allHosts.
   ///
   /// In en, this message translates to:
-  /// **'All hosts'**
+  /// **'All devices'**
   String get allHosts;
 
   /// No description provided for @all.
@@ -2394,7 +2368,7 @@ abstract class AppLocalizations {
   /// No description provided for @pair.
   ///
   /// In en, this message translates to:
-  /// **'Connect host'**
+  /// **'Scan to connect to desktop'**
   String get pair;
 
   /// No description provided for @online.
@@ -2460,8 +2434,14 @@ abstract class AppLocalizations {
   /// No description provided for @pairTitle.
   ///
   /// In en, this message translates to:
-  /// **'Connect a host'**
+  /// **'Scan to connect to desktop'**
   String get pairTitle;
+
+  /// No description provided for @pairInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan a desktop pairing QR code'**
+  String get pairInvalid;
 
   /// No description provided for @pairCode.
   ///
@@ -2469,11 +2449,11 @@ abstract class AppLocalizations {
   /// **'Pairing code'**
   String get pairCode;
 
-  /// No description provided for @pairInvalid.
+  /// No description provided for @pairCodeInvalid.
   ///
   /// In en, this message translates to:
   /// **'Enter 6 digits'**
-  String get pairInvalid;
+  String get pairCodeInvalid;
 
   /// No description provided for @pairTicket.
   ///
@@ -2496,7 +2476,7 @@ abstract class AppLocalizations {
   /// No description provided for @selectHost.
   ///
   /// In en, this message translates to:
-  /// **'Choose host'**
+  /// **'Choose device'**
   String get selectHost;
 
   /// No description provided for @confirm.
@@ -2964,7 +2944,7 @@ abstract class AppLocalizations {
   /// No description provided for @team.
   ///
   /// In en, this message translates to:
-  /// **'Team'**
+  /// **'Squad'**
   String get team;
 
   /// No description provided for @executionModel.
@@ -2976,7 +2956,7 @@ abstract class AppLocalizations {
   /// No description provided for @teamDefault.
   ///
   /// In en, this message translates to:
-  /// **'Default team'**
+  /// **'Default squad'**
   String get teamDefault;
 
   /// No description provided for @teamLead.
@@ -3012,7 +2992,7 @@ abstract class AppLocalizations {
   /// No description provided for @hostConnectPrompt.
   ///
   /// In en, this message translates to:
-  /// **'Connect a host'**
+  /// **'Connect to your desktop'**
   String get hostConnectPrompt;
 
   /// No description provided for @hostDisconnected.
@@ -3150,7 +3130,7 @@ abstract class AppLocalizations {
   /// No description provided for @pairAction.
   ///
   /// In en, this message translates to:
-  /// **'Connect'**
+  /// **'Scan QR code'**
   String get pairAction;
 
   /// No description provided for @pairFailed.
@@ -3314,6 +3294,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Host not connected'**
   String get failureUnavailable;
+
+  /// No description provided for @failureNotConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'Feature unavailable on this host'**
+  String get failureNotConfigured;
 
   /// No description provided for @failureBusy.
   ///
@@ -3999,6 +3985,84 @@ abstract class AppLocalizations {
   /// **'1 step'**
   String get conversationStep;
 
+  /// No description provided for @conversationExploring.
+  ///
+  /// In en, this message translates to:
+  /// **'Exploring'**
+  String get conversationExploring;
+
+  /// No description provided for @conversationExplored.
+  ///
+  /// In en, this message translates to:
+  /// **'Explored'**
+  String get conversationExplored;
+
+  /// No description provided for @conversationWorking.
+  ///
+  /// In en, this message translates to:
+  /// **'Working'**
+  String get conversationWorking;
+
+  /// No description provided for @conversationWorked.
+  ///
+  /// In en, this message translates to:
+  /// **'Worked'**
+  String get conversationWorked;
+
+  /// No description provided for @conversationSummaryRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Read files: {count}'**
+  String conversationSummaryRead(String count);
+
+  /// No description provided for @conversationSummarySearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Searches: {count}'**
+  String conversationSummarySearch(String count);
+
+  /// No description provided for @conversationSummaryList.
+  ///
+  /// In en, this message translates to:
+  /// **'Folders listed: {count}'**
+  String conversationSummaryList(String count);
+
+  /// No description provided for @conversationSummaryCommand.
+  ///
+  /// In en, this message translates to:
+  /// **'Commands run: {count}'**
+  String conversationSummaryCommand(String count);
+
+  /// No description provided for @conversationSummaryOther.
+  ///
+  /// In en, this message translates to:
+  /// **'{label} ×{count}'**
+  String conversationSummaryOther(String label, String count);
+
+  /// No description provided for @conversationSummarySeparator.
+  ///
+  /// In en, this message translates to:
+  /// **', '**
+  String get conversationSummarySeparator;
+
+  /// No description provided for @conversationEarlierSteps.
+  ///
+  /// In en, this message translates to:
+  /// **'Show {count} earlier'**
+  String conversationEarlierSteps(String count);
+
+  /// No description provided for @contentShowAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Show all {count} lines'**
+  String contentShowAll(String count);
+
+  /// No description provided for @contentShowLess.
+  ///
+  /// In en, this message translates to:
+  /// **'Show less'**
+  String get contentShowLess;
+
   /// No description provided for @activityProgress.
   ///
   /// In en, this message translates to:
@@ -4038,7 +4102,7 @@ abstract class AppLocalizations {
   /// No description provided for @hostsConnected.
   ///
   /// In en, this message translates to:
-  /// **'{connected}/{total} hosts connected'**
+  /// **'{connected}/{total} devices connected'**
   String hostsConnected(String connected, String total);
 
   /// No description provided for @hostInfo.
@@ -4404,7 +4468,7 @@ abstract class AppLocalizations {
   /// No description provided for @demoUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'This action is unavailable.'**
+  /// **'This action is unavailable'**
   String get demoUnavailable;
 
   /// No description provided for @demoConversationTitle.
@@ -4472,6 +4536,192 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Chat alerts'**
   String get sessionAlerts;
+
+  /// No description provided for @groupChatNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New group chat'**
+  String get groupChatNew;
+
+  /// No description provided for @groupChatEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit group chat'**
+  String get groupChatEdit;
+
+  /// No description provided for @groupChatName.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name'**
+  String get groupChatName;
+
+  /// No description provided for @groupChatDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Description'**
+  String get groupChatDescription;
+
+  /// No description provided for @groupChatInstructions.
+  ///
+  /// In en, this message translates to:
+  /// **'Group instructions'**
+  String get groupChatInstructions;
+
+  /// No description provided for @groupChatMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Members'**
+  String get groupChatMembers;
+
+  /// No description provided for @groupChatCoordinator.
+  ///
+  /// In en, this message translates to:
+  /// **'Group lead'**
+  String get groupChatCoordinator;
+
+  /// No description provided for @groupChatCoordinatorRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a group lead before saving'**
+  String get groupChatCoordinatorRequired;
+
+  /// No description provided for @groupChatInheritBotModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Inherit Bot setting'**
+  String get groupChatInheritBotModel;
+
+  /// No description provided for @groupChatSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save group'**
+  String get groupChatSave;
+
+  /// No description provided for @pairHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Settings › Devices on your desktop and scan the phone QR code'**
+  String get pairHelp;
+
+  /// No description provided for @pairDemo.
+  ///
+  /// In en, this message translates to:
+  /// **'Try demo'**
+  String get pairDemo;
+
+  /// No description provided for @pairWrongRole.
+  ///
+  /// In en, this message translates to:
+  /// **'This code is for adding an executor. Enter it in desktop “Add executor”'**
+  String get pairWrongRole;
+
+  /// No description provided for @pairNetworkHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Check Wireless Data / Local Network permission in Settings, and select a relay server on desktop when pairing over cellular.'**
+  String get pairNetworkHint;
+
+  /// No description provided for @pairCameraFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera unavailable. Check camera access and try again'**
+  String get pairCameraFailed;
+
+  /// No description provided for @desktopOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Desktop is offline'**
+  String get desktopOffline;
+
+  /// No description provided for @executorOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Executor is offline'**
+  String get executorOffline;
+
+  /// No description provided for @computerScreenWait.
+  ///
+  /// In en, this message translates to:
+  /// **'The executor’s screen is in use by “{owner}”. Waiting in line'**
+  String computerScreenWait(String owner);
+
+  /// No description provided for @roleName.
+  ///
+  /// In en, this message translates to:
+  /// **'Bot name'**
+  String get roleName;
+
+  /// No description provided for @roleNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. Code Reviewer'**
+  String get roleNameHint;
+
+  /// No description provided for @roleDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Description'**
+  String get roleDescription;
+
+  /// No description provided for @roleDescriptionHint.
+  ///
+  /// In en, this message translates to:
+  /// **'What this Bot focuses on'**
+  String get roleDescriptionHint;
+
+  /// No description provided for @roleInstructions.
+  ///
+  /// In en, this message translates to:
+  /// **'Instructions'**
+  String get roleInstructions;
+
+  /// No description provided for @roleInstructionsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'System prompt and behavior rules'**
+  String get roleInstructionsHint;
+
+  /// No description provided for @roleDefaultModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Default model'**
+  String get roleDefaultModel;
+
+  /// No description provided for @roleInheritModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow default model'**
+  String get roleInheritModel;
+
+  /// No description provided for @groupChatMembersAndLead.
+  ///
+  /// In en, this message translates to:
+  /// **'Members & group lead'**
+  String get groupChatMembersAndLead;
+
+  /// No description provided for @groupChatSelectedCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} selected'**
+  String groupChatSelectedCount(String count);
+
+  /// No description provided for @groupChatSetLead.
+  ///
+  /// In en, this message translates to:
+  /// **'Set lead'**
+  String get groupChatSetLead;
+
+  /// No description provided for @generalAssistant.
+  ///
+  /// In en, this message translates to:
+  /// **'General Assistant'**
+  String get generalAssistant;
+
+  /// No description provided for @generalAssistantWelcome.
+  ///
+  /// In en, this message translates to:
+  /// **'Send a message to assign work or @ mention a project or group'**
+  String get generalAssistantWelcome;
 }
 
 class _AppLocalizationsDelegate

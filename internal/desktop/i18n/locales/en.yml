@@ -167,6 +167,8 @@ turn_thinking: Thinking
 tool_failed: Tool execution failed
 approval_pending: Waiting for approval
 approval_discussion_source: 'Conversation: %{session} · Bot: %{bot}'
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: Copied
 tool_copy: Copy
 tool_rows_earlier: Show %{count} earlier
@@ -1842,7 +1844,7 @@ files_download_conflict: The destination changed; choose where to save again
 chat_attachment_remove_failed: Removal failed
 workspace_action_failed: Workspace action failed
 workspace_read_permission_failed: Reading the workspace was refused; check file permissions
-git_extension_unsupported: This repository uses a Git extension Sailry cannot read
+git_extension_unsupported: This repository uses a Git extension CheapRouter cannot read
 workspace_changed: Workspace changed; reload before trying again
 workspace_action_unknown: Outcome uncertain; inspect before trying again
 workspace_saved: Saved
@@ -2883,3 +2885,72 @@ usage_uncached_input: Uncached input
 insights_gateway_id: Gateway request ID
 usage_column_duration: Duration
 usage_column_first_token: TTFT
+computer_helper_unavailable: Desktop automation helper is unavailable on this host
+computer_panel_disabled_desc: Enable computer use in Settings to mirror and control desktop apps here
+computer_panel_disabled_title: Computer use is off
+computer_panel_open_settings: Open Settings
+computer_panel_pause: Pause
+computer_panel_permission_desc: Grant Screen Recording permission in Settings to preview app windows
+computer_panel_permission_title: Screen recording required
+computer_panel_pick_desc: Choose an open window from the toolbar above
+computer_panel_refresh: Refresh windows
+computer_panel_remote_desc: Live window mirroring is available when controlling the local computer
+computer_panel_remote_title: Local host only
+computer_panel_resume: Resume
+computer_panel_status_hint: Scroll to zoom, click to interact
+computer_panel_status_paused: AI computer actions paused
+computer_panel_status_ready: Ready
+computer_panel_status_running: AI controlling window
+computer_panel_take_over: Take over
+computer_panel_unavailable_title: Computer mirror unavailable
+computer_panel_waiting_desc: Select a window above or start a desktop task to preview it here
+computer_panel_waiting_title: Waiting for window
+resource_computer: Computer
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday
+message_collapse: Collapse
+message_expand: Expand
+meter_avg_tps: Avg TPS
+meter_avg_ttft: Avg TTFT
+meter_avg_turns: Avg turns
+meter_compact_at: Compacts at %{value}
+meter_first_output: First output
+meter_model: Model
+meter_recent_tps: Recent TPS
+meter_recent_ttft: Recent TTFT
+meter_recent_turns: Recent turns
+meter_total_turns: Total turns
+meter_used_percent: '%{value} used'
+tool_meta_hits: '%{count} matches'
+tool_meta_lines: '%{count} lines'
+tool_summary_command: 'Commands run: %{count}'
+tool_summary_explored: Explored
+tool_summary_exploring: Exploring
+tool_summary_list: 'Folders listed: %{count}'
+tool_summary_other: '%{label} ×%{count}'
+tool_summary_read: 'Read files: %{count}'
+tool_summary_search: 'Searches: %{count}'
+tool_summary_separator: ', '
+tool_summary_worked: Worked
+tool_summary_working: Working
+composer_edit_bot: Edit Bot
+composer_edit_group: Edit group
+composer_manage_models: Open model settings
+composer_no_model: No models
+composer_notice_no_model: No models configured. Add and enable a model provider first.
+composer_notice_select_model: No model selected. Choose an available model before sending.
+composer_rail_bots: Bots
+composer_rail_groups: Groups
+composer_workspace_no_project: No project
+reference_one_recipient: Only one recipient per message. Remove the selected recipient first.
+settings_pane_commands: Conversation and view
+shortcut_edit: Edit shortcut
+shortcut_pane_enlarge: Enlarge conversation
+shortcut_pane_split: New conversation beside
+shortcut_pane_tab: New conversation tab
+shortcut_reserved: CheapRouter now uses this key. Choose another
+shortcut_zoom_in: Zoom in
+shortcut_zoom_out: Zoom out
+shortcut_zoom_reset: Actual size

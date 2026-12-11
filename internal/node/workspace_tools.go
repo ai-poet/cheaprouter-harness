@@ -411,7 +411,8 @@ func (node *Node) buildWorkspaceTool(declaration operations.Declaration, inv *st
 				return workspaceToolFault(err)
 			}
 		}
-		effect := &workspaceCompletion{commandControl: current.commandControl, fileScope: scope, moduleTool: cfg.moduleID != ""}
+		turn := inv.Run.Turn
+		effect := &workspaceCompletion{commandControl: current.commandControl, fileScope: scope, moduleTool: cfg.moduleID != "", turn: &turn}
 		defer effect.close()
 		output, effectErr := node.workspaceIO(ctx, inv.Caller, request, current.prepared, effect)
 		if !declaration.ReadOnly {

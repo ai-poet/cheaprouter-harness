@@ -4,9 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 )
@@ -17,30 +15,19 @@ func (fetcher *Fetcher) validateDestination(ctx context.Context, parsed *url.URL
 		ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
 		defer cancel()
 	}
-	addresses, err := fetcher.options.Resolve(ctx, parsed.Hostname())
+	host := parsed.Hostname()
+	addresses, err := fetcher.options.Resolve(ctx, host)
 	if err != nil {
 		if proxied {
 			return nil
 		}
 		return err
 	}
-	if proxied {
-		addresses = slices.DeleteFunc(slices.Clone(addresses), func(address netip.Addr) bool {
-			if address.Is4() {
-				v := address.As4()
-				return v[0] == 198 && (v[1] == 18 || v[1] == 19)
-			}
-			return false
-		})
-		if len(addresses) == 0 {
-			return nil
-		}
-	}
 	local, err := fetcher.options.LocalAddresses()
 	if err != nil {
 		return err
 	}
-	return checkAddresses(addresses, local)
+	return checkResolvedAddresses(host, addresses, local)
 }
 
 func (fetcher *Fetcher) transport(proxy *url.URL) (http.RoundTripper, error) {
@@ -87,7 +74,8 @@ func (fetcher *Fetcher) dialPublic(ctx context.Context, network, address string)
 	if err != nil {
 		return nil, webInvalid("invalid web destination")
 	}
-	addresses, err := fetcher.options.Resolve(ctx, strings.Trim(host, "[]"))
+	trimmed := strings.Trim(host, "[]")
+	addresses, err := fetcher.options.Resolve(ctx, trimmed)
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +83,7 @@ func (fetcher *Fetcher) dialPublic(ctx context.Context, network, address string)
 	if err != nil {
 		return nil, err
 	}
-	if err = checkAddresses(addresses, local); err != nil {
+	if err = checkResolvedAddresses(trimmed, addresses, local); err != nil {
 		return nil, err
 	}
 	for _, address := range addresses {

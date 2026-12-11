@@ -23,11 +23,26 @@ type streamOutput struct {
 	sources  canonical.Sources
 	record   canonical.Record
 	blocks   []canonical.Block
+	builders []*strings.Builder
 	slots    map[string]int
 	indices  map[string]uint64
 	calls    map[string]bool
 	finished bool
 	limited  bool
+}
+
+func (out *streamOutput) flush() {
+	for i, b := range out.builders {
+		if b == nil || i >= len(out.blocks) {
+			continue
+		}
+		switch data := out.blocks[i].Data.(type) {
+		case *canonical.TextContent:
+			data.Text = b.String()
+		case *canonical.Thinking:
+			data.Text = b.String()
+		}
+	}
 }
 
 // credential resolves the captured account before each model call. The
@@ -67,8 +82,9 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		languageModel = x.renewedModel
 	}
 	finalHandoff := budget.handoff()
+	canDelegate := capturedModel(binding).Tools && !finalHandoff && findTool(x.tools, "spawn_agent") != nil
 	parts := []prompt.Part{
-		{Key: "workflow", Text: prompt.Workflow(binding.Config.Mode, x.inv.Session.Delegation != nil)},
+		{Key: "workflow", Text: prompt.Workflow(binding.Config.Mode, x.inv.Session.Delegation != nil, canDelegate)},
 		{Key: "execution_identity", Text: fmt.Sprintf("Current execution identity\nSession ID: %s\nTurn ID: %s\nUse these IDs for this execution; copied history and summaries may refer to a source session.", x.inv.Session.ID, x.inv.Run.Turn)},
 		{Key: "delegation", Text: r.delegationContext(x, state)},
 		{Key: "skills", Text: x.skillContext},
@@ -107,6 +123,11 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		}
 	}
 	parts, ownedParts = prompt.Pending(state.Records, parts, ownedParts)
+	if capturedModel(binding).Tools && len(x.tools) > 0 && !finalHandoff {
+		if nudge := exploreNudge(x, binding.Config.Mode); nudge != "" {
+			ownedParts = append(ownedParts, nudge)
+		}
+	}
 	// A callback is evidence in history, not a new user instruction or the
 	// assistant prefill that some providers would infer from a final text part.
 	if x.callbackPending && len(parts) == 0 && len(ownedParts) == 0 {
@@ -171,6 +192,32 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 	for emptyAttempt := 0; emptyAttempt <= 3; emptyAttempt++ {
 		out := newOutput()
 		var streamErr error
+		var speakerBlocks map[string]*speakerText
+		var speakerOrder []string
+		if x.inv.Run.Speaker != nil {
+			speakerBlocks = make(map[string]*speakerText)
+		}
+		receive := func(part fantasy.StreamPart) error {
+			if e := out.receive(part); e != nil {
+				return e
+			}
+			if (part.Type == fantasy.StreamPartTypeTextDelta || part.Type == fantasy.StreamPartTypeReasoningDelta) && part.Delta != "" {
+				kind := "text"
+				if part.Type == fantasy.StreamPartTypeReasoningDelta {
+					kind = "thinking"
+				}
+				return r.feed.Delta(x.inv.Session.ID, protocol.ConversationDraft{ID: out.record.ID, Turn: x.inv.Run.Turn, Author: "assistant", Parts: []protocol.ConversationPart{{Kind: kind, Data: part.Delta}}})
+			}
+			return nil
+		}
+		flushSpeaker := func(id string) error {
+			if filter := speakerBlocks[id]; filter != nil {
+				if tail := filter.flush(); tail != "" {
+					return receive(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: id, Delta: tail})
+				}
+			}
+			return nil
+		}
 		var attempts []model.Attempt
 		metric := r.telemetry.Capture()
 		visibleRetryStart := false
@@ -209,19 +256,34 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 					return true
 				}
 			}
-			if e := out.receive(part); e != nil {
-				streamErr = e
-				return false
-			}
-			if (part.Type == fantasy.StreamPartTypeTextDelta || part.Type == fantasy.StreamPartTypeReasoningDelta) && part.Delta != "" {
-				kind := "text"
-				if part.Type == fantasy.StreamPartTypeReasoningDelta {
-					kind = "thinking"
+			if speakerBlocks != nil {
+				switch part.Type {
+				case fantasy.StreamPartTypeTextDelta:
+					filter := speakerBlocks[part.ID]
+					if filter == nil {
+						filter = &speakerText{}
+						speakerBlocks[part.ID] = filter
+						speakerOrder = append(speakerOrder, part.ID)
+					}
+					part.Delta = filter.push(part.Delta)
+				case fantasy.StreamPartTypeTextEnd:
+					if streamErr = flushSpeaker(part.ID); streamErr != nil {
+						return false
+					}
 				}
-				streamErr = r.feed.Delta(x.inv.Session.ID, protocol.ConversationDraft{ID: out.record.ID, Turn: x.inv.Run.Turn, Author: "assistant", Parts: []protocol.ConversationPart{{Kind: kind, Data: part.Delta}}})
 			}
+			streamErr = receive(part)
 			return streamErr == nil
-		}, func() { out = newOutput() })
+		}, func() {
+			out = newOutput()
+			clear(speakerBlocks)
+			speakerOrder = speakerOrder[:0]
+		})
+		for _, id := range speakerOrder {
+			if streamErr == nil {
+				streamErr = flushSpeaker(id)
+			}
+		}
 		if streamErr != nil {
 			err = streamErr
 		}
@@ -333,6 +395,9 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 				x.failedInferenceRecord, x.inferenceCause = record.ID, err
 				return r.save(x.ctx, x.inv.Session.ID, record)
 			}
+			if r.approvalAdvice != nil && x.inv.User.Local && !x.sessionRoute && !model.PluginBound(binding.Provider) {
+				x.approvalReviewer = approvalReviewer{binding, languageModel}
+			}
 			if r.followUps && !x.sessionRoute && x.inv.Session.Delegation == nil && x.inv.Assistant == nil &&
 				!x.inv.Run.Notice && !x.inv.Run.Silent && x.inv.Run.Module == "" && x.inv.Run.Continuation == nil {
 				x.suggestion = suggestionCandidate{}
@@ -394,7 +459,50 @@ func (out *streamOutput) slot(id, kind string) *canonical.Block {
 		block.Data = &canonical.Thinking{}
 	}
 	out.blocks = append(out.blocks, block)
+	out.builders = append(out.builders, nil)
 	return &out.blocks[index]
+}
+
+func (out *streamOutput) appendDelta(id, kind, delta string) {
+	if delta == "" {
+		return
+	}
+	key := id + "\x00" + kind
+	index, ok := out.slots[key]
+	if !ok {
+		out.slot(id, kind)
+		index = out.slots[key]
+	}
+	b := out.builders[index]
+	if b == nil {
+		b = &strings.Builder{}
+		switch data := out.blocks[index].Data.(type) {
+		case *canonical.TextContent:
+			if data.Text != "" {
+				b.WriteString(data.Text)
+			}
+		case *canonical.Thinking:
+			if data.Text != "" {
+				b.WriteString(data.Text)
+			}
+		}
+		out.builders[index] = b
+	}
+	b.WriteString(delta)
+}
+
+func (out *streamOutput) flushSlot(id, kind string) {
+	if index, ok := out.slots[id+"\x00"+kind]; ok && index < len(out.builders) && index < len(out.blocks) {
+		if b := out.builders[index]; b != nil {
+			switch data := out.blocks[index].Data.(type) {
+			case *canonical.TextContent:
+				data.Text = b.String()
+			case *canonical.Thinking:
+				data.Text = b.String()
+			}
+			out.builders[index] = nil
+		}
+	}
 }
 
 func (out *streamOutput) receive(part fantasy.StreamPart) error {
@@ -422,14 +530,13 @@ func (out *streamOutput) receive(part fantasy.StreamPart) error {
 	case fantasy.StreamPartTypeTextStart:
 		out.slot(part.ID, "text")
 	case fantasy.StreamPartTypeTextDelta:
-		block := out.slot(part.ID, "text")
-		block.Data.(*canonical.TextContent).Text += part.Delta
+		out.appendDelta(part.ID, "text", part.Delta)
 	case fantasy.StreamPartTypeReasoningStart:
 		out.slot(part.ID, "thinking")
 	case fantasy.StreamPartTypeReasoningDelta:
-		block := out.slot(part.ID, "thinking")
-		block.Data.(*canonical.Thinking).Text += part.Delta
+		out.appendDelta(part.ID, "thinking", part.Delta)
 	case fantasy.StreamPartTypeReasoningEnd:
+		out.flushSlot(part.ID, "thinking")
 		return model.ApplyStreamMetadata(out.slot(part.ID, "thinking"), part)
 	case fantasy.StreamPartTypeToolInputStart, fantasy.StreamPartTypeToolInputDelta:
 		out.slot(part.ID, "tool_request")
@@ -620,6 +727,7 @@ func (out *streamOutput) order() {
 		kind     int
 		position int
 	}
+	out.flush()
 	var slots []slot
 	for key, position := range out.slots {
 		block := out.blocks[position]

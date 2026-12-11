@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/program"
@@ -556,14 +557,59 @@ func (model *acpModel) failure(ctx context.Context, agent *acpAgent, err error) 
 	switch {
 	case failed.Code == -32000:
 		return &Failure{Kind: Authentication, Message: model.capture.Adapter.Acp.SignIn}
+	case acpAccountDisabled(lower):
+		return &Failure{Kind: Authentication, Message: command + ": " + failed.Message}
+	case contextOverflowMessage(lower):
+		return &Failure{Kind: ContextOverflow, Message: command + ": " + failed.Message}
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(lower, "deadline exceeded"):
 		return &Failure{Kind: Unavailable, Message: command + " did not answer"}
-	case strings.Contains(lower, "429") || strings.Contains(lower, "exhausted") || strings.Contains(lower, "rate limit"):
+	case acpRateLimit(lower):
 		return &Failure{Kind: RateLimited, Message: command + ": " + failed.Message}
 	case failed.Code == -32602:
 		return &Failure{Kind: InvalidRequest, Message: command + ": " + failed.Message}
 	}
 	return &Failure{Kind: Other, Message: command + ": " + failed.Message}
+}
+
+func acpRateLimit(text string) bool {
+	return strings.Contains(text, "429") || strings.Contains(text, "exhausted") || strings.Contains(text, "rate limit") ||
+		strings.Contains(text, "resourceexhausted") || strings.Contains(text, "quota exhausted")
+}
+
+func acpAccountDisabled(text string) bool {
+	return strings.Contains(text, "this service has been disabled in this account") ||
+		(strings.Contains(text, "violation of terms of service") && strings.Contains(text, "submit an appeal"))
+}
+
+// acpInlineFailure classifies upstream account/quota/auth banners that an ACP
+// CLI (such as agy) emits as plain assistant text with end_turn instead of an
+// ACP JSON-RPC error, as well as plugin-declared failure markers.
+func acpInlineFailure(command, text, diagnostic string, markers []string, allowBanner bool) *Failure {
+	if allowBanner {
+		trimmed := strings.TrimSpace(text)
+		if trimmed != "" && len(trimmed) <= 1024 && strings.HasPrefix(trimmed, "⚠") {
+			lower := strings.ToLower(trimmed)
+			switch {
+			case acpAccountDisabled(lower):
+				return &Failure{Kind: Authentication, Message: trimmed}
+			case acpRateLimit(lower) || strings.Contains(lower, "quota exceeded"):
+				return &Failure{Kind: RateLimited, Message: trimmed}
+			case strings.Contains(lower, "not authenticated") || strings.Contains(lower, "authentication required") ||
+				strings.Contains(lower, "please sign in") || strings.Contains(lower, "sign in again"):
+				return &Failure{Kind: Authentication, Message: trimmed}
+			}
+		}
+	}
+	for _, marker := range markers {
+		if m := strings.TrimSpace(marker); m != "" && strings.Contains(text, m) {
+			message := command + " reported a failure"
+			if diagnostic != "" {
+				message += ": " + diagnostic
+			}
+			return &Failure{Kind: Unavailable, Message: message}
+		}
+	}
+	return nil
 }
 
 // open starts an agent session for slot and reads the models it offers. An
@@ -958,12 +1004,49 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 		}
 		return emit(deltas...)
 	}
+	hadReasoning := false
+	var bannerBuf strings.Builder
+	bannerCheck := true
+	flushBanner := func() (bool, error) {
+		if !bannerCheck {
+			return true, nil
+		}
+		bannerCheck = false
+		if bannerBuf.Len() == 0 {
+			return true, nil
+		}
+		buffered := bannerBuf.String()
+		bannerBuf.Reset()
+		return answer(buffered)
+	}
 	deliver := func(events []acpEvent) (bool, error) {
 		for _, event := range events {
 			var open bool
 			var err error
 			if event.reasoning {
+				if event.text != "" {
+					hadReasoning = true
+					if open, err = flushBanner(); err != nil || !open {
+						return open, err
+					}
+				}
 				open, err = emit(protocol.PluginModelAdapterWireDelta{Kind: "reasoning", Data: &protocol.PluginModelAdapterWireDeltaReasoningPayload{Text: &event.text}})
+			} else if bannerCheck {
+				if hadReasoning || len(parser.calls) > 0 {
+					if open, err = flushBanner(); err != nil || !open {
+						return open, err
+					}
+					open, err = answer(event.text)
+				} else {
+					bannerBuf.WriteString(event.text)
+					s := bannerBuf.String()
+					trimmedLeft := strings.TrimLeftFunc(s, unicode.IsSpace)
+					if len(trimmedLeft) > 1024 || len(s) > 2048 || strings.Contains(s, "<tool_call>") || (trimmedLeft != "" && !strings.HasPrefix(trimmedLeft, "⚠")) {
+						open, err = flushBanner()
+					} else {
+						open, err = true, nil
+					}
+				}
 			} else {
 				open, err = answer(event.text)
 			}
@@ -989,6 +1072,10 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 				abandon()
 				return err
 			}
+			if parser.truncated {
+				abandon()
+				return model.finishTruncated(parser, acpPrompted{}, emit)
+			}
 		case finished := <-done:
 			if finished.err != nil {
 				keep = false
@@ -997,6 +1084,22 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 			// The reply's last chunks were queued before its answer.
 			if open, err := deliver(drain()); err != nil || !open {
 				return err
+			}
+			if bannerCheck && bannerBuf.Len() > 0 {
+				buffered := bannerBuf.String()
+				if failure := acpInlineFailure(model.capture.Program.Command, buffered, agent.process.Diagnostic(), model.capture.Adapter.Acp.FailureMarkers, len(parser.calls) == 0 && !hadReasoning && !strings.Contains(buffered, "<tool_call>")); failure != nil {
+					return failure
+				}
+				if open, err := flushBanner(); err != nil || !open {
+					return err
+				}
+			}
+			if parser.truncated {
+				if spent != nil {
+					finished.prompted.last = finished.prompted.Usage
+				}
+				finished.prompted.Usage = spent.plus(finished.prompted.Usage)
+				return model.finishTruncated(parser, finished.prompted, emit)
 			}
 			// A call the agent wrote wrong is asked for again in the same
 			// session; the calls read before it stand.
@@ -1016,14 +1119,14 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 				finished.prompted.last = finished.prompted.Usage
 			}
 			finished.prompted.Usage = spent.plus(finished.prompted.Usage)
-			return model.finish(agent, slot, digests, parser, finished.prompted, emit)
+			return model.finish(agent, slot, digests, parser, hadReasoning, finished.prompted, emit)
 		}
 	}
 }
 
 // finish ends the reply: its stop reason, its usage and what the session
 // now holds.
-func (model *acpModel) finish(agent *acpAgent, slot *acpSlot, digests []string, parser *acpParser, prompted acpPrompted, emit func(...protocol.PluginModelAdapterWireDelta) (bool, error)) error {
+func (model *acpModel) finish(agent *acpAgent, slot *acpSlot, digests []string, parser *acpParser, hadReasoning bool, prompted acpPrompted, emit func(...protocol.PluginModelAdapterWireDelta) (bool, error)) error {
 	command := model.capture.Program.Command
 	reason := protocol.PluginModelAdapterWireFinishStop
 	switch prompted.StopReason {
@@ -1047,46 +1150,14 @@ func (model *acpModel) finish(agent *acpAgent, slot *acpSlot, digests []string, 
 	if err != nil && (reason != protocol.PluginModelAdapterWireFinishLength || parser.failed != nil) {
 		return err
 	}
-	for _, marker := range model.capture.Adapter.Acp.FailureMarkers {
-		if strings.Contains(parser.text.String(), strings.TrimSpace(marker)) {
-			message := command + " reported a failure"
-			if line := agent.process.Diagnostic(); line != "" {
-				message += ": " + line
-			}
-			return &Failure{Kind: Unavailable, Message: message}
-		}
+	if failure := acpInlineFailure(command, parser.text.String(), agent.process.Diagnostic(), model.capture.Adapter.Acp.FailureMarkers, len(parser.calls) == 0 && !hadReasoning); failure != nil {
+		return failure
 	}
 	var deltas []protocol.PluginModelAdapterWireDelta
 	if rest != "" {
 		deltas = append(deltas, protocol.PluginModelAdapterWireDelta{Kind: "text", Data: &protocol.PluginModelAdapterWireDeltaTextPayload{Text: rest}})
 	}
-	if usage := prompted.Usage; usage != nil {
-		// The agent counts cached tokens beside its input and thought tokens
-		// inside its output; a prompt's input is all three input counts.
-		count := func(values ...*int64) *uint64 {
-			var total uint64
-			for _, value := range values {
-				if value != nil && *value > 0 {
-					total += uint64(*value)
-				}
-			}
-			if values[0] == nil {
-				return nil
-			}
-			return &total
-		}
-		payload := &protocol.PluginModelAdapterWireDeltaUsagePayload{
-			InputTokens: count(usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens), OutputTokens: count(usage.OutputTokens),
-			CachedInputTokens: count(usage.CachedReadTokens), ReasoningTokens: count(usage.ThoughtTokens),
-		}
-		if last := prompted.last; last != nil && last.InputTokens != nil && last.OutputTokens != nil {
-			// Thoughts are not replayed, so they leave the next window.
-			occupied := *count(last.InputTokens, last.CachedReadTokens, last.CachedWriteTokens) + *count(last.OutputTokens)
-			if thought := count(last.ThoughtTokens); thought != nil {
-				occupied -= min(occupied, *thought)
-			}
-			payload.ContextTokens = &occupied
-		}
+	if payload := acpUsagePayload(prompted); payload != nil {
 		deltas = append(deltas, protocol.PluginModelAdapterWireDelta{Kind: "usage", Data: payload})
 	}
 	if len(parser.calls) > 0 && reason == protocol.PluginModelAdapterWireFinishStop {
@@ -1103,4 +1174,55 @@ func (model *acpModel) finish(agent *acpAgent, slot *acpSlot, digests []string, 
 		model.keep(agent, slot)
 	}
 	return nil
+}
+
+// acpUsagePayload maps ACP prompt usage to the model adapter wire payload.
+func acpUsagePayload(prompted acpPrompted) *protocol.PluginModelAdapterWireDeltaUsagePayload {
+	usage := prompted.Usage
+	if usage == nil {
+		return nil
+	}
+	// The agent counts cached tokens beside its input and thought tokens
+	// inside its output; a prompt's input is all three input counts.
+	count := func(values ...*int64) *uint64 {
+		var total uint64
+		for _, value := range values {
+			if value != nil && *value > 0 {
+				total += uint64(*value)
+			}
+		}
+		if values[0] == nil {
+			return nil
+		}
+		return &total
+	}
+	payload := &protocol.PluginModelAdapterWireDeltaUsagePayload{
+		InputTokens: count(usage.InputTokens, usage.CachedReadTokens, usage.CachedWriteTokens), OutputTokens: count(usage.OutputTokens),
+		CachedInputTokens: count(usage.CachedReadTokens), ReasoningTokens: count(usage.ThoughtTokens),
+	}
+	if last := prompted.last; last != nil && last.InputTokens != nil && last.OutputTokens != nil {
+		// Thoughts are not replayed, so they leave the next window.
+		occupied := *count(last.InputTokens, last.CachedReadTokens, last.CachedWriteTokens) + *count(last.OutputTokens)
+		if thought := count(last.ThoughtTokens); thought != nil {
+			occupied -= min(occupied, *thought)
+		}
+		payload.ContextTokens = &occupied
+	}
+	return payload
+}
+
+// finishTruncated ends a reply stopped by the parser's degeneration guard.
+// Already-emitted valid calls stand, while slot.seen stays nil so the next
+// step discards the cancelled or degenerate agent session instead of extending it.
+func (model *acpModel) finishTruncated(parser *acpParser, prompted acpPrompted, emit func(...protocol.PluginModelAdapterWireDelta) (bool, error)) error {
+	if len(parser.calls) == 0 {
+		return errACPCall
+	}
+	var deltas []protocol.PluginModelAdapterWireDelta
+	if payload := acpUsagePayload(prompted); payload != nil {
+		deltas = append(deltas, protocol.PluginModelAdapterWireDelta{Kind: "usage", Data: payload})
+	}
+	deltas = append(deltas, protocol.PluginModelAdapterWireDelta{Kind: "finish", Data: &protocol.PluginModelAdapterWireDeltaFinishPayload{Reason: protocol.PluginModelAdapterWireFinishToolCalls}})
+	_, err := emit(deltas...)
+	return err
 }

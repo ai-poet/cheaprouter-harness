@@ -6,11 +6,11 @@ import (
 	"math"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // Metric is a figure of the context bar: its label, icon and value as shown,
@@ -21,20 +21,32 @@ import (
 // side by side, whatever its group.
 type Metric struct {
 	// ID keys the figure among those of the bar.
-	ID    string
-	Order int
-	Label string
-	Icon  *ui.SVG
-	Value string
-	Rows  []Row
-	Width float32
-	Panel func(c *ui.Context)
+	ID       string
+	Order    int
+	Label    string
+	Subtitle string
+	Model    string
+	Primary  bool
+	Icon     *ui.SVG
+	Value    string
+	Rows     []Row
+	Width    float32
+	Panel    func(c *ui.Context)
+}
+
+// MetricSet is a composer's usage figures: the providers' (lead) and each
+// owner's (groups), as the context meter's summary lists them.
+type MetricSet struct {
+	Lead   []Metric
+	Groups [][]Metric
 }
 
 // Row is a line of a metric's card: a label and its value, and with Meter a
 // bar filled to Progress, 0 to 100.
 type Row struct {
+	Key          string
 	Label, Value string
+	Detail       string
 	Meter        bool
 	Progress     float64
 }
@@ -113,7 +125,7 @@ func usageFigure(c *ui.Context, m Metric) {
 		if m.Icon != nil {
 			ui.Icon(c, m.Icon).FontSize(14)
 		}
-		ui.Text(c, m.Value).FontSize(14).SingleLine()
+		ui.Text(c, m.Value).FontSize(kit.RowFont).SingleLine()
 	})
 	UsageCard(c, item, m)
 }
@@ -173,8 +185,8 @@ func usageDetails(c *ui.Context, m Metric) {
 	p := theme.Of(c)
 	line := func(c *ui.Context, label, value string) {
 		ui.Row(c).FillWidth().MinWidth(0).Height(26).Gap(16).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, label).FontSize(14).SingleLine().Grow(1).MinWidth(0).TextColor(p.MutedForeground)
-			ui.Text(c, value).FontSize(14).SingleLine().Shrink(0).FontFeatures("tnum").TextColor(p.PopoverForeground)
+			ui.Text(c, label).FontSize(kit.RowFont).SingleLine().Grow(1).MinWidth(0).TextColor(p.MutedForeground)
+			ui.Text(c, value).FontSize(kit.RowFont).SingleLine().Shrink(0).FontFeatures("tnum").TextColor(p.PopoverForeground)
 		})
 	}
 	ui.Column(c.Key(m.ID)).FillWidth().MinWidth(0).Children(func() {
@@ -198,8 +210,8 @@ func usageDetails(c *ui.Context, m Metric) {
 				}
 				ui.Column(c.Key(fmt.Sprint("meter/", i))).FillWidth().MinWidth(0).Gap(6).Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, row.Label).FontSize(14).SingleLine().Grow(1).MinWidth(0).TextColor(p.PopoverForeground)
-						ui.Text(c, row.Value).FontSize(12).SingleLine().Shrink(0).FontFeatures("tnum").TextColor(p.MutedForeground)
+						ui.Text(c, row.Label).FontSize(kit.RowFont).SingleLine().Grow(1).MinWidth(0).TextColor(p.PopoverForeground)
+						ui.Text(c, row.Value).FontSize(kit.CaptionFont).SingleLine().Shrink(0).FontFeatures("tnum").TextColor(p.MutedForeground)
 					})
 					ui.Progress(c, math.Max(0, math.Min(100, row.Progress))/100).FillWidth().Height(4).Label(row.Label)
 				})
@@ -234,7 +246,7 @@ func usageButton(c *ui.Context, groups [][]Metric, open *bool) {
 	b.HasPopup(ui.PopupDialog).Expanded(*open).OnClick(func() { *open = !*open })
 	b.Children(func() {
 		ui.Icon(c, icons.ChartPie).FontSize(14)
-		ui.Text(c, first.Value).FontSize(14).SingleLine()
+		ui.Text(c, first.Value).FontSize(kit.RowFont).SingleLine()
 	})
 	_, window := c.Size()
 	figures := func() {

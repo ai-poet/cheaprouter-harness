@@ -91,4 +91,30 @@ func TestModuleProjectTaskJSON(t *testing.T) {
 	if err := json.Unmarshal(data, &decoded); err != nil || !reflect.DeepEqual(decoded, work) {
 		t.Fatalf("unmarshal work = %+v, %v; want %+v", decoded, err, work)
 	}
+
+	choice := protocol.ProjectTaskOwnerChoice{ID: "role-1", Name: "Reviewer", Revision: 3}
+	choiceData, err := json.Marshal(choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wantChoice = `{"id":"role-1","name":"Reviewer","revision":3}`
+	if string(choiceData) != wantChoice {
+		t.Fatalf("marshal choice = %s; want %s", choiceData, wantChoice)
+	}
+	var decodedChoice protocol.ProjectTaskOwnerChoice
+	if err := json.Unmarshal(choiceData, &decodedChoice); err != nil || decodedChoice != choice {
+		t.Fatalf("unmarshal choice = %+v, %v; want %+v", decodedChoice, err, choice)
+	}
+	var emptyChoice protocol.ProjectTaskOwnerChoice
+	if err := json.Unmarshal([]byte("{}"), &emptyChoice); err != nil || emptyChoice != (protocol.ProjectTaskOwnerChoice{}) {
+		t.Fatalf("unmarshal empty choice = %+v, %v; want zero value", emptyChoice, err)
+	}
+	var board protocol.ProjectTaskBoardView
+	if err := json.Unmarshal([]byte(`{"items":[],"teams":[{}],"roles":[{"id":"r1","name":"Bot"}]}`), &board); err != nil {
+		t.Fatalf("unmarshal board with sparse choices: %v", err)
+	}
+	if len(board.Teams) != 1 || board.Teams[0] != (protocol.ProjectTaskOwnerChoice{}) ||
+		len(board.Roles) != 1 || board.Roles[0] != (protocol.ProjectTaskOwnerChoice{ID: "r1", Name: "Bot", Revision: 0}) {
+		t.Fatalf("decoded board choices = %+v", board)
+	}
 }

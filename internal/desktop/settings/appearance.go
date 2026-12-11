@@ -60,7 +60,15 @@ func appearance(c *ui.Context, look Look) {
 			appearanceNotice(c, look.Live)
 		})
 	}, func() {
-		gallery := ui.Grid(c.Key("gallery")).Columns(3).Gap(12).FillWidth()
+		cols := 3
+		if w, _ := c.Size(); w > 0 {
+			if w < 640 {
+				cols = 1
+			} else if w < 900 {
+				cols = 2
+			}
+		}
+		gallery := ui.Grid(c.Key("gallery")).Columns(cols).Gap(12).FillWidth()
 		d := ui.Local(gallery, themeDetails{}, func() themeDetails { return themeDetails{} })
 		d.live = look.Live
 		d.actions = look.Actions
@@ -150,18 +158,25 @@ func themeCard(c *ui.Context, pkg *theme.Package, look Look, d *themeDetails) {
 	title := name(c, pkg)
 	b := ui.ButtonBase(c.Key(pkg.ID)).Label(title).MinWidth(0).Radius(p.RadiusLg).Border(1, p.Border).Clip().
 		Cursor(ui.CursorPointer).AccessSelected(selected)
-	if b.Hovered() || b.Pressed() || selected {
-		b.Background(p.Active)
+	hovered := b.Hovered() || b.Pressed() || b.FocusWithin()
+	if selected {
+		b.Border(2, p.Primary)
+	} else if hovered {
+		b.Border(1, p.Foreground.Alpha(0.2))
+	}
+	footerBg := p.Surface
+	if hovered {
+		footerBg = p.Hover.Over(p.Surface)
 	}
 	b.Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
-			miniature(c, pkg, p.Dark)
-			ui.Row(c).FillWidth().Padding(12).Gap(8).Background(p.Surface).Children(func() {
-				ui.Text(c, title).FontSize(14).SingleLine().Grow(1).Shrink(1).MinWidth(0).TextColor(p.SurfaceForeground)
+			ThemeMiniature(c, pkg, p.Dark)
+			ui.Row(c).FillWidth().Padding(10, 12).Gap(8).AlignItems(ui.Center).Background(footerBg).Children(func() {
+				ui.Text(c, title).FontSize(kit.RowFont).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0).TextColor(p.SurfaceForeground)
 				if selected {
-					ui.Icon(c, icons.CircleCheck).FontSize(16).TextColor(p.Orange).Label(i18n.T(c, "appearance_selected"))
+					ui.Icon(c, icons.CircleCheck).FontSize(16).TextColor(p.Primary).Label(i18n.T(c, "appearance_selected")).Shrink(0)
 				} else {
-					ui.Icon(c, icons.Palette).FontSize(16).TextColor(p.MutedForeground)
+					ui.Icon(c, icons.Palette).FontSize(16).TextColor(p.MutedForeground).Shrink(0)
 				}
 			})
 		})
@@ -198,10 +213,10 @@ func themeCard(c *ui.Context, pkg *theme.Package, look Look, d *themeDetails) {
 	})
 }
 
-// miniature is a theme in miniature in the current mode: its background and
+// ThemeMiniature is a theme in miniature in the current mode: its background and
 // window art, a sidebar column with the emphasis dot and three rows, and a
 // page with a title, a line and a composer.
-func miniature(c *ui.Context, pkg *theme.Package, dark bool) {
+func ThemeMiniature(c *ui.Context, pkg *theme.Package, dark bool) {
 	t := theme.Preview(pkg, dark)
 	art := t.Variant.Asset("background.window")
 	if art == nil {
@@ -209,7 +224,7 @@ func miniature(c *ui.Context, pkg *theme.Package, dark bool) {
 	}
 	box := ui.Row(c).FillWidth().Height(previewHeight).Background(t.Background).AlignItems(ui.Stretch).PassThrough()
 	if art != nil {
-		box.Draw(func(pt *ui.Painter, r ui.Rect) { kit.Picture(pt, art, r) })
+		box.Draw(func(pt *ui.Painter, r ui.Rect) { kit.PreviewPicture(pt, art, r) })
 	}
 	box.Children(func() {
 		ui.Column(c).Width(48).Padding(8).Gap(8).Background(t.Sidebar).Children(func() {
@@ -243,7 +258,7 @@ func details(c *ui.Context, d *themeDetails, look Look) {
 	title := name(c, pkg)
 	w := min(width(c)-48, 640)
 	kit.Dialog(c.Key("theme-details"), &d.open, func() {
-		ui.Text(c, title).FontSize(16).FontWeight(600).SingleLine().PaddingEnd(24)
+		ui.Text(c, title).FontSize(kit.DialogTitleFont).FontWeight(600).SingleLine().PaddingEnd(24)
 		ui.Scroll(c.Key("body")).Shrink(1).MinHeight(0).Gap(16).Padding(4).Children(func() {
 			cols := 2
 			if w < 520 {
@@ -253,19 +268,19 @@ func details(c *ui.Context, d *themeDetails, look Look) {
 				for _, dark := range []bool{false, true} {
 					label := i18n.T(c, map[bool]string{false: "appearance_light", true: "appearance_dark"}[dark])
 					ui.Column(c.Key(dark)).MinWidth(0).Radius(p.RadiusLg).Border(1, p.Border).Clip().Children(func() {
-						miniature(c, pkg, dark)
-						ui.Text(c, label).FontSize(14).Padding(8, 12).TextColor(p.MutedForeground)
+						ThemeMiniature(c, pkg, dark)
+						ui.Text(c, label).FontSize(kit.RowFont).Padding(8, 12).TextColor(p.MutedForeground)
 					})
 				}
 			})
 			if pkg.Description != "" {
-				ui.Text(c, pkg.Description).FontSize(14).TextColor(p.MutedForeground)
+				ui.Text(c, pkg.Description).FontSize(kit.RowFont).TextColor(p.MutedForeground)
 			}
 			kit.Group(c, "information", i18n.T(c, "appearance_information"), "", nil, func() {
 				kit.Card(c, func() {
 					info := func(key, label, value string) {
 						kit.Row(c, key, label, "", func() {
-							ui.Text(c, value).FontSize(14).Selectable().TextAlign(ui.End).MaxWidth((w - 88) * 0.55).
+							ui.Text(c, value).FontSize(kit.RowFont).Selectable().TextAlign(ui.End).MaxWidth((w - 88) * 0.55).
 								TextColor(p.MutedForeground)
 						})
 					}
@@ -281,15 +296,15 @@ func details(c *ui.Context, d *themeDetails, look Look) {
 			kit.Card(c, func() {
 				parts := ui.CollapsibleBase(c, &d.license)
 				parts.Trigger.FillWidth().MinHeight(48).Gap(12).Cursor(ui.CursorPointer).Children(func() {
-					ui.Text(c, i18n.T(c, "settings_license")).FontSize(14).TextColor(p.SurfaceForeground)
+					ui.Text(c, i18n.T(c, "settings_license")).FontSize(kit.RowFont).TextColor(p.SurfaceForeground)
 					ui.Spacer(c)
 					if pkg.License.Name != "" {
-						ui.Text(c, pkg.License.Name).FontSize(14).TextColor(p.MutedForeground)
+						ui.Text(c, pkg.License.Name).FontSize(kit.RowFont).TextColor(p.MutedForeground)
 					}
 					ui.Icon(c, icons.ChevronDown).FontSize(14).TextColor(p.MutedForeground).Rotate(-90 * (1 - parts.Progress()))
 				})
 				parts.Panel(func() {
-					ui.Text(c, pkg.License.Text).FontSize(12).Selectable().Padding(0, 0, 16, 0).TextColor(p.MutedForeground)
+					ui.Text(c, pkg.License.Text).FontSize(kit.CaptionFont).Selectable().Padding(0, 0, 16, 0).TextColor(p.MutedForeground)
 				})
 			})
 		})
@@ -323,25 +338,25 @@ func transparency(c *ui.Context, s *theme.Surfaces) {
 				opacity *float32
 			}{{"appearance_main_transparency", &s.Main}, {"appearance_sidebar_transparency", &s.Sidebar}} {
 				title := i18n.T(c, row.key)
-				kit.Row(c, row.key, title, "", func() {
+				kit.WideRow(c, row.key, title, "", func() {
 					v := float64(1-*row.opacity) * 100 / 0.55
-					ui.Row(c).Width(240).Gap(12).Children(func() {
-						if ui.Slider(c.Key("slider"), &v, 0, 100).Label(title).Grow(1).Changed() {
+					ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+						if ui.Slider(c.Key("slider"), &v, 0, 100).Label(title).Grow(1).Shrink(1).MinWidth(0).Changed() {
 							*row.opacity = float32(1 - v*0.55/100)
 						}
-						ui.Textf(c, "%d%%", int(v+0.5)).FontSize(14).Width(40).TextAlign(ui.End).TextColor(p.SurfaceForeground)
+						ui.Textf(c, "%d%%", int(v+0.5)).FontSize(kit.RowFont).FontFeatures("tnum").Width(40).TextAlign(ui.End).TextColor(p.SurfaceForeground)
 					})
 				})
 			}
 			// How much the columns blur a theme's window art, 0 to 100.
 			title := i18n.T(c, "appearance_blur")
-			kit.Row(c, "appearance_blur", title, "", func() {
+			kit.WideRow(c, "appearance_blur", title, "", func() {
 				v := float64(s.Blur) * 100
-				ui.Row(c).Width(240).Gap(12).Children(func() {
-					if ui.Slider(c.Key("slider"), &v, 0, 100).Label(title).Grow(1).Changed() {
+				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
+					if ui.Slider(c.Key("slider"), &v, 0, 100).Label(title).Grow(1).Shrink(1).MinWidth(0).Changed() {
 						s.Blur = float32(v / 100)
 					}
-					ui.Textf(c, "%d%%", int(v+0.5)).FontSize(14).Width(40).TextAlign(ui.End).TextColor(p.SurfaceForeground)
+					ui.Textf(c, "%d%%", int(v+0.5)).FontSize(kit.RowFont).FontFeatures("tnum").Width(40).TextAlign(ui.End).TextColor(p.SurfaceForeground)
 				})
 			})
 		})

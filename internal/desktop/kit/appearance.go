@@ -1,10 +1,10 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // ProjectColors are the colors a project's appearance names, in the
@@ -36,6 +36,13 @@ func ProjectColor(c *ui.Context, name string) ui.Color {
 // ProjectGlyph is a project's icon alone, in its color.
 func ProjectGlyph(c *ui.Context, icon, color string, size float32) ui.Element {
 	return ui.Icon(c, icons.Project(icon)).FontSize(size).Shrink(0).TextColor(ProjectColor(c, color))
+}
+
+// ProjectBadge shows a project's own glyph and color in a neutral metadata badge.
+func ProjectBadge(c *ui.Context, icon, color, name string) ui.Element {
+	return badgeWithGlyph(c, name, Neutral.color(theme.Of(c)), func(size float32) {
+		ProjectGlyph(c, icon, color, size)
+	})
 }
 
 // appearanceOpen keys whether an AppearancePicker's popover shows.

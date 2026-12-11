@@ -466,7 +466,80 @@ func selectedMemberModels(comp *composer.State, models []composer.Model, roles p
 
 // withComposerTeam serializes exact team writes before admitting user input.
 func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.State, done func(protocol.Session)) {
-	if session.Association.IsDirectoryDiscussion() && (session.Association.Directory != protocol.DirectoryTeam || comp.Team != selectedTeam(session.Roles)) {
+	r.withComposerTeamAttempt(session, comp, false, done)
+}
+
+func isDirectoryTeamSession(session protocol.Session) bool {
+	if session.Project != nil || session.Association == nil || session.Roles.Team == nil {
+		return false
+	}
+	if session.Association.IsDirectoryDiscussion() {
+		return session.Association.Directory == protocol.DirectoryTeam && session.Association.ID == session.Roles.Team.ID.String()
+	}
+	return session.Association.Namespace == protocol.DirectoryNamespace &&
+		(session.Association.Kind == protocol.DirectoryTeam || session.Association.Kind == "squad_desk") &&
+		session.Association.ID == session.Roles.Team.ID.String()
+}
+
+func isDirectoryRoleSession(session protocol.Session) bool {
+	if session.Project != nil || session.Association == nil || session.Association.Team != nil {
+		return false
+	}
+	if session.Association.IsDirectoryDiscussion() {
+		return session.Association.Directory == protocol.DirectoryBot
+	}
+	return session.Association.Namespace == protocol.DirectoryNamespace &&
+		(session.Association.Kind == protocol.DirectoryBot || session.Association.Kind == "bot_desk") &&
+		session.Roles.Team == nil &&
+		len(session.Roles.Profiles) == 1 &&
+		session.Association.ID == session.Roles.Profiles[0].ID.String()
+}
+
+func isDefaultDirectoryTeamSession(session protocol.Session) bool {
+	if session.Project != nil || session.Association == nil || session.Association.Team != nil || session.Association.Bot != nil ||
+		session.Association.ID != protocol.DefaultTeamContactID || session.Roles.Team != nil {
+		return false
+	}
+	if session.Association.IsDirectoryDiscussion() {
+		return session.Association.Directory == protocol.DirectoryTeam
+	}
+	return session.Association.Namespace == protocol.DirectoryNamespace &&
+		(session.Association.Kind == protocol.DirectoryTeam || session.Association.Kind == "squad_desk") &&
+		session.Roles.Execution == protocol.ConversationExecutionTeam
+}
+
+// isFixedRosterSession reports whether the Node rejects set_session_team
+// on this session because its directory contact determines the roster.
+func isFixedRosterSession(session protocol.Session) bool {
+	return isDirectoryTeamSession(session) || isDefaultDirectoryTeamSession(session)
+}
+
+func (r *Runtime) withComposerTeamAttempt(session protocol.Session, comp *composer.State, retried bool, done func(protocol.Session)) {
+	directoryRoleSession := isDirectoryRoleSession(session)
+	fixedRoster := isFixedRosterSession(session)
+	if directoryRoleSession || (session.Association.IsDirectoryDiscussion() && !fixedRoster) {
+		if r.teams != nil {
+			if state := r.teams.composers[session.ID.String()]; state != nil {
+				if state.pending != nil && state.pending.Kind == "set_session_team" {
+					state.pending = nil
+				}
+				state.selecting = false
+				state.selection = nil
+			}
+		}
+		done(session)
+		return
+	}
+	if fixedRoster && comp.Team != selectedTeam(session.Roles) {
+		if r.teams != nil {
+			if state := r.teams.composers[session.ID.String()]; state != nil {
+				if state.pending != nil && state.pending.Kind == "set_session_team" {
+					state.pending = nil
+				}
+				state.selecting = false
+				state.selection = nil
+			}
+		}
 		done(session)
 		return
 	}
@@ -493,6 +566,13 @@ func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.Stat
 		}
 		r.teams.composers[id] = state
 	}
+	if fixedRoster {
+		if state.pending != nil && state.pending.Kind == "set_session_team" {
+			state.pending = nil
+		}
+		state.selecting = false
+		state.selection = nil
+	}
 	if state.saving {
 		state.waiters = append(state.waiters, func(ok bool) {
 			if ok {
@@ -507,7 +587,7 @@ func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.Stat
 	var err error
 	if state.pending != nil {
 		command = *state.pending
-	} else if state.selecting || selectedTeam(session.Roles) != comp.Team {
+	} else if !fixedRoster && (state.selecting || selectedTeam(session.Roles) != comp.Team) {
 		command, err = r.teamSelectionCommand(session, comp)
 	} else {
 		models, modelErr := selectedMemberModels(comp, r.models(), session.Roles)
@@ -535,6 +615,9 @@ func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.Stat
 		}
 	}
 	if err != nil {
+		if faultCode(err) == protocol.ErrorCodeNotFound {
+			r.reconcileNotFoundTeamSelection(id, comp, state, false)
+		}
 		r.enqueue(func(c *ui.Context) {
 			if !r.failUnsubmitted(c, id, err) {
 				r.report(c, err, "session_changed")
@@ -575,6 +658,41 @@ func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.Stat
 		waiters := state.waiters
 		state.waiters = nil
 		if err != nil {
+			if !retried && state.pending == nil && faultCode(err) == protocol.ErrorCodeRevisionConflict {
+				current, exists := r.session(id)
+				teamRefreshed := false
+				if state.selection != nil {
+					found := false
+					for _, tm := range r.snapshot().Teams {
+						if tm.ID == state.selection.ID {
+							found = true
+							if state.selection.Revision == nil || *state.selection.Revision != tm.Revision {
+								rev := tm.Revision
+								state.selection = &protocol.TeamSelection{ID: tm.ID, Revision: &rev}
+								teamRefreshed = true
+							}
+							break
+						}
+					}
+					if !found {
+						state.selection = nil
+					}
+				}
+				if exists && (current.Revision > session.Revision || teamRefreshed) {
+					state.waiters = append(waiters, state.waiters...)
+					r.withComposerTeamAttempt(current, comp, true, done)
+					return
+				}
+			}
+			if state.pending == nil {
+				state.selecting = false
+				state.selection = nil
+			}
+			// Reconcile stale deleted team selection on ErrorCodeNotFound
+			// so subsequent sends do not loop on the missing catalog entry.
+			if faultCode(err) == protocol.ErrorCodeNotFound && command.Kind == "set_session_team" {
+				r.reconcileNotFoundTeamSelection(id, comp, state, true)
+			}
 			if !r.failUnsubmitted(c, id, err) {
 				r.report(c, err, "session_changed")
 			}
@@ -600,6 +718,42 @@ func (r *Runtime) withComposerTeam(session protocol.Session, comp *composer.Stat
 			waiter(true)
 		}
 	})
+}
+
+func (r *Runtime) reconcileNotFoundTeamSelection(id string, comp *composer.State, state *teamComposer, fromServer bool) {
+	state.selecting = false
+	state.selection = nil
+	snap := r.snapshot()
+	hasTeam := func(tid string) bool {
+		if tid == "" || tid == defaultTeamID {
+			return true
+		}
+		for _, tm := range snap.Teams {
+			if tm.ID.String() == tid {
+				return true
+			}
+		}
+		return false
+	}
+	current, exists := r.session(id)
+	changed := false
+	if !hasTeam(comp.Team) || (fromServer && comp.Team != "" && comp.Team != defaultTeamID) {
+		fallback := ""
+		if exists {
+			candidate := selectedTeam(current.Roles)
+			if candidate != comp.Team && hasTeam(candidate) {
+				fallback = candidate
+			}
+		}
+		if comp.Team != fallback {
+			comp.Team = fallback
+			changed = true
+		}
+	}
+	if changed {
+		state.observed = composerTeamKey(comp)
+		r.project()
+	}
 }
 
 func composerMemberModel(choice *composer.MemberModel, models []composer.Model) (*protocol.RoleModel, error) {
@@ -676,6 +830,9 @@ func (r *Runtime) teamReferences(cv *viewmodel.Conversation, _ *composer.State) 
 		roles = slices.DeleteFunc(slices.Clone(roles), func(role protocol.RoleProfile) bool {
 			if contact.Kind == protocol.DirectoryBot {
 				return role.ID.String() != contact.ID
+			}
+			if contact.Kind == protocol.DirectoryTeam && contact.ID == protocol.DefaultTeamContactID {
+				return false
 			}
 			for _, team := range snapshot.Teams {
 				if team.ID.String() == contact.ID {

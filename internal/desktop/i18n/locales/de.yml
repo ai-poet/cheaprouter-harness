@@ -167,6 +167,8 @@ turn_thinking: Denken
 tool_failed: Werkzeugausführung fehlgeschlagen
 approval_pending: Warten auf Genehmigung
 approval_discussion_source: 'Unterhaltung: %{session} · Bot: %{bot}'
+approval_advice_approve: 'AI suggests approving: %{reason}'
+approval_advice_deny: 'AI suggests denying: %{reason}'
 content_copied: Kopiert
 tool_copy: Kopieren
 tool_rows_earlier: '%{count} frühere Einträge anzeigen'
@@ -1842,7 +1844,7 @@ files_download_conflict: Das Ziel wurde geändert; wählen Sie erneut aus, wo Si
 chat_attachment_remove_failed: Entfernung fehlgeschlagen
 workspace_action_failed: Arbeitsbereichsaktion fehlgeschlagen
 workspace_read_permission_failed: Lesen des Arbeitsbereichs verweigert; Dateiberechtigungen prüfen
-git_extension_unsupported: Dieses Repository verwendet eine Git-Erweiterung, die Sailry nicht lesen kann
+git_extension_unsupported: Dieses Repository verwendet eine Git-Erweiterung, die CheapRouter nicht lesen kann
 workspace_changed: Arbeitsbereich geändert; vor dem erneuten Versuch neu laden
 workspace_action_unknown: Ergebnis ungewiss; vor dem erneuten Versuch prüfen
 workspace_saved: Gespeichert
@@ -2883,3 +2885,72 @@ usage_uncached_input: Nicht gecachte Eingabe
 insights_gateway_id: Gateway-Anfrage-ID
 usage_column_duration: Dauer
 usage_column_first_token: TTFT
+computer_helper_unavailable: Das Hilfsprogramm für die Desktop-Automatisierung ist auf diesem Host nicht verfügbar
+computer_panel_disabled_desc: Aktiviere die Computersteuerung in den Einstellungen, um Apps hier zu spiegeln
+computer_panel_disabled_title: Computersteuerung ist aus
+computer_panel_open_settings: Einstellungen öffnen
+computer_panel_pause: Pausieren
+computer_panel_permission_desc: Erteile in den Einstellungen die Bildschirmaufnahme-Berechtigung für die Vorschau
+computer_panel_permission_title: Bildschirmaufnahme erforderlich
+computer_panel_pick_desc: Wähle oben in der Leiste ein geöffnetes Fenster
+computer_panel_refresh: Fenster aktualisieren
+computer_panel_remote_desc: Live-Fensterspiegelung ist nur auf dem lokalen Computer verfügbar
+computer_panel_remote_title: Nur lokaler Host
+computer_panel_resume: Fortsetzen
+computer_panel_status_hint: Scrollen zum Zoomen, Klicken zum Interagieren
+computer_panel_status_paused: KI-Steuerung pausiert
+computer_panel_status_ready: Bereit
+computer_panel_status_running: KI steuert Fenster
+computer_panel_take_over: Übernehmen
+computer_panel_unavailable_title: Computerspiegelung nicht verfügbar
+computer_panel_waiting_desc: Wähle oben ein Fenster aus oder starte eine Desktop-Aufgabe
+computer_panel_waiting_title: Warte auf Fenster
+resource_computer: Computer
+sidebar_sessions_active: Active sessions
+sidebar_sessions_archived: Archived sessions
+bot_chat_start_hint: Start a conversation
+bot_yesterday: Yesterday
+message_collapse: Zuklappen
+message_expand: Aufklappen
+meter_avg_tps: Avg TPS
+meter_avg_ttft: Avg TTFT
+meter_avg_turns: Avg turns
+meter_compact_at: Compacts at %{value}
+meter_first_output: First output
+meter_model: Model
+meter_recent_tps: Recent TPS
+meter_recent_ttft: Recent TTFT
+meter_recent_turns: Recent turns
+meter_total_turns: Total turns
+meter_used_percent: '%{value} used'
+tool_meta_hits: '%{count} matches'
+tool_meta_lines: '%{count} lines'
+tool_summary_command: 'Commands run: %{count}'
+tool_summary_explored: Explored
+tool_summary_exploring: Exploring
+tool_summary_list: 'Folders listed: %{count}'
+tool_summary_other: '%{label} ×%{count}'
+tool_summary_read: 'Read files: %{count}'
+tool_summary_search: 'Searches: %{count}'
+tool_summary_separator: ', '
+tool_summary_worked: Worked
+tool_summary_working: Working
+composer_edit_bot: Edit Bot
+composer_edit_group: Edit group
+composer_manage_models: Open model settings
+composer_no_model: No models
+composer_notice_no_model: No models configured. Add and enable a model provider first.
+composer_notice_select_model: No model selected. Choose an available model before sending.
+composer_rail_bots: Bots
+composer_rail_groups: Groups
+composer_workspace_no_project: No project
+reference_one_recipient: Only one recipient per message. Remove the selected recipient first.
+settings_pane_commands: Conversation and view
+shortcut_edit: Verknüpfung bearbeiten
+shortcut_pane_enlarge: Enlarge conversation
+shortcut_pane_split: New conversation beside
+shortcut_pane_tab: New conversation tab
+shortcut_reserved: CheapRouter now uses this key. Choose another
+shortcut_zoom_in: Zoom in
+shortcut_zoom_out: Zoom out
+shortcut_zoom_reset: Actual size

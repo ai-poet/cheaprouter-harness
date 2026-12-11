@@ -94,13 +94,17 @@ func visibleAgentRun(ctx context.Context, db *sql.Conn, session protocol.Session
 func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (protocol.QueuedTurn, error) {
 	value := protocol.DefaultQueuedTurn()
 	value.ID = turn
-	var session, request, kind string
-	var config, roles, plugins, speaker, inputSpeaker []byte
+	var session, request, kind, assocDir, assocID string
+	var assocTeamNil bool
+	var config, roles, plugins, speaker, inputSpeaker, turnOrigin []byte
 	var silent bool
 	err := db.QueryRowContext(ctx, `SELECT t.session,t.request,t.revision,r.config,t.kind,t.roles,t.plugins,
-		json_extract(a.body,'$.speaker'),json_extract(a.body,'$.input_speaker'),coalesce(json_extract(a.body,'$.silent'),0)
+		json_extract(a.body,'$.speaker'),json_extract(a.body,'$.input_speaker'),coalesce(json_extract(a.body,'$.silent'),0),
+		json_extract(a.body,'$.turn_origin'),
+		coalesce(sa.directory,''),coalesce(sa.identity,''),sa.team IS NULL
 		FROM turns t JOIN session_revisions r ON r.session=t.session AND r.revision=t.revision
-		JOIN agent_runs a ON a.turn=t.id WHERE t.id=?1`, turn.String()).Scan(&session, &request, &value.Revision, &config, &kind, &roles, &plugins, &speaker, &inputSpeaker, &silent)
+		JOIN agent_runs a ON a.turn=t.id
+		LEFT JOIN session_associations sa ON sa.session=t.session WHERE t.id=?1`, turn.String()).Scan(&session, &request, &value.Revision, &config, &kind, &roles, &plugins, &speaker, &inputSpeaker, &silent, &turnOrigin, &assocDir, &assocID, &assocTeamNil)
 	if errors.Is(err, sql.ErrNoRows) {
 		return value, fault(protocol.ErrorCodeNotFound, "turn capture does not exist")
 	}
@@ -118,6 +122,15 @@ func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (p
 		return value, err
 	}
 	value.Config.Silent = value.Config.Silent || silent
+	if len(turnOrigin) != 0 {
+		var origin protocol.TurnOrigin
+		if err = json.Unmarshal(turnOrigin, &origin); err != nil {
+			return value, err
+		}
+		if origin.TaskPermission != "" {
+			value.Config.Permission = origin.TaskPermission
+		}
+	}
 	if len(roles) > 0 {
 		if err = json.Unmarshal(roles, &value.Roles); err != nil {
 			return value, err
@@ -135,7 +148,8 @@ func readTurnCapture(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (p
 		if err = json.Unmarshal(speaker, &value.Speaker); err != nil {
 			return value, err
 		}
-		if value.Roles.Team != nil && value.Speaker != nil {
+		defaultTeam := assocDir == protocol.DirectoryTeam && assocID == DefaultTeamContactID && assocTeamNil
+		if (value.Roles.Team != nil || defaultTeam) && value.Speaker != nil {
 			index := slices.IndexFunc(value.Roles.Profiles, func(role protocol.RoleProfile) bool { return role.ID.String() == value.Speaker.ID })
 			if index < 0 {
 				return value, invalid("discussion speaker is absent from the frozen roster")
@@ -159,6 +173,7 @@ type turnSettings struct {
 	compaction uint8
 	media      []byte
 	module     string
+	turnOrigin *protocol.TurnOrigin
 }
 
 func admitAgentTurn(ctx context.Context, db *sql.Conn, node, caller protocol.NodeID, request protocol.Request, session protocol.Session, kind protocol.ConversationRunKind, ready bool) (protocol.QueuedTurn, error) {
@@ -205,6 +220,12 @@ func captureTurnSettings(ctx context.Context, db *sql.Conn, node protocol.NodeID
 			role, err = readUserConfiguration[protocol.RoleProfile](ctx, db, "roles", a.ID)
 			present = role != nil
 		case protocol.DirectoryTeam:
+			if a.ID == DefaultTeamContactID && a.Team == nil {
+				var roles []protocol.RoleProfile
+				roles, err = ReadRoles(ctx, db)
+				present = len(roles) > 0
+				break
+			}
 			var team *protocol.TeamProfile
 			team, err = readUserConfiguration[protocol.TeamProfile](ctx, db, "teams", a.ID)
 			present = team != nil
@@ -224,7 +245,23 @@ func captureTurnSettings(ctx context.Context, db *sql.Conn, node protocol.NodeID
 	settings := turnSettings{turn: value}
 	// A forwarded session keeps the roles its source Node captured.
 	if session.Profile == nil {
-		if err := RefreshTurnRoles(ctx, db, &value.Roles); err != nil {
+		if isDefaultTeamDirectory(session.Association) {
+			roles, err := ReadRoles(ctx, db)
+			if err != nil {
+				return settings, err
+			}
+			filtered := map[protocol.RoleID]protocol.RoleModel{}
+			for _, role := range roles {
+				if override, ok := session.Roles.Models[role.ID]; ok {
+					filtered[role.ID] = override
+				}
+			}
+			value.Roles, err = captureAllSessionRoles(ctx, db, node, filtered, nil)
+			if err != nil {
+				return settings, err
+			}
+			settings.turn.Roles = value.Roles
+		} else if err := RefreshTurnRoles(ctx, db, &value.Roles); err != nil {
 			return settings, err
 		}
 	}
@@ -320,7 +357,14 @@ func readTurnSettings(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (
 	if err != nil {
 		return settings, err
 	}
-	err = db.QueryRowContext(ctx, "SELECT provider,hooks,compaction_percent,media FROM agent_runs WHERE turn=?1", turn.String()).Scan(&settings.provider, &settings.hooks, &settings.compaction, &settings.media)
+	var turnOrigin []byte
+	err = db.QueryRowContext(ctx, "SELECT provider,hooks,compaction_percent,media,json_extract(body,'$.turn_origin') FROM agent_runs WHERE turn=?1", turn.String()).Scan(&settings.provider, &settings.hooks, &settings.compaction, &settings.media, &turnOrigin)
+	if err == nil && len(turnOrigin) != 0 {
+		var origin protocol.TurnOrigin
+		if err = json.Unmarshal(turnOrigin, &origin); err == nil {
+			settings.turnOrigin = &origin
+		}
+	}
 	return settings, err
 }
 
@@ -391,7 +435,7 @@ func insertAgentTurn(ctx context.Context, db *sql.Conn, caller protocol.NodeID, 
 	run.Revision = value.Revision
 	run.Status = protocol.ConversationStatusQueued
 	run.Speaker, run.InputSpeaker = value.Speaker, value.InputSpeaker
-	run.Silent, run.Module = value.Config.Silent, settings.module
+	run.Silent, run.Module, run.TurnOrigin = value.Config.Silent, settings.module, settings.turnOrigin
 	body, err := encode(run)
 	if err != nil {
 		return value, err

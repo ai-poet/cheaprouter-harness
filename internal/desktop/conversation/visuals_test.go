@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image/png"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // replyTester shows one reply of Markdown, in a mode the test can switch.
@@ -323,7 +324,7 @@ func checkCharts(t *testing.T) {
 			st := stageCharts(dark, conversation.Block{Kind: conversation.TextBlock, Text: fence(pieSource)})
 			tt := st.tt
 			wheel, ok := tt.AccessByRole(ui.RoleImage, "流量来源")
-			if !ok || !wheel.Focusable || wheel.Bounds.W != 180 || wheel.Bounds.H != 180 {
+			if !ok || !wheel.Focusable || math.Abs(float64(wheel.Bounds.W-180)) > 0.01 || math.Abs(float64(wheel.Bounds.H-180)) > 0.01 {
 				t.Fatalf("no native pie: %v %+v", ok, wheel)
 			}
 			if st.count("流量来源") != 2 || !tt.HasText("直接访问") || !tt.HasText("42%") || tt.HasText("4200 · 42%") {

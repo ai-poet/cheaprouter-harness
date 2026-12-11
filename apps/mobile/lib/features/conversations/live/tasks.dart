@@ -1,29 +1,34 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 
 import '../../../l10n/strings.dart';
 import '../../../runtime/catalog.dart';
 import '../../../runtime/json.dart';
+import '../../../runtime/query_cache.dart';
 import '../../../runtime/session.dart';
+import '../../../shell/assembly.dart';
 import '../../../ui/kit.dart';
 import '../../../ui/project_icon.dart';
 import '../../../ui/swipe_action.dart';
 import '../../../ui/toast.dart';
 import '../../resources/host/host_sheet.dart';
+import '../../resources/contributions.dart';
 import '../../resources/pair_form.dart';
 import '../../resources/project_form.dart';
+import '../../resources/scope_picker.dart';
 import '../../resources/workspace.dart';
-import '../../terminal/terminal_page.dart';
 import 'create.dart';
 import 'host_status_bar.dart';
+import 'message_data.dart' show searchExcerpt;
 import 'task.dart';
 import 'presentation.dart';
 import 'project_bar.dart';
 import 'recency.dart';
 import 'task_filters.dart';
-import 'terminal_tasks.dart';
+import '../../../ui/theme.dart';
 
 class LiveTasksPage extends StatefulWidget {
   const LiveTasksPage({
@@ -31,10 +36,14 @@ class LiveTasksPage extends StatefulWidget {
     required this.session,
     this.initialFilter = 'all',
     this.sessionsOnly = false,
+    this.titleKey,
+    this.showHostStatus = true,
   });
   final AppSession session;
   final String initialFilter;
   final bool sessionsOnly;
+  final String? titleKey;
+  final bool showHostStatus;
 
   @override
   State<LiveTasksPage> createState() => _LiveTasksPageState();
@@ -44,23 +53,39 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
   late String _filter = widget.initialFilter;
   String _search = '';
   bool _searching = false;
+
+  /// Sessions whose locally indexed messages contain the search, with the
+  /// text that matched, so a search also finds content while offline.
+  Map<(String, String), String> _contentMatches = const {};
+  ({QueryCache cache, HostConnection host, String query, Set<String> sessions})?
+  _contentSearch;
+  int _contentQuery = 0;
+  StreamSubscription<void>? _indexChanges;
   Timer? _clock;
   ModalRoute<dynamic>? _route;
   Animation<double>? _cover;
   bool _ticking = true;
+  bool _catalogDirty = true;
+  List<TaskListSection> _sections = const [];
   Widget? _catalog;
+  (AppLocalizations?, ColorScheme)? _catalogAppearance;
 
   bool get _previewActive =>
       _ticking && _route?.isCurrent != false && _cover?.isDismissed != false;
+
+  bool _admitPreview() {
+    if (_previewActive) return true;
+    // A deferred preview also needs an update when the catalog itself is unchanged.
+    _catalogDirty = true;
+    return false;
+  }
 
   @override
   void initState() {
     super.initState();
     widget.session.addListener(_changed);
     // One page clock refreshes relative row times and day sections.
-    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted && _previewActive) setState(() {});
-    });
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) => _changed());
   }
 
   @override
@@ -69,12 +94,29 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
     if (oldWidget.session != widget.session) {
       oldWidget.session.removeListener(_changed);
       widget.session.addListener(_changed);
+      _bindSearch();
+      _searchContent();
+      _catalogDirty = true;
     }
+    if (oldWidget.sessionsOnly != widget.sessionsOnly) _catalogDirty = true;
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final sections = [
+      for (final feature in ProjectResourcesScope.of(context))
+        ?feature.taskSection,
+    ];
+    if (!listEquals(sections, _sections)) {
+      _sections = sections;
+      _catalogDirty = true;
+    }
+    if (!taskFilters.contains(_filter) &&
+        _filter != 'archived' &&
+        !sections.any((section) => section.scope == _filter)) {
+      _filter = 'all';
+    }
     _ticking = TickerMode.valuesOf(context).enabled;
     _route = ModalRoute.of(context);
     final cover = _route?.secondaryAnimation;
@@ -86,15 +128,106 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
   }
 
   void _changed() {
+    _catalogDirty = true;
+    if (_searching) _searchContent();
     if (mounted && _previewActive) setState(() {});
   }
 
   void _uncovered(AnimationStatus status) {
-    if (status.isDismissed) _changed();
+    if (status.isDismissed && mounted && _previewActive) setState(() {});
+  }
+
+  void _updateControls(VoidCallback update) {
+    setState(() {
+      update();
+      _catalogDirty = true;
+    });
+  }
+
+  void _setSearching(bool searching) {
+    _updateControls(() {
+      _searching = searching;
+      if (!searching) _search = '';
+    });
+    _bindSearch();
+    _searchContent();
+  }
+
+  void _setFilter(String filter) {
+    _updateControls(() => _filter = filter);
+    _searchContent();
+  }
+
+  void _bindSearch() {
+    unawaited(_indexChanges?.cancel());
+    _indexChanges = _searching
+        ? widget.session.cache?.searchChanges.listen(
+            (_) => _searchContent(indexChanged: true),
+          )
+        : null;
+  }
+
+  void _searchContent({bool indexChanged = false}) {
+    final cache = widget.session.cache;
+    final host = widget.session.selectedHost;
+    final query = _search.trim();
+    if (cache == null || host == null || host.isDemo || query.isEmpty) {
+      if (_contentSearch != null) {
+        _contentQuery++;
+        _contentSearch = null;
+        _contentMatches = const {};
+      }
+      return;
+    }
+    final hideSession = mounted
+        ? MobileAssemblyScope.maybeOf(context)?.hideSession
+        : null;
+    final sessions = <String>{
+      for (final session in objects(host.snapshot['sessions']))
+        if (_includesSession(
+          session,
+          _laneOf(host, session),
+          hideSession: hideSession,
+        ))
+          text(session['id']),
+    };
+    final previous = _contentSearch;
+    final sameSearch =
+        previous != null &&
+        previous.cache == cache &&
+        previous.host == host &&
+        previous.query == query &&
+        setEquals(previous.sessions, sessions);
+    if (sameSearch && !indexChanged) return;
+    _contentSearch = (
+      cache: cache,
+      host: host,
+      query: query,
+      sessions: sessions,
+    );
+    if (!sameSearch) _contentMatches = const {};
+    final request = ++_contentQuery;
+    if (sessions.isEmpty) return;
+    unawaited(
+      cache.search(query, scope: host.cacheScope, sessions: sessions).then((
+        hits,
+      ) {
+        if (!mounted || request != _contentQuery) return;
+        final matches = {
+          for (final hit in hits)
+            (host.id, hit.session): searchExcerpt(hit.body, query),
+        };
+        if (!mapEquals(_contentMatches, matches)) {
+          _updateControls(() => _contentMatches = matches);
+        }
+      }),
+    );
   }
 
   @override
   void dispose() {
+    _contentQuery++;
+    unawaited(_indexChanges?.cancel());
     _clock?.cancel();
     widget.session.removeListener(_changed);
     _cover?.removeStatusListener(_uncovered);
@@ -104,40 +237,22 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
   bool _includes(Object? project) =>
       inProject(widget.session.selectedProjectId, project);
 
+  bool _includesSession(
+    Map<String, dynamic> session,
+    String lane, {
+    bool Function(Map<String, dynamic>)? hideSession,
+  }) =>
+      ordinarySession(session) &&
+      !(hideSession?.call(session) ?? false) &&
+      _includes(session['project']) &&
+      (session['archived'] == true) == (_filter == 'archived') &&
+      (_filter == 'all' || _filter == 'archived' || lane == _filter);
+
+  static String _laneOf(HostConnection host, Map<String, dynamic> session) =>
+      host.sessionLanes[text(session['id'])] ?? 'idle';
+
   Future<void> _refresh() async {
     await widget.session.selectedHost?.refresh();
-  }
-
-  Future<void> _terminal() async {
-    final host = widget.session.selectedHost;
-    if (host == null || !host.connected) {
-      _error(context.tr('conversationNoHost'));
-      return;
-    }
-    final tree = await showLiveWorkspacePicker(
-      context,
-      host,
-      widget.session.selectedWorktreeId,
-      project: widget.session.selectedProjectId,
-    );
-    if (mounted && tree != null) {
-      widget.session.selectWorkspace(host.id, tree);
-      pushPage(
-        context,
-        TerminalPage(hostId: host.id, worktreeId: tree, createNew: true),
-      );
-    }
-  }
-
-  Future<void> _closeTerminal(
-    HostConnection host,
-    Map<String, dynamic> terminal,
-  ) async {
-    try {
-      await closeTerminal(host, terminal);
-    } catch (error) {
-      _error(error);
-    }
   }
 
   void _pair() => showAppSheet<void>(
@@ -224,20 +339,40 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
     // SessionScope may rebuild the parent while another route is visible. Keep
     // the existing rows through that route and its return transition, then
     // project the latest catalog once without replaying intermediate updates.
-    if (!_previewActive && _catalog != null) return _catalog!;
-    return _catalog = _buildCatalog(context);
+    final appearance = (
+      Localizations.of<AppLocalizations>(context, AppLocalizations),
+      Theme.of(context).colorScheme,
+    );
+    if (_catalog != null &&
+        (!_previewActive ||
+            (!_catalogDirty && _catalogAppearance == appearance))) {
+      return _catalog!;
+    }
+    _catalogDirty = !_previewActive;
+    _catalogAppearance = appearance;
+    return _catalog = _buildCatalog(context, context.tr, appearance.$2);
   }
 
-  Widget _buildCatalog(BuildContext context) {
+  Widget _buildCatalog(
+    BuildContext context,
+    Translator translate,
+    ColorScheme colors,
+  ) {
     final selected = widget.session.selectedHost;
     final hosts = [?selected];
     final projectId = widget.session.selectedProjectId;
     final projects = hostRecords(widget.session.resourceHosts, 'projects');
     final sessions = hostRecords(hosts, 'sessions');
-    final lanes = selected?.sessionLanes ?? const <String, String>{};
-    String laneOf(Map<String, dynamic> session) =>
-        lanes[text(session['id'])] ?? 'idle';
-    final allTerminals = hostRecords(hosts, 'terminals');
+    final sectionRecords = [
+      for (final section in _sections)
+        (
+          section,
+          <HostRecord>[
+            for (final host in hosts)
+              for (final record in section.records(host)) (host, record),
+          ],
+        ),
+    ];
     final creationHost = selected;
     final selectedProject = projects
         .where(
@@ -245,52 +380,51 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
         )
         .firstOrNull
         ?.$2;
+    final hideSession = MobileAssemblyScope.maybeOf(context)?.hideSession;
     final tasks = <HostRecord>[
       for (final (host, session) in sessions)
-        if (ordinarySession(session) &&
-            _includes(session['project']) &&
-            (session['archived'] == true) == (_filter == 'archived') &&
-            (_filter == 'all' ||
-                _filter == 'archived' ||
-                laneOf(session) == _filter) &&
-            title(
+        if (_includesSession(
               session,
-              translate: context.tr,
-            ).toLowerCase().contains(_search.toLowerCase()))
+              _laneOf(host, session),
+              hideSession: hideSession,
+            ) &&
+            (title(
+                  session,
+                  translate: context.tr,
+                ).toLowerCase().contains(_search.toLowerCase()) ||
+                _contentMatches.containsKey((host.id, session['id']))))
           (host, session),
     ];
-    final colors = Theme.of(context).colorScheme;
     final now = DateTime.now();
     final groups = groupTasks(
       tasks,
-      (task) => sessionGroup(task.$2, now, lane: laneOf(task.$2)),
+      (task) => sessionGroup(task.$2, now, lane: _laneOf(task.$1, task.$2)),
     );
-    Object? terminalProject(
-      HostConnection host,
-      Map<String, dynamic> terminal,
-    ) => objects(host.snapshot['worktrees'])
-        .where((tree) => tree['id'] == terminal['worktree'])
-        .firstOrNull?['project'];
-    final terminals = <HostRecord>[
-      for (final (host, terminal) in allTerminals)
-        if (!(widget.sessionsOnly && _filter != 'terminal') &&
-            activeTerminal(terminal) &&
-            _includes(terminalProject(host, terminal)) &&
-            (_filter == 'all' ||
-                _filter == 'terminal' ||
-                terminalStatus(terminal) == _filter) &&
-            terminalTitle(
-              terminal,
-              translate: context.tr,
-            ).toLowerCase().contains(_search.toLowerCase()))
-          (host, terminal),
+    final TaskSectionQuery query = (
+      filter: _filter,
+      search: _search,
+      includesProject: _includes,
+      translate: context.tr,
+    );
+    final sectionRows = [
+      for (final (section, records) in sectionRecords)
+        if (!(widget.sessionsOnly && _filter != section.scope))
+          (
+            section,
+            [
+              for (final (host, record) in records)
+                if (section.include(host, record, query)) (host, record),
+            ],
+          ),
     ];
-    final hasRecords = tasks.isNotEmpty || terminals.isNotEmpty;
+    final hasRecords =
+        tasks.isNotEmpty || sectionRows.any((section) => section.$2.isNotEmpty);
     final hasCatalog =
         projects.any((entry) => entry.$1.id == selected?.id) ||
         sessions.isNotEmpty ||
-        allTerminals.isNotEmpty;
+        sectionRecords.any((section) => section.$2.isNotEmpty);
     final connected = hosts.any((host) => host.connected);
+    final hasHosts = widget.session.hosts.isNotEmpty;
     // A project belongs to the selected host; the unscoped filters summarize
     // every paired host.
     final statusHosts = projectId == null || projectId == unassignedProject
@@ -300,21 +434,15 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
     final controls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_searching) ...[
-          TextField(
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: context.tr('searchTasks'),
-              prefixIcon: const Padding(
-                padding: EdgeInsets.all(12),
-                child: AppIcon('search'),
-              ),
-            ),
-            onChanged: (value) => setState(() => _search = value),
-          ),
-          const SizedBox(height: 16),
-        ],
         ProjectBar(
+          searching: _searching,
+          onSearch: connected || hasCatalog || _searching
+              ? () => _setSearching(!_searching)
+              : null,
+          onQuery: (value) {
+            _updateControls(() => _search = value);
+            _searchContent();
+          },
           project: selectedProject,
           title: projectId == unassignedProject
               ? context.tr('unassignedChats')
@@ -327,9 +455,9 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
             context.tr('filterProjects'),
             actions: [
               if (creationHost?.connected == true)
-                ListTile(
-                  leading: const AppIcon('plus'),
-                  title: Text(context.tr('hostRegisterProject')),
+                ScopeRow(
+                  leading: const AppIcon('plus', size: scopeIconSize),
+                  title: context.tr('hostRegisterProject'),
                   onTap: () {
                     Navigator.pop(context);
                     showAppSheet(
@@ -340,12 +468,12 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
                   },
                 ),
             ],
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const AppIcon('folder'),
-                  title: Text(context.tr('allProjects')),
+            child: ScopePicker(
+              rows: [
+                ScopeRow(
+                  leading: const AppIcon('folder', size: scopeIconSize),
+                  title: context.tr('allProjects'),
+                  selected: selected != null && projectId == null,
                   onTap: selected == null
                       ? null
                       : () {
@@ -353,9 +481,10 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
                           Navigator.pop(context);
                         },
                 ),
-                ListTile(
-                  leading: const AppIcon('chat'),
-                  title: Text(context.tr('unassignedChats')),
+                ScopeRow(
+                  leading: const AppIcon('chat', size: scopeIconSize),
+                  title: context.tr('unassignedChats'),
+                  selected: selected != null && projectId == unassignedProject,
                   onTap: selected == null
                       ? null
                       : () {
@@ -366,41 +495,110 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
                           Navigator.pop(context);
                         },
                 ),
-                for (final (host, project) in projects)
-                  ListTile(
-                    leading: ProjectIcon(project: project),
-                    title: Text(project['name'] as String),
-                    onTap: () {
-                      widget.session.selectProject(
-                        host.id,
-                        project['id'] as String,
-                      );
-                      Navigator.pop(context);
-                    },
-                  ),
+              ],
+              sections: [
+                for (final host in widget.session.resourceHosts)
+                  if (projects.any((entry) => entry.$1.id == host.id))
+                    (
+                      host: host,
+                      expanded: host.id == selected?.id,
+                      children: [
+                        for (final (owner, project) in projects)
+                          if (owner.id == host.id)
+                            ScopeRow(
+                              nested: true,
+                              leading: ProjectIcon(
+                                project: project,
+                                size: scopeIconSize,
+                              ),
+                              title: project['name'] as String,
+                              selected:
+                                  host.id == selected?.id &&
+                                  project['id'] == projectId,
+                              onTap: () {
+                                widget.session.selectProject(
+                                  host.id,
+                                  project['id'] as String,
+                                );
+                                Navigator.pop(context);
+                              },
+                            ),
+                      ],
+                    ),
               ],
             ),
           ),
         ),
+        if (!_searching &&
+            selected != null &&
+            selected.connected &&
+            selectedProject != null)
+          _ProjectResourceShortcuts(
+            host: selected,
+            projectId: text(selectedProject['id']),
+            selectedWorktreeId: widget.session.selectedWorktreeId,
+          ),
         const SizedBox(height: 10),
-        if (taskFilters.contains(_filter))
+        if (taskFilters.contains(_filter) || _filter == 'archived')
           TaskFilters(
             selected: _filter,
-            onSelected: (filter) => setState(() => _filter = filter),
-            onArchive: () => setState(() => _filter = 'archived'),
+            onSelected: _setFilter,
+            onArchive: () =>
+                _setFilter(_filter == 'archived' ? 'all' : 'archived'),
           )
         else
           TaskScope(
-            label: context.tr(
-              _filter == 'archived' ? 'archiveTab' : 'terminal',
-            ),
-            onClose: () => setState(() => _filter = 'all'),
+            label: context.tr(_filter),
+            onClose: () => _setFilter('all'),
           ),
       ],
     );
+    final rows = <(Key, Widget Function(Key))>[
+      for (final (group, items) in groups) ...[
+        (ValueKey(group), (key) => _GroupTitle(translate(group.key), key: key)),
+        for (final (index, (host, session)) in items.indexed)
+          (
+            ValueKey((host.id, session['id'])),
+            (key) => _sessionRow(
+              key,
+              host,
+              session,
+              colors: colors,
+              translate: translate,
+              lane: _laneOf(host, session),
+              now: now,
+              divider: index < items.length - 1,
+            ),
+          ),
+      ],
+      for (final (section, records) in sectionRows)
+        if (records.isNotEmpty) ...[
+          (
+            ValueKey(('section', section.scope)),
+            (key) => _GroupTitle(translate(section.scope), key: key),
+          ),
+          for (final (index, (host, record)) in records.indexed)
+            (
+              ValueKey((section.scope, host.id, record['id'])),
+              (key) => Builder(
+                key: key,
+                builder: (context) => section.row(
+                  context,
+                  key,
+                  host,
+                  record,
+                  divider: index < records.length - 1,
+                ),
+              ),
+            ),
+        ],
+    ];
+    final rowIndices = {
+      for (final (index, (key, _)) in rows.indexed) key: index,
+    };
     return PageFrame(
-      title: context.tr('brand'),
-      subtitle: statusHosts.isEmpty
+      title: context.tr(widget.titleKey ?? 'brand'),
+      subtitle: !widget.showHostStatus || statusHosts.isEmpty
           ? null
           : HostStatusBar(
               hosts: statusHosts,
@@ -409,61 +607,37 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
       onRefresh: hosts.isEmpty ? null : _refresh,
       failure: !connected && !hasCatalog
           ? HostState(
-              added: selected != null,
+              added: hasHosts,
               failure: selected?.error,
-              // The first screen offers pairing, so an offline or missing
-              // host is not a dead end.
-              action: FilledButton(
-                onPressed: widget.session.ready ? _pair : null,
-                child: Text(context.tr('pair')),
-              ),
+              showFailureReason: true,
+              action: !hasHosts && widget.session.ready
+                  ? FilledButton(
+                      onPressed: _pair,
+                      child: Text(context.tr('pair')),
+                    )
+                  : null,
             )
           : null,
       actions: [
-        if (widget.session.hosts.isNotEmpty)
+        if (hasHosts)
           RoundButton(
             icon: 'server',
             tooltip: context.tr('selectHost'),
-            onPressed: () => showAppSheet(
-              context,
-              context.tr('selectHost'),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final host in widget.session.hosts)
-                    HostRow(
-                      host: host,
-                      selected: selected?.id == host.id,
-                      onTap: () {
-                        widget.session.selectHost(host.id);
-                        Navigator.pop(context);
-                      },
-                    ),
-                ],
-              ),
-            ),
+            onPressed: () async {
+              final id = await showHostPicker(
+                context,
+                widget.session,
+                selected: selected?.id,
+              );
+              if (id != null) widget.session.selectHost(id);
+            },
           ),
-        if (connected || hasCatalog || _searching)
-          RoundButton(
-            icon: _searching ? 'close' : 'search',
-            tooltip: context.tr('searchTasks'),
-            onPressed: () => setState(() {
-              _searching = !_searching;
-              if (!_searching) _search = '';
-            }),
-          ),
-        if (creationHost?.connected == true) ...[
-          RoundButton(
-            icon: 'terminal',
-            tooltip: context.tr('newTerminal'),
-            onPressed: _terminal,
-          ),
+        if (creationHost?.connected == true)
           RoundButton(
             icon: 'plus',
             tooltip: context.tr('newConversation'),
             onPressed: _create,
           ),
-        ],
       ],
       empty: (connected || hasCatalog) && !hasRecords
           ? EmptyState(
@@ -474,98 +648,170 @@ class _LiveTasksPageState extends State<LiveTasksPage> {
             )
           : null,
       pinned: _searching ? null : controls,
-      child: SlidableAutoCloseBehavior(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_searching) ...[controls, const SizedBox(height: 8)],
-            for (final (group, items) in groups) ...[
-              _GroupTitle(context.tr(group.key)),
-              for (final (index, (host, session)) in items.indexed)
-                Slidable(
-                  key: ValueKey((host.id, session['id'])),
-                  endActionPane: ActionPane(
-                    motion: const DrawerMotion(),
-                    extentRatio: .46,
-                    children: [
-                      SwipeAction(
-                        onPressed: host.connected
-                            ? (_) => _archive(host, session)
-                            : null,
-                        color: colors.secondaryContainer,
-                        foreground: colors.onSecondaryContainer,
-                        icon: Icons.archive_outlined,
-                        label: context.tr(
-                          session['archived'] == true
-                              ? 'restore'
-                              : 'archiveShort',
-                        ),
-                      ),
-                      SwipeAction(
-                        onPressed: host.connected
-                            ? (_) => _delete(host, session)
-                            : null,
-                        color: colors.error,
-                        foreground: colors.onError,
-                        icon: Icons.delete_outline,
-                        label: context.tr('delete'),
-                      ),
-                    ],
-                  ),
-                  child: ConversationTask(
-                    key: ValueKey(('preview', host.id, session['id'])),
-                    host: host,
-                    session: session,
-                    lane: laneOf(session),
-                    now: now,
-                    previewActive: () => _previewActive,
-                    divider: index < items.length - 1,
-                    project:
-                        objects(host.snapshot['projects'])
-                            .where(
-                              (project) => project['id'] == session['project'],
-                            )
-                            .firstOrNull ??
-                        {},
-                  ),
-                ),
-            ],
-            if (terminals.isNotEmpty) ...[
-              _GroupTitle(context.tr('terminal')),
-              for (final (index, (host, terminal)) in terminals.indexed)
-                Slidable(
-                  key: ValueKey(('terminal', host.id, terminal['id'])),
-                  endActionPane: ActionPane(
-                    motion: const DrawerMotion(),
-                    extentRatio: .24,
-                    children: [
-                      SwipeAction(
-                        onPressed: host.connected
-                            ? (_) => _closeTerminal(host, terminal)
-                            : null,
-                        color: colors.error,
-                        foreground: colors.onError,
-                        icon: Icons.close,
-                        label: context.tr('close'),
-                      ),
-                    ],
-                  ),
-                  child: TerminalTask(
-                    host: host,
-                    terminal: terminal,
-                    divider: index < terminals.length - 1,
-                  ),
-                ),
-            ],
+      sliver: SlidableAutoCloseBehavior(
+        closeWhenTapped: false,
+        child: SliverMainAxisGroup(
+          slivers: [
+            if (_searching)
+              SliverPadding(
+                padding: const EdgeInsets.only(bottom: 8),
+                sliver: SliverToBoxAdapter(child: controls),
+              ),
+            SliverList.builder(
+              itemCount: rows.length,
+              findChildIndexCallback: (key) => rowIndices[key],
+              itemBuilder: (_, index) {
+                final (key, build) = rows[index];
+                return build(key);
+              },
+            ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _sessionRow(
+    Key key,
+    HostConnection host,
+    Map<String, dynamic> session, {
+    required ColorScheme colors,
+    required Translator translate,
+    required String lane,
+    required DateTime now,
+    required bool divider,
+  }) {
+    return Slidable(
+      key: key,
+      endActionPane: ActionPane(
+        motion: const DrawerMotion(),
+        extentRatio: .46,
+        children: [
+          SwipeAction(
+            onPressed: host.connected ? (_) => _archive(host, session) : null,
+            color: colors.secondaryContainer,
+            foreground: colors.onSecondaryContainer,
+            icon: Icons.archive_outlined,
+            label: translate(
+              session['archived'] == true ? 'restore' : 'archiveShort',
+            ),
+          ),
+          SwipeAction(
+            onPressed: host.connected ? (_) => _delete(host, session) : null,
+            color: colors.error,
+            foreground: colors.onError,
+            icon: Icons.delete_outline,
+            label: translate('delete'),
+          ),
+        ],
+      ),
+      child: ConversationTask(
+        key: ValueKey(('preview', host.id, session['id'])),
+        host: host,
+        session: session,
+        lane: lane,
+        now: now,
+        admitPreview: _admitPreview,
+        match: _searching ? _contentMatches[(host.id, session['id'])] : null,
+        divider: divider,
+        project:
+            objects(host.snapshot['projects'])
+                .where((project) => project['id'] == session['project'])
+                .firstOrNull ??
+            {},
+      ),
+    );
+  }
+}
+
+class _ProjectResourceShortcuts extends StatelessWidget {
+  const _ProjectResourceShortcuts({
+    required this.host,
+    required this.projectId,
+    this.selectedWorktreeId,
+  });
+
+  final HostConnection host;
+  final String projectId;
+  final String? selectedWorktreeId;
+
+  @override
+  Widget build(BuildContext context) {
+    final features = ProjectResourcesScope.of(context);
+    if (features.isEmpty) return const SizedBox.shrink();
+    final trees = projectWorktrees(host, project: projectId);
+    final tree =
+        trees.where((t) => t['id'] == selectedWorktreeId).firstOrNull ??
+        trees.where((t) => t['main'] == true).firstOrNull ??
+        trees.firstOrNull;
+    if (tree == null) return const SizedBox.shrink();
+    final worktreeId = text(tree['id']);
+    if (worktreeId.isEmpty) return const SizedBox.shrink();
+    final view = (
+      host: host,
+      worktree: worktreeId,
+      open: (Widget page) => pushPage(context, page),
+      revision: 0,
+    );
+    final entries = [
+      for (final feature in features)
+        if (feature.entry != null) feature.entry!(context, view),
+    ];
+    if (entries.isEmpty) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      key: const ValueKey('project-resource-shortcuts'),
+      padding: const EdgeInsets.only(top: 10),
+      child: Row(
+        spacing: 8,
+        children: [
+          for (final entry in entries)
+            Expanded(
+              child: Material(
+                color: colors.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(12),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: ValueKey('project-resource-shortcut-${entry.icon}'),
+                  onTap: entry.onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 9,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        AppIcon(
+                          entry.icon,
+                          size: 16,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        Text(
+                          entry.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: TypeScale.caption,
+                            fontWeight: FontWeight.w500,
+                            color: colors.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
 class _GroupTitle extends StatelessWidget {
-  const _GroupTitle(this.label);
+  const _GroupTitle(this.label, {super.key});
   final String label;
 
   @override
@@ -574,7 +820,7 @@ class _GroupTitle extends StatelessWidget {
     child: Text(
       label,
       style: TextStyle(
-        fontSize: 13,
+        fontSize: TypeScale.secondary,
         color: Theme.of(
           context,
         ).colorScheme.onSurfaceVariant.withValues(alpha: .65),

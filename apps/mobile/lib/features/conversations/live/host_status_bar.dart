@@ -17,6 +17,16 @@ class HostStatusBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final transportChanges = Listenable.merge([
+      for (final host in hosts) host.transportListenable,
+    ]);
+    return ListenableBuilder(
+      listenable: transportChanges,
+      builder: (context, _) => _buildBar(context),
+    );
+  }
+
+  Widget _buildBar(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final online = hosts.where((host) => host.connected).toList();
     final statuses = hosts.map(
@@ -53,13 +63,24 @@ class HostStatusBar extends StatelessWidget {
         ? context.tr(switch (status) {
             HostStatus.online => 'hostConnected',
             HostStatus.connecting => 'hostConnecting',
-            HostStatus.offline => 'hostNotConnected',
+            HostStatus.offline =>
+              hosts.length == 1 &&
+                      hosts.single.routed &&
+                      AppSession.maybeOf(
+                            context,
+                          )?.host(hosts.single.entryId)?.connected ==
+                          true
+                  ? 'executorOffline'
+                  : 'desktopOffline',
           })
         : null;
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 220);
-    final muted = TextStyle(fontSize: 13, color: colors.onSurfaceVariant);
+    final muted = TextStyle(
+      fontSize: TypeScale.secondary,
+      color: colors.onSurfaceVariant,
+    );
     return Semantics(
       button: true,
       label: [title, ?word, ?route, ?latency].join(', '),
@@ -78,10 +99,22 @@ class HostStatusBar extends StatelessWidget {
               AnimatedSwitcher(
                 duration: duration,
                 child: Row(
-                  key: ValueKey((status, route, latency)),
+                  key: ValueKey((status, route)),
                   mainAxisSize: MainAxisSize.min,
                   spacing: 10,
                   children: [
+                    // Shown while cached content waits for the live view.
+                    if (status == HostStatus.connecting)
+                      SizedBox.square(
+                        key: const ValueKey('host-status-connecting'),
+                        dimension: 12,
+                        child: CircularProgressIndicator.adaptive(
+                          strokeWidth: 1.5,
+                          valueColor: AlwaysStoppedAnimation(
+                            colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
                     if (status != HostStatus.online && word != null)
                       Text(word, style: muted)
                     else if (route != null)

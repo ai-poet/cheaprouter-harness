@@ -83,6 +83,17 @@ func ConfigureWorkspaceApproval(ctx context.Context, db *sql.Conn, turn protocol
 			value.CanRemember = false
 			value.Prefix = nil
 		}
+	} else if capture.Config.Permission == protocol.PermissionSmart && SmartApprovalEnabled(ctx) {
+		// Reversible in-project file edits run automatically under Smart
+		// permission. Destructive file deletions/moves remain pending so the
+		// high-risk gate can escalate them to manual approval.
+		switch operation {
+		case protocol.ToolOperationWriteFile, protocol.ToolOperationEditFile, protocol.ToolOperationEditNotebook, protocol.ToolOperationApplyChanges, protocol.ToolOperationCreateDirectory:
+			value.Source = protocol.ConversationApprovalSourceProject
+			value.State = protocol.ConversationApprovalStateApproved
+			value.CanRemember = false
+			value.Prefix = nil
+		}
 	}
 	if err = putApproval(ctx, db, value); err != nil {
 		return value, err

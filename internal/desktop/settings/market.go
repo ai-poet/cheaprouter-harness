@@ -17,9 +17,91 @@ import (
 // (categories, theme modes, installed only) and the cards, each with
 // Install, Installed or Update. Cards with details can be opened.
 
-// marketCategories are the plugins' category filters.
-var marketCategories = []string{"", "market_category_development", "market_category_automation", "market_category_data",
-	"market_category_documents", "market_category_entertainment"}
+type marketCategoryOption struct {
+	id    string
+	label string
+}
+
+func humanizeCategory(raw string) string {
+	s := strings.TrimSpace(raw)
+	s = strings.TrimPrefix(s, "market_bot_category_")
+	s = strings.TrimPrefix(s, "market_category_")
+	if s == "" {
+		return ""
+	}
+	for _, r := range s {
+		if r > 0x7f {
+			return s
+		}
+	}
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == '-' || r == '_' || r == ' ' })
+	for i, part := range parts {
+		if part == "" {
+			continue
+		}
+		if part[0] >= 'a' && part[0] <= 'z' {
+			parts[i] = string(part[0]-('a'-'A')) + part[1:]
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func hasCategoryOption(options []marketCategoryOption, id string) bool {
+	for _, opt := range options {
+		if opt.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+func extractPluginCategories(c *ui.Context, rows []preview.Package) []marketCategoryOption {
+	seen := make(map[string]bool)
+	var out []marketCategoryOption
+	for _, x := range rows {
+		cat := strings.TrimSpace(x.Category)
+		if cat == "" || seen[cat] {
+			continue
+		}
+		seen[cat] = true
+		label := strings.TrimSpace(x.CategoryLabel)
+		if label == "" {
+			if translated, ok := i18n.Lookup(c, cat); ok {
+				label = translated
+			} else if translated, ok := i18n.Lookup(c, "market_category_"+cat); ok {
+				label = translated
+			} else {
+				label = humanizeCategory(cat)
+			}
+		}
+		out = append(out, marketCategoryOption{id: cat, label: label})
+	}
+	return out
+}
+
+func extractBotCategories(c *ui.Context, rows []MarketBot) []marketCategoryOption {
+	seen := make(map[string]bool)
+	var out []marketCategoryOption
+	for _, x := range rows {
+		cat := strings.TrimSpace(x.Category)
+		if cat == "" || seen[cat] {
+			continue
+		}
+		seen[cat] = true
+		label := strings.TrimSpace(x.CategoryLabel)
+		if label == "" {
+			if translated, ok := i18n.Lookup(c, "market_bot_category_"+cat); ok {
+				label = translated
+			} else if translated, ok := i18n.Lookup(c, "market_category_"+cat); ok {
+				label = translated
+			} else {
+				label = humanizeCategory(cat)
+			}
+		}
+		out = append(out, marketCategoryOption{id: cat, label: label})
+	}
+	return out
+}
 
 // MarketAction is a card's action: install, installed or update.
 func MarketAction(installed, update bool) string {
@@ -112,16 +194,32 @@ func marketFilters(c *ui.Context, m *Model) {
 	ui.Row(c.Key("filters")).Wrap().Gap(6).Children(func() {
 		switch m.MarketKind {
 		case 0:
-			for i, k := range marketCategories {
-				label := t("market_all")
-				if k != "" {
-					label = t(k)
+			cats := extractPluginCategories(c, m.MarketPlugins)
+			if m.MarketCategory != "" && !hasCategoryOption(cats, m.MarketCategory) {
+				m.MarketCategory = ""
+			}
+			if len(cats) > 0 {
+				chip("all-chip", t("market_all"), m.MarketCategory == "", func() { m.MarketCategory = "" })
+				for _, cat := range cats {
+					cat := cat
+					chip(cat.id+"-chip", cat.label, m.MarketCategory == cat.id, func() { m.MarketCategory = cat.id })
 				}
-				chip(k+"-chip", label, m.MarketCategory == i, func() { m.MarketCategory = i })
 			}
 		case 2:
 			for i, k := range []string{"market_all", "market_theme_dark", "market_theme_light"} {
 				chip(k, t(k), m.MarketMode == i, func() { m.MarketMode = i })
+			}
+		case MarketKindBots:
+			cats := extractBotCategories(c, m.MarketBots)
+			if m.MarketBotCategory != "" && !hasCategoryOption(cats, m.MarketBotCategory) {
+				m.MarketBotCategory = ""
+			}
+			if len(cats) > 0 {
+				chip("bot-cat-all", t("market_all"), m.MarketBotCategory == "", func() { m.MarketBotCategory = "" })
+				for _, cat := range cats {
+					cat := cat
+					chip("bot-cat-"+cat.id, cat.label, m.MarketBotCategory == cat.id, func() { m.MarketBotCategory = cat.id })
+				}
 			}
 		}
 		ui.Spacer(c)
@@ -194,12 +292,15 @@ func marketSkeleton(c *ui.Context) {
 
 func marketPlugins(c *ui.Context, s *State) {
 	m := s.Model
+	if m.MarketCategory != "" && !hasCategoryOption(extractPluginCategories(c, m.MarketPlugins), m.MarketCategory) {
+		m.MarketCategory = ""
+	}
 	var shown []*preview.Package
 	for i := range m.MarketPlugins {
 		x := &m.MarketPlugins[i]
 		installed := m.installedPackage(x.ID) != nil
 		if !marketMatch(m.MarketQuery, x.Name+" "+x.Description) ||
-			m.MarketCategory > 0 && x.Category != marketCategories[m.MarketCategory] || m.MarketInstalled && !installed {
+			m.MarketCategory != "" && x.Category != m.MarketCategory || m.MarketInstalled && !installed {
 			continue
 		}
 		shown = append(shown, x)

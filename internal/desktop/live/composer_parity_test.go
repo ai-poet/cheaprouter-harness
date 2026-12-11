@@ -399,12 +399,12 @@ func composerParityCommands(t *testing.T) {
 	if !tester.Focused(text("composer")) {
 		t.Error("⌘L did not focus the composer")
 	}
-	if _, open := tester.AccessByRole(ui.RoleButton, text("composer_effort_reset")); open {
+	if _, open := tester.AccessByRole(ui.RoleButton, text("composer_change_team")); open {
 		t.Fatal("the model controls are open before ⇧⌘M")
 	}
 	tester.Key(ui.Cmd|ui.Shift, ui.KeyM)
 	settle()
-	if _, open := tester.AccessByRole(ui.RoleButton, text("composer_effort_reset")); !open {
+	if _, open := tester.AccessByRole(ui.RoleButton, text("composer_change_team")); !open {
 		t.Errorf("⇧⌘M did not open the model controls: %q", tester.Texts())
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -516,19 +516,15 @@ func childTray(t *testing.T) {
 			tester.Frame()
 		}
 	}
-	// A subagent's tray comes folded under its header, as any.
+	// A single queued message shows directly as its row without a folding header.
 	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if _, ok := queueFolded(tester); ok {
+		if tester.HasText("Guidance for the subagent") {
 			break
 		}
 		settle()
 	}
-	settle() // the tray has come in: its header is where a click finds it
-	unfoldQueue(t, tester)
-	settle()
-	if !tester.HasText("Guidance for the subagent") {
-		t.Fatalf("the subagent's queue is not shown: %q", tester.Texts())
-	}
+	settle() // the tray has come in: its row is where a click finds it
+	singleQueued(t, tester, "Guidance for the subagent")
 	if !shown.Child || !shown.Readonly {
 		t.Fatalf("a subagent's session: child %v, read-only %v", shown.Child, shown.Readonly)
 	}

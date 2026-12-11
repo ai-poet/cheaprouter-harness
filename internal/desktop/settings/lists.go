@@ -27,9 +27,9 @@ func modalList(c *ui.Context, key any, heading, count, empty string, n int, rows
 	ui.Column(c.Key(key)).Gap(8).FillWidth().Children(func() {
 		if heading != "" || action != nil {
 			ui.Row(c.Key("heading")).Gap(8).MinHeight(24).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, heading).FontSize(12).Shrink(1).MinWidth(0).SingleLine().TextColor(p.MutedForeground)
+				ui.Text(c, heading).FontSize(c.Theme().FontSize).Shrink(1).MinWidth(0).SingleLine().TextColor(p.PopoverForeground)
 				if count != "" {
-					ui.Text(c, count).FontSize(12).Shrink(0).TextColor(p.MutedForeground)
+					ui.Text(c, count).FontSize(c.Theme().FontSize).Shrink(0).TextColor(p.MutedForeground)
 				}
 				ui.Spacer(c)
 				if action != nil {
@@ -39,18 +39,19 @@ func modalList(c *ui.Context, key any, heading, count, empty string, n int, rows
 		}
 		if n == 0 {
 			if empty != "" {
-				ui.Text(c, empty).FontSize(14).TextAlign(ui.Center).Padding(16).FillWidth().
-					Border(1, p.Border).BorderStyle(ui.BorderDashed).Radius(p.RadiusLg).TextColor(p.MutedForeground)
+				ui.Text(c, empty).FontSize(kit.RowFont).TextAlign(ui.Center).Padding(16).FillWidth().
+					Border(1, kit.DashedBorder(p)).BorderStyle(ui.BorderDashed).Radius(p.RadiusLg).TextColor(p.MutedForeground)
 			}
 			return
 		}
-		ui.Column(c.Key("frame")).Border(1, p.Border).Radius(p.RadiusLg).Dividers(1, p.Border).ClipX().Children(rows)
+		ui.Column(c.Key("frame")).Background(p.Muted.Alpha(0.5)).Border(1, p.Border).Radius(p.RadiusLg).Dividers(1, p.Border).ClipX().Children(rows)
 	})
 }
 
 // listRow holds a modal list row's options.
 type listRow struct {
 	subtitle, meta string
+	tags           []string // badges after the title
 	leading        func()
 	trailing       func() // independent controls; their clicks do not open the row
 	chevron        bool   // the row navigates
@@ -92,17 +93,15 @@ func (r listRow) row(c *ui.Context, key any, title string) {
 				}
 				ui.Icon(c, chev).FontSize(14).Shrink(0).TextColor(p.MutedForeground)
 			}
-			if r.leading != nil {
-				ui.Row(c).Shrink(0).Children(r.leading)
-			}
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(kit.TitleGap).Children(func() {
-				ui.Text(c, title).FontSize(14).SingleLine()
-				if r.subtitle != "" {
-					ui.Text(c, r.subtitle).FontSize(12).SingleLine().TextColor(p.MutedForeground)
+			label := kit.MetaProps{Leading: r.leading, Title: title, Description: r.subtitle, DescriptionLines: 1}
+			if len(r.tags) > 0 {
+				label.AfterTitle = func() {
+					kit.Tags(c, r.tags...).Shrink(0).MaxWidthPercent(50).ClipX()
 				}
-			})
+			}
+			kit.Meta(c.Key("label"), label).Grow(1)
 			if r.meta != "" {
-				ui.Text(c, r.meta).FontSize(12).Shrink(0).TextColor(p.MutedForeground)
+				ui.Text(c, r.meta).FontSize(c.Theme().FontSize).SingleLine().Ellipsis("…").MaxWidthPercent(40).Shrink(0).TextColor(p.MutedForeground)
 			}
 			if r.trailing != nil {
 				ui.Row(c.Key("trailing")).Shrink(0).Gap(4).Children(r.trailing)
@@ -146,7 +145,7 @@ func iconButton(c *ui.Context, key any, icon *ui.SVG, label string, primary, dis
 		if icon != nil {
 			ui.Icon(c, icon).FontSize(16)
 		}
-		ui.Text(c, label).FontSize(14).SingleLine()
+		ui.Text(c, label).FontSize(kit.RowFont).SingleLine()
 	})
 }
 
@@ -200,7 +199,7 @@ func authorization(c *ui.Context, key any, a *Authorization, tile func(), refres
 	kit.Dialog(c.Key(key), &open, func() {
 		ui.Column(c.Key("authorization")).AlignItems(ui.Center).Padding(12, 8, 4, 8).Children(func() {
 			ui.Row(c).Size(48, 48).Center().Children(tile)
-			ui.Text(c, a.Title).FontSize(16).FontWeight(600).SingleLine().Margin(14, 0, 0, 0)
+			ui.Text(c, a.Title).FontSize(kit.DialogTitleFont).SingleLine().Margin(14, 0, 0, 0)
 			hint := ""
 			switch {
 			case a.Code != "" && a.URL != "" && a.Flow != FlowBrowser && a.Flow != FlowStarting:
@@ -209,7 +208,7 @@ func authorization(c *ui.Context, key any, a *Authorization, tile func(), refres
 				hint = t("authorization_browser")
 			}
 			if hint != "" {
-				ui.Text(c, hint).FontSize(14).TextAlign(ui.Center).Margin(4, 0, 0, 0).TextColor(p.MutedForeground)
+				ui.Text(c, hint).FontSize(kit.RowFont).TextAlign(ui.Center).Margin(4, 0, 0, 0).TextColor(p.MutedForeground)
 			}
 			if a.Code != "" && a.Flow != FlowBrowser && a.Flow != FlowStarting {
 				ui.Row(c.Key("code")).Gap(4).Margin(22, 0, 0, 0).Opacity(map[bool]float32{true: 0.5, false: 1}[a.Flow != FlowDevice]).Children(func() {
@@ -218,7 +217,7 @@ func authorization(c *ui.Context, key any, a *Authorization, tile func(), refres
 							ui.Box(c.Key(i)).Width(14)
 							continue
 						}
-						ui.Text(c.Key(i), string(r)).Size(28, 38).FontSize(18).FontWeight(600).Font("monospace").TextAlign(ui.Center).
+						ui.Text(c.Key(i), string(r)).Size(28, 38).FontSize(kit.PageTitleFont).Font("monospace").TextAlign(ui.Center).
 							Padding(8, 0).Border(1, p.Border).Radius(p.Radius).Background(p.Background)
 					}
 					kit.Action(c.Key("copy"), icons.Copy, t("authorization_copy_code"), false).OnClick(func() {
@@ -253,7 +252,7 @@ func authorization(c *ui.Context, key any, a *Authorization, tile func(), refres
 					if warn {
 						col = p.Warning
 					}
-					ui.Text(c, status).FontSize(14).TextColor(col)
+					ui.Text(c, status).FontSize(kit.RowFont).TextColor(col)
 				})
 			}
 			callback := a.Callback && a.Flow == FlowBrowser && !a.Busy && !a.Cancelling

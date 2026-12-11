@@ -32,6 +32,15 @@ func TestRoleSkillsCRUDAndRevision(t *testing.T) {
 		})
 		return got, err
 	}
+	setEnabled := func(expected uint64, id string, enabled bool) (protocol.RoleProfile, error) {
+		var got protocol.RoleProfile
+		err := db.Write(owner, func(conn *sql.Conn) error {
+			var err error
+			got, err = SetRoleSkillEnabled(owner, conn, role.ID, expected, id, enabled)
+			return err
+		})
+		return got, err
+	}
 	read := func() []protocol.RoleSkill {
 		t.Helper()
 		var got []protocol.RoleSkill
@@ -49,7 +58,10 @@ func TestRoleSkillsCRUDAndRevision(t *testing.T) {
 		want := role
 		want.Revision = revision
 		for _, skill := range read() {
-			want.BotSkills = append(want.BotSkills, protocol.RoleSkillSummary{ID: skill.ID, Name: skill.Name, Description: skill.Description})
+			want.BotSkills = append(want.BotSkills, protocol.RoleSkillSummary{
+				ID: skill.ID, Name: skill.Name, Description: skill.Description,
+				Origin: skill.Origin, Enabled: skill.Enabled,
+			})
 		}
 		if err != nil || !reflect.DeepEqual(got, want) {
 			t.Fatalf("role: got %+v, want %+v, err %v", got, want, err)
@@ -73,7 +85,7 @@ func TestRoleSkillsCRUDAndRevision(t *testing.T) {
 	skill.Digest = "another-forged-value"
 	result, err = put(role.Revision+1, skill)
 	assertRole(result, err, role.Revision+2)
-	if second := read()[0]; second != first {
+	if second := read()[0]; !reflect.DeepEqual(second, first) {
 		t.Fatalf("caller digest changed the stored skill: %#v", second)
 	}
 	skill.Content = "Updated private body"
@@ -83,7 +95,10 @@ func TestRoleSkillsCRUDAndRevision(t *testing.T) {
 	if _, err := remove(role.Revision+1, first.ID); !privateBotFault(err, protocol.ErrorCodeRevisionConflict) {
 		t.Fatalf("stale removal: %v", err)
 	}
-	if got := read(); len(got) != 1 || got[0] != first {
+	if _, err := setEnabled(role.Revision+1, first.ID, false); !privateBotFault(err, protocol.ErrorCodeRevisionConflict) {
+		t.Fatalf("stale toggle: %v", err)
+	}
+	if got := read(); len(got) != 1 || !reflect.DeepEqual(got[0], first) {
 		t.Fatalf("stale mutations changed private skills: %#v", got)
 	}
 	result, err = put(role.Revision+2, skill)
@@ -91,17 +106,28 @@ func TestRoleSkillsCRUDAndRevision(t *testing.T) {
 	if second := read()[0]; second.Digest == first.Digest || second.Content != skill.Content {
 		t.Fatalf("updated skill: %#v", second)
 	}
-	skill.ID = "a-first"
-	result, err = put(role.Revision+3, skill)
+	result, err = setEnabled(role.Revision+3, first.ID, false)
 	assertRole(result, err, role.Revision+4)
-	if got := read(); len(got) != 2 || got[0].ID != "a-first" || got[1].ID != "z-last" {
-		t.Fatalf("skill order: %#v", got)
+	if got := read(); len(got) != 1 || got[0].IsEnabled() {
+		t.Fatalf("disabled skill still enabled: %#v", got)
 	}
-	if _, err := remove(role.Revision+4, "missing"); !privateBotFault(err, protocol.ErrorCodeNotFound) {
+	if _, err := setEnabled(role.Revision+4, "missing", true); !privateBotFault(err, protocol.ErrorCodeNotFound) {
+		t.Fatalf("missing skill toggle: %v", err)
+	}
+	skill.ID = "a-first"
+	skill.Origin = protocol.RoleSkillOriginCustom
+	skill.Source = &protocol.RoleSkillSource{Kind: "global", Package: "builtin"}
+	result, err = put(role.Revision+4, skill)
+	assertRole(result, err, role.Revision+5)
+	if got := read(); len(got) != 2 || got[0].ID != "a-first" || got[0].Origin != protocol.RoleSkillOriginCustom ||
+		got[0].Source == nil || got[0].Source.Package != "builtin" || got[1].ID != "z-last" {
+		t.Fatalf("skill order or metadata: %#v", got)
+	}
+	if _, err := remove(role.Revision+5, "missing"); !privateBotFault(err, protocol.ErrorCodeNotFound) {
 		t.Fatalf("missing skill removal: %v", err)
 	}
-	result, err = remove(role.Revision+4, first.ID)
-	assertRole(result, err, role.Revision+5)
+	result, err = remove(role.Revision+5, first.ID)
+	assertRole(result, err, role.Revision+6)
 	if got := read(); len(got) != 1 || got[0].ID != "a-first" {
 		t.Fatalf("remaining skills: %#v", got)
 	}
@@ -112,7 +138,7 @@ func TestRoleSkillsCRUDAndRevision(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if revision != role.Revision+5 || !strings.Contains(body, `"future_setting":"keep"`) ||
+		if revision != role.Revision+6 || !strings.Contains(body, `"future_setting":"keep"`) ||
 			strings.Contains(body, skill.Content) || strings.Contains(body, first.Digest) {
 			return fmt.Errorf("unexpected stored role metadata: %s", body)
 		}
@@ -178,6 +204,10 @@ func TestBotPrivateDataRequiresCanonicalOwner(t *testing.T) {
 			},
 			"remove skill": func(conn *sql.Conn) error {
 				_, err := RemoveRoleSkill(scoped, conn, target, role.Revision, skill.ID)
+				return err
+			},
+			"toggle skill": func(conn *sql.Conn) error {
+				_, err := SetRoleSkillEnabled(scoped, conn, target, role.Revision, skill.ID, false)
 				return err
 			},
 		} {

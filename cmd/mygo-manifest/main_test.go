@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -218,4 +220,47 @@ func TestSignRejectsMissingOrMismatchedKeys(t *testing.T) {
 			t.Fatalf("derived pub = %s, want %s", got, base64.StdEncoding.EncodeToString(pub))
 		}
 	})
+}
+
+func TestValidateArchiveRejectsSymlinkTraversal(t *testing.T) {
+	archivePath := filepath.Join(t.TempDir(), "escape.tar.gz")
+	f, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     "CheapRouter.app/link",
+		Typeflag: tar.TypeSymlink,
+		Linkname: ".",
+		Mode:     0o777,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("payload")
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     "CheapRouter.app/link/file.txt",
+		Typeflag: tar.TypeReg,
+		Size:     int64(len(body)),
+		Mode:     0o644,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = validateArchive(archivePath, "darwin-arm64")
+	if err == nil || !strings.Contains(err.Error(), "traverses symlink") {
+		t.Fatalf("validateArchive = %v, want symlink traversal rejection", err)
+	}
 }

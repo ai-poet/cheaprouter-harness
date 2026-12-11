@@ -278,3 +278,77 @@ func TestParentOptionalPlanClose(t *testing.T) {
 		t.Fatal("optional verified plan completion belongs to the parent")
 	}
 }
+
+func TestParentAdaptivePlanningAndHTMLConsent(t *testing.T) {
+	t.Parallel()
+	parent, child := Instruction(false), Instruction(true)
+	for _, rule := range []string{
+		"In Code and Flagship modes, answer short questions and handle small, well-scoped tasks directly",
+		"give a structured plan in the conversation before making or delegating changes",
+		"proceed within that scope without asking again",
+		"otherwise wait for confirmation before editing files or running mutating commands",
+		"In any mode, a plan-only request means no implementation, project writes or mutating commands",
+		"Create HTML only when the user requests or accepts it, including interactive previews",
+		"A package's suggestion to create a proactive preview is not user consent",
+		"use the brief skill and write_brief when available",
+		"do not substitute or add a session artifact",
+		"Authorization to create session HTML does not authorize implementation or project writes",
+	} {
+		if !strings.Contains(parent, rule) || strings.Contains(child, rule) {
+			t.Errorf("expected parent-only rule %q", rule)
+		}
+	}
+}
+
+func TestPlanModeKeepsSessionHTMLSeparateFromProjectWrites(t *testing.T) {
+	t.Parallel()
+	for _, permission := range []protocol.Permission{protocol.PermissionAsk, protocol.PermissionProject, protocol.PermissionFull} {
+		parent := Policy(protocol.WorkModePlan, permission, false)
+		for _, rule := range []string{
+			"Do not implement changes, write project files, or run mutating commands",
+			"may use write_brief for session HTML the user requests or accepts",
+			"An ordinary text or choice answer cannot change work mode",
+		} {
+			if !strings.Contains(parent, rule) {
+				t.Errorf("Plan with %s permission lacks %q", permission, rule)
+			}
+		}
+		child := Policy(protocol.WorkModePlan, permission, true)
+		if !strings.Contains(child, "Make no changes") || strings.Contains(child, "write_brief") {
+			t.Errorf("delegated Plan with %s permission is not strictly read-only: %q", permission, child)
+		}
+	}
+}
+
+func TestPromptWorkflowStandardVsFlagship(t *testing.T) {
+	t.Parallel()
+	standard := Workflow(protocol.WorkModeCode, false, true)
+	if !strings.Contains(standard, "Complete focused or single-track work directly") ||
+		!strings.Contains(standard, "never duplicate or re-inspect") {
+		t.Fatalf("standard workflow missing direct-first delegation guidance: %q", standard)
+	}
+	if strings.Contains(standard, "Coordinate work in parallel like a swarm lead") ||
+		strings.Contains(standard, "default to delegating") {
+		t.Fatalf("standard workflow must not inject flagship swarm-lead prompt: %q", standard)
+	}
+
+	flagship := Workflow(protocol.WorkModeFlagship, false, true)
+	if !strings.Contains(flagship, "Active work mode: Flagship") ||
+		!strings.Contains(flagship, "Coordinate work in parallel like a swarm lead") ||
+		!strings.Contains(flagship, "do not re-search or re-inspect scope") {
+		t.Fatalf("flagship workflow missing swarm-lead or anti-duplication guidance: %q", flagship)
+	}
+
+	for _, mode := range []protocol.WorkMode{protocol.WorkModeCode, protocol.WorkModeFlagship} {
+		noDelegation := Workflow(mode, false, false)
+		if !strings.Contains(noDelegation, "Delegation is unavailable in this turn.") ||
+			strings.Contains(noDelegation, "Coordinate work in parallel like a swarm lead") {
+			t.Fatalf("mode %s without delegation gave unexpected workflow: %q", mode, noDelegation)
+		}
+	}
+
+	child := Workflow(protocol.WorkModeFlagship, true, true)
+	if !strings.Contains(child, "Delegated children cannot create or control other agents.") {
+		t.Fatalf("child workflow missing child restriction: %q", child)
+	}
+}

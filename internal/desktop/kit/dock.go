@@ -3,8 +3,8 @@ package kit
 import (
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // The split workspace's dock (gpui-component crates/base/src/dock,
@@ -207,7 +207,7 @@ func DragChip(c *ui.Context, e ui.Element, title string) bool {
 	}
 	p := theme.Of(c)
 	e.Background(p.Popover).TextColor(p.PopoverForeground).Radius(p.Radius).Padding(8, 12).Children(func() {
-		ui.Text(c, title).FontSize(14).SingleLine().Shrink(1)
+		ui.Text(c, title).FontSize(RowFont).SingleLine().Shrink(1)
 	})
 	return true
 }

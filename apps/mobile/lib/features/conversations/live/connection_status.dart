@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../../l10n/strings.dart';
 import '../../../ui/kit.dart';
-import '../../../ui/toast.dart';
+import '../../../ui/theme.dart';
 
 /// Disclosure state is presentation only; Client owns subscription recovery.
 class ErrorDetails extends StatelessWidget {
@@ -34,68 +33,31 @@ class ErrorDetails extends StatelessWidget {
   );
 }
 
-Future<void> showConnectionDetails(BuildContext context, String reason) =>
-    showAppSheet(
-      context,
-      context.tr('connectionDetails'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  context.tr('connectionDetails'),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              Builder(
-                builder: (context) => IconButton(
-                  tooltip: context.tr('copy'),
-                  icon: const AppIcon('copy', size: 18),
-                  onPressed: () async {
-                    var notice = 'copied';
-                    try {
-                      await Clipboard.setData(ClipboardData(text: reason));
-                    } catch (_) {
-                      notice = 'copyFailed';
-                    }
-                    if (context.mounted) showToast(context, context.tr(notice));
-                  },
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SelectableText(
-            reason,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-
-/// A one-line notice pinned over the transcript while history stays visible.
+/// A single-line pill floating at the top center of the transcript, shaped
+/// like a toast so a reconnect never moves the conversation. Reconnecting
+/// takes the warning tone; a lost connection takes the error tone with its
+/// reason and a retry.
 class ConnectionBanner extends StatelessWidget {
   const ConnectionBanner({
     super.key,
     required this.visible,
     required this.reconnecting,
-    this.reason,
+    this.failureKey,
     this.onRetry,
   });
 
   final bool visible;
   final bool reconnecting;
-  final String? reason;
+  final String? failureKey;
   final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final reason = this.reason;
+    final tone = reconnecting
+        ? SailryTheme.accentColor(context, AccentTone.yellow)
+        : colors.error;
+    final retry = !reconnecting ? onRetry : null;
     return AnimatedSwitcher(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -104,66 +66,97 @@ class ConnectionBanner extends StatelessWidget {
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) => FadeTransition(
         opacity: animation,
-        child: SizeTransition(
-          sizeFactor: animation,
-          alignment: Alignment.topCenter,
+        child: SlideTransition(
+          position: Tween(
+            begin: const Offset(0, -.4),
+            end: Offset.zero,
+          ).animate(animation),
           child: child,
         ),
       ),
       child: !visible
-          ? const SizedBox(width: double.infinity)
-          : Padding(
+          ? const SizedBox.shrink()
+          : Semantics(
               key: const ValueKey('connection-banner'),
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Semantics(
-                liveRegion: true,
-                child: Surface(
-                  radius: 16,
-                  padding: EdgeInsets.fromLTRB(
-                    14,
-                    4,
-                    !reconnecting && onRetry != null ? 4 : 14,
-                    4,
+              liveRegion: true,
+              child: Surface(
+                radius: 20,
+                padding: EdgeInsets.zero,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    color: tone.withValues(alpha: .12),
+                    shape: StadiumBorder(
+                      side: BorderSide(color: tone.withValues(alpha: .35)),
+                    ),
                   ),
-                  onTap: reason == null
-                      ? null
-                      : () => showConnectionDetails(context, reason),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 36),
-                    child: Row(
-                      children: [
-                        SizedBox.square(
-                          dimension: 16,
-                          child: reconnecting
-                              ? const CircularProgressIndicator(strokeWidth: 2)
-                              : AppIcon(
-                                  'cloud-off',
-                                  size: 16,
-                                  color: colors.error,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      14,
+                      0,
+                      retry == null ? 16 : 4,
+                      0,
+                    ),
+                    child: SizedBox(
+                      height: 36,
+                      child: DefaultTextStyle.merge(
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: TypeScale.secondary,
+                          color: tone,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox.square(
+                              dimension: 14,
+                              child: reconnecting
+                                  ? CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: tone,
+                                    )
+                                  : AppIcon('cloud-off', size: 14, color: tone),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              context.tr(
+                                reconnecting
+                                    ? 'conversationReconnecting'
+                                    : 'conversationUnavailable',
+                              ),
+                            ),
+                            if (!reconnecting && failureKey != null) ...[
+                              Text(
+                                ' · ',
+                                style: TextStyle(
+                                  color: tone.withValues(alpha: .6),
                                 ),
+                              ),
+                              Flexible(
+                                child: Text(
+                                  context.tr(failureKey!),
+                                  style: TextStyle(
+                                    color: tone.withValues(alpha: .8),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (retry != null)
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: tone,
+                                  visualDensity: VisualDensity.compact,
+                                  textStyle: const TextStyle(
+                                    fontSize: TypeScale.secondary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onPressed: retry,
+                                child: Text(context.tr('retry')),
+                              ),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            context.tr(
-                              reconnecting
-                                  ? 'conversationReconnecting'
-                                  : 'conversationUnavailable',
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ),
-                        if (!reconnecting && onRetry != null)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: onRetry,
-                            child: Text(context.tr('retry')),
-                          ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -178,19 +171,18 @@ class DisconnectedState extends StatelessWidget {
   const DisconnectedState({
     super.key,
     required this.reconnecting,
-    this.reason,
+    this.failureKey,
     this.onRetry,
   });
 
   final bool reconnecting;
-  final String? reason;
+  final String? failureKey;
   final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final reason = this.reason;
     final tint = reconnecting ? colors.primary : colors.error;
     return Center(
       child: SingleChildScrollView(
@@ -228,9 +220,10 @@ class DisconnectedState extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 context.tr(
-                  reconnecting
-                      ? 'conversationReconnectingHint'
-                      : 'conversationUnavailableHint',
+                  failureKey ??
+                      (reconnecting
+                          ? 'conversationReconnectingHint'
+                          : 'connectionFailureUnknown'),
                 ),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -242,16 +235,6 @@ class DisconnectedState extends StatelessWidget {
                 FilledButton(
                   onPressed: onRetry,
                   child: Text(context.tr('retry')),
-                ),
-              ],
-              if (reason != null) ...[
-                const SizedBox(height: 8),
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: colors.onSurfaceVariant,
-                  ),
-                  onPressed: () => showConnectionDetails(context, reason),
-                  child: Text(context.tr('connectionDetails')),
                 ),
               ],
             ],

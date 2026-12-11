@@ -101,6 +101,9 @@ func (r *Runtime) builtins(x *execution) []Tool {
 	values = append(values, r.delegationTools(x)...)
 	values = append(values, r.skillTools(x)...)
 	values = append(values, r.botMemoryTools(x)...)
+	if len(x.botSkills) > 0 || (x.inv.Session.Association.IsDirectoryDiscussion() && r.discussionHasBotSkills(x)) {
+		values = append(values, r.botSkillTools(x)...)
+	}
 	return values
 }
 

@@ -4,13 +4,24 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 type Metrics struct {
 	CPU, Memory *float64
+}
+
+// footer is the sidebar's foot: host metrics when the preference shows them.
+func (s *State) footer(c *ui.Context) {
+	if s.Metrics == nil {
+		return
+	}
+	palette := theme.Of(c)
+	ui.Column(c.Key("sidebar-footer")).Shrink(0).Padding(8, 12).Gap(8).BorderWidth(1, 0, 0, 0).BorderColor(palette.Border).Children(func() {
+		metricsFooter(c, s.Metrics)
+	})
 }
 
 func metricsFooter(c *ui.Context, metrics *Metrics) {

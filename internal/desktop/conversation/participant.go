@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func participant(c *ui.Context, speaker Speaker, end bool) {
+func participant(c *ui.Context, speaker Speaker, end, replying bool) {
 	name := speaker.Name
 	switch speaker.Kind {
 	case "user":
@@ -30,15 +30,25 @@ func participant(c *ui.Context, speaker Speaker, end bool) {
 	row.Children(func() {
 		switch speaker.Kind {
 		case "bot":
-			kit.RoleAvatar(c, speaker.ID, speaker.Portrait, 20)
+			avatar := speaker.Portrait
+			if avatar == "" {
+				avatar = kit.BotAvatarFor(speaker.ID)
+			}
+			if replying {
+				kit.ReplyingRing(c, 22, func() {
+					kit.BotAvatarMoving(c, avatar, 22, kit.BotWorking)
+				})
+			} else {
+				kit.RoleAvatar(c, speaker.ID, speaker.Portrait, 22)
+			}
 		case "system":
 			ui.Icon(c, icons.Terminal).FontSize(16).Shrink(0)
 			if speaker.Name != "" {
-				ui.Text(c, i18n.T(c, "conversation_participant_system")).FontSize(12).SingleLine().Shrink(0)
+				ui.Text(c, i18n.T(c, "conversation_participant_system")).FontSize(kit.CaptionFont).SingleLine().Shrink(0)
 			}
 		}
 		if name != "" {
-			ui.Text(c, name).FontSize(12).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(c, name).FontSize(kit.CaptionFont).SingleLine().Shrink(1).MinWidth(0)
 		}
 	})
 }

@@ -4,16 +4,15 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // The context meter's details: the occupancy with its history of steps, the
-// session's usage, its active time and its connection, each section shown
-// only with something measured.
+// session's usage, its active time and its connection.
 
 // historySlots is how many steps the history draws: fixed slots keep the
 // bars' width, empty ones a short stub.
@@ -22,6 +21,8 @@ const (
 	historyHeight = 34
 	historyStub   = 3
 )
+
+const contextTPSLabel = "TPS"
 
 // contextFull is every section in a scroll, then Show less.
 func contextFull(c *ui.Context, s *ContextMeterState, d *ContextStats) {
@@ -45,9 +46,9 @@ func contextSection(c *ui.Context, id, title, aside string, first bool, body fun
 	}
 	ui.Column(c.Key("section/"+id)).FillWidth().MinWidth(0).Padding(16, 0, 16, 0).Gap(12).Children(func() {
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(14).FontWeight(500).Grow(1).SingleLine()
+			ui.Text(c, title).FontSize(kit.RowFont).Grow(1).SingleLine()
 			if aside != "" {
-				kit.Level(c, ui.Text(c, aside).FontSize(12).TextColor(p.MutedForeground).SingleLine().MinWidth(0).Shrink(1), 12, aside)
+				kit.Level(c, ui.Text(c, aside).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).SingleLine().MinWidth(0).Shrink(1), 12, aside)
 			}
 		})
 		body()
@@ -66,8 +67,8 @@ func contextRow(c *ui.Context, label, value string, chart int, note string) {
 		if chart != 0 {
 			ui.Box(c).Size(7, 7).Shrink(0).Radius(2).Background(chartColor(p, chart))
 		}
-		ui.Text(c, label).FontSize(13).Grow(1).MinWidth(0).SingleLine().TextColor(p.MutedForeground)
-		ui.Text(c, value).FontSize(13).Shrink(0).FontFeatures("tnum").SingleLine()
+		ui.Text(c, label).FontSize(kit.RowFont).Grow(1).MinWidth(0).SingleLine().TextColor(p.MutedForeground)
+		ui.Text(c, value).FontSize(kit.RowFont).MinWidth(0).MaxWidthPercent(65).Shrink(1).FontFeatures("tnum").SingleLine().TextAlign(ui.End)
 	})
 }
 
@@ -87,9 +88,9 @@ func contextFold(c *ui.Context, s *ContextMeterState, id, label, value string, b
 			b.TextColor(p.Foreground)
 		}
 		b.OnClick(func() { s.toggle(id) }).Children(func() {
-			ui.Text(c, label).FontSize(13).Grow(1).MinWidth(0).SingleLine()
+			ui.Text(c, label).FontSize(kit.RowFont).Grow(1).MinWidth(0).SingleLine()
 			if value != "" {
-				ui.Text(c, value).FontSize(13).FontFeatures("tnum").TextColor(p.Foreground).SingleLine()
+				ui.Text(c, value).FontSize(kit.RowFont).FontFeatures("tnum").TextColor(p.Foreground).SingleLine()
 			}
 			ui.Icon(c, icon).FontSize(14)
 		})
@@ -128,8 +129,8 @@ func contextFigures(c *ui.Context, id string, size float32, figures []contextFig
 				color = p.Foreground
 			}
 			cell.Children(func() {
-				ui.Text(c, f.label).FontSize(12).TextColor(p.MutedForeground).SingleLine()
-				ui.Text(c, f.value).FontSize(size).FontWeight(500).FontFeatures("tnum").TextColor(color).SingleLine()
+				ui.Text(c, f.label).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).SingleLine()
+				ui.Text(c, f.value).FontSize(size).FontFeatures("tnum").TextColor(color).SingleLine()
 			})
 		}
 	})
@@ -168,7 +169,7 @@ func (d *ContextStats) occupancyAside(c *ui.Context) string {
 		parts = append(parts, d.Model)
 	}
 	if d.Compactions > 0 {
-		parts = append(parts, strings.ReplaceAll(i18n.T(c, "meter_compactions"), "%{count}", Count(int(d.Compactions))))
+		parts = append(parts, i18n.T(c, "meter_compactions", "count", Count(int(d.Compactions))))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -178,6 +179,17 @@ func (d *ContextStats) occupancyAside(c *ui.Context) string {
 // history of steps and the categories of the steps, or of the one chosen.
 func contextOccupancy(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 	p := theme.Of(c)
+	roomLimit, roomKey := d.Limit, "meter_left"
+	if d.Threshold > 0 {
+		roomLimit, roomKey = d.Threshold, "meter_remaining"
+	}
+	room, reserve := "", ""
+	if remaining := d.remaining(roomLimit); remaining != nil {
+		room = i18n.T(c, roomKey, "count", Count(int(*remaining)))
+	}
+	if d.Reserve > 0 {
+		reserve = i18n.T(c, "meter_reserve") + " " + Count(int(d.Reserve))
+	}
 	contextSection(c, "occupancy", i18n.T(c, "meter_title"), d.occupancyAside(c), true, func() {
 		head := ui.Row(c.Key("figure")).FillWidth().Gap(5).AlignItems(ui.End)
 		basis := "meter_basis_observed"
@@ -188,15 +200,13 @@ func contextOccupancy(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 			kit.Tooltip(c, head, i18n.T(c, basis))
 		}
 		head.Children(func() {
-			ui.Text(c, tokenLabel(d.Tokens, d.Estimated)).FontSize(26).FontWeight(500).FontFeatures("tnum").SingleLine()
+			ui.Text(c, tokenLabel(d.Tokens, d.Estimated)).FontSize(26).FontFeatures("tnum").SingleLine()
 			if d.Limit > 0 {
-				ui.Text(c, "/ "+Count(int(d.Limit))).FontSize(13).TextColor(p.MutedForeground).Margin(0, 0, 4, 0).SingleLine()
-			} else if d.LimitEstimated {
-				ui.Text(c, "/ "+i18n.T(c, "meter_limit_unknown")).FontSize(13).TextColor(p.MutedForeground).Margin(0, 0, 4, 0).SingleLine()
+				ui.Text(c, "/ "+Count(int(d.Limit))).FontSize(kit.RowFont).TextColor(p.MutedForeground).Margin(0, 0, 4, 0).SingleLine()
 			}
 			ui.Box(c).Grow(1)
 			if v := d.percent(); v >= 0 {
-				ui.Text(c, percentLabel(v)).FontSize(15).FontWeight(500).TextColor(p.MutedForeground).Margin(0, 0, 3, 0).SingleLine()
+				ui.Text(c, percentLabel(v)).FontSize(kit.RowFont).TextColor(p.MutedForeground).Margin(0, 0, 3, 0).SingleLine()
 			}
 		})
 		ui.Box(c.Key("meter")).FillWidth().Height(12).Label(i18n.T(c, "meter_title")).Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -218,14 +228,10 @@ func contextOccupancy(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 				pt.Line(x, r.Y, x, r.Y+r.H, 1, p.MutedForeground)
 			}
 		})
-		room, reserve := d.remaining(c), ""
-		if d.Reserve > 0 {
-			reserve = i18n.T(c, "meter_reserve") + " " + Count(int(d.Reserve))
-		}
 		if room != "" || reserve != "" {
 			ui.Row(c.Key("notes")).FillWidth().Gap(12).Children(func() {
-				ui.Text(c, room).FontSize(12).TextColor(p.MutedForeground).Grow(1).SingleLine()
-				ui.Text(c, reserve).FontSize(12).TextColor(p.MutedForeground).SingleLine()
+				ui.Text(c, room).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).Grow(1).SingleLine()
+				ui.Text(c, reserve).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).SingleLine()
 			})
 		}
 		chosen := contextHistory(c, s, d)
@@ -251,7 +257,7 @@ func contextOccupancy(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 				contextRow(c.Key("part/"+part.Key), i18n.T(c, part.Key), tokenLabel(part.Tokens, true), part.Chart, note)
 			}
 			if !complete && len(shown) > 0 {
-				ui.Text(c.Key("partial"), i18n.T(c, "meter_payload_partial")).FontSize(12).TextColor(p.MutedForeground).Padding(4, 0, 0, 0)
+				ui.Text(c.Key("partial"), i18n.T(c, "meter_payload_partial")).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).Padding(4, 0, 0, 0)
 			}
 			if record := d.LastCompaction; record != nil {
 				outcome := i18n.T(c, "meter_failed")
@@ -292,12 +298,17 @@ func contextHistory(c *ui.Context, s *ContextMeterState, d *ContextStats) *Conte
 	if chosen == nil {
 		s.Selected = ""
 	}
-	label := func(step *ContextStep) string {
-		parts := []string{strings.ReplaceAll(i18n.T(c, "meter_step"), "%{count}", fmt.Sprint(step.Step)), tokenLabel(step.Tokens, step.Estimated)}
-		if step.Model != "" {
-			parts = append(parts, step.Model)
+	fields := func(step *ContextStep) (title, tokens, tps, ttft string) {
+		speed, first := contextUnknown, contextUnknown
+		if step.Speed != nil {
+			speed = fmt.Sprintf("%.1f", *step.Speed)
 		}
-		return strings.Join(parts, " · ")
+		if step.FirstTokenUs != nil {
+			first = contextDuration(c, *step.FirstTokenUs)
+		}
+		title = strings.ReplaceAll(i18n.T(c, "meter_step"), "%{count}", fmt.Sprint(step.Step))
+		tokens = tokenLabel(step.Tokens, step.Estimated)
+		return title, tokens, contextTPSLabel + " " + speed, i18n.T(c, "meter_first_response") + " " + first
 	}
 	ui.Row(c.Key("history")).FillWidth().Height(historyHeight).Gap(4).AlignItems(ui.End).Children(func() {
 		for i := range historySlots {
@@ -314,9 +325,15 @@ func contextHistory(c *ui.Context, s *ContextMeterState, d *ContextStats) *Conte
 			if step.Tokens != nil && *step.Tokens > 0 {
 				height = max(historyStub, float32(*step.Tokens)/float32(peak)*historyHeight)
 			}
-			b := ui.ButtonBase(c.Key("step/" + step.ID)).Label(label(step)).Grow(1).Basis(0).Height(historyHeight).
+			title, tokens, tps, ttft := fields(step)
+			labels := []string{title, tokens}
+			if step.Model != "" {
+				labels = append(labels, step.Model)
+			}
+			label := strings.Join(append(labels, tps, ttft), "  ")
+			b := ui.ButtonBase(c.Key("step/" + step.ID)).Label(label).Grow(1).Basis(0).Height(historyHeight).
 				Cursor(ui.CursorPointer).AccessSelected(chosen == step)
-			kit.Tooltip(c, b, label(step))
+			kit.ChartTooltip(c, b, stepTip(c, step))
 			b.OnClick(func() {
 				if s.Selected == step.ID {
 					s.Selected = ""
@@ -329,15 +346,53 @@ func contextHistory(c *ui.Context, s *ContextMeterState, d *ContextStats) *Conte
 		}
 	})
 	if chosen != nil {
-		ui.Text(c.Key("chosen"), label(chosen)).FontSize(12).TextColor(p.MutedForeground).SingleLine()
+		title, tokens, tps, ttft := fields(chosen)
+		field := func(text string) ui.Element {
+			return ui.Text(c, text).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).FontFeatures("tnum").SingleLine()
+		}
+		ui.Column(c.Key("chosen")).FillWidth().MinWidth(0).Gap(3).Children(func() {
+			ui.Row(c.Key("identity")).FillWidth().MinWidth(0).Gap(10).Children(func() {
+				field(title).Shrink(0)
+				field(tokens).Shrink(0)
+				if chosen.Model != "" {
+					field(chosen.Model).Shrink(1).MinWidth(0)
+				}
+			})
+			ui.Row(c.Key("timing")).FillWidth().MinWidth(0).Gap(10).Children(func() {
+				field(tps)
+				field(ttft)
+			})
+		})
 	}
 	return chosen
+}
+
+// stepTip is a step's hover card: the step over a row for each measured
+// field, those not measured left out.
+func stepTip(c *ui.Context, step *ContextStep) kit.ChartTip {
+	tip := kit.ChartTip{Heading: strings.ReplaceAll(i18n.T(c, "meter_step"), "%{count}", fmt.Sprint(step.Step))}
+	if step.Tokens != nil {
+		tip.Rows = append(tip.Rows, kit.ChartTipRow{Label: i18n.T(c, "meter_tokens"), Value: tokenLabel(step.Tokens, step.Estimated)})
+	}
+	if step.Model != "" {
+		tip.Rows = append(tip.Rows, kit.ChartTipRow{Label: i18n.T(c, "meter_model"), Value: step.Model})
+	}
+	if step.Speed != nil {
+		tip.Rows = append(tip.Rows, kit.ChartTipRow{Label: contextTPSLabel, Value: fmt.Sprintf("%.1f", *step.Speed)})
+	}
+	if step.FirstTokenUs != nil {
+		tip.Rows = append(tip.Rows, kit.ChartTipRow{Label: i18n.T(c, "meter_first_response"), Value: contextDuration(c, *step.FirstTokenUs)})
+	}
+	return tip
 }
 
 // contextUsage is the session's tokens: input, output and the cache hit
 // with its bar, then the tool calls and the subagents, each opening its
 // list.
 func contextUsage(c *ui.Context, s *ContextMeterState, d *ContextStats) {
+	if d.Input == nil && d.Output == nil && d.ToolCalls == nil && d.Children == 0 {
+		return
+	}
 	p := theme.Of(c)
 	var aside []string
 	if d.Turns != nil {
@@ -367,9 +422,6 @@ func contextUsage(c *ui.Context, s *ContextMeterState, d *ContextStats) {
 	if hit >= 0 {
 		figures = append(figures, contextFigure{label: i18n.T(c, "meter_cache_hit"), value: fmt.Sprintf("%.0f%%", hit),
 			note: i18n.T(c, "meter_cache_read") + " " + Count(int(*d.Cached))})
-	}
-	if d.Input == nil && d.Output == nil && d.ToolCalls == nil && d.Children == 0 {
-		return
 	}
 	contextSection(c, "usage", i18n.T(c, "meter_session_usage"), strings.Join(aside, " · "), false, func() {
 		contextFigures(c, "usage", 20, figures)
@@ -433,8 +485,8 @@ func contextTiming(c *ui.Context, d *ContextStats) {
 			item := func(c *ui.Context, phase ContextPhase) {
 				ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 					ui.Box(c).Size(7, 7).Shrink(0).Radius(2).Background(chartColor(p, phase.Chart))
-					ui.Text(c, i18n.T(c, phase.Key)).FontSize(12).TextColor(p.MutedForeground).Grow(1).MinWidth(0).SingleLine()
-					ui.Text(c, contextDuration(c, phase.Micros)).FontSize(12).FontFeatures("tnum").SingleLine()
+					ui.Text(c, i18n.T(c, phase.Key)).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).Grow(1).MinWidth(0).SingleLine()
+					ui.Text(c, contextDuration(c, phase.Micros)).FontSize(kit.CaptionFont).FontFeatures("tnum").SingleLine()
 				})
 			}
 			for i := 0; i < len(phases); i += 2 {
@@ -449,7 +501,7 @@ func contextTiming(c *ui.Context, d *ContextStats) {
 			}
 		})
 		if d.Speed != nil && d.Response != nil {
-			ui.Text(c.Key("speed"), fmt.Sprintf("%s %.1f %s", i18n.T(c, "meter_output_speed"), *d.Speed, i18n.T(c, "meter_speed_unit"))).
+			ui.Text(c.Key("speed"), fmt.Sprintf("%s %.1f %s", contextTPSLabel, *d.Speed, i18n.T(c, "meter_speed_unit"))).
 				FontSize(12).TextColor(p.MutedForeground).SingleLine()
 		}
 	})
@@ -482,7 +534,7 @@ func contextConnection(c *ui.Context, d *ContextStats) {
 		figures = append(figures, contextFigure{label: i18n.T(c, "meter_api_response"), value: contextDuration(c, *d.Response),
 			note: i18n.T(c, "meter_headers_note"), color: latencyColor(p, *d.Response, responseSlow, responseVerySlow)})
 	case d.Speed != nil:
-		figures = append(figures, contextFigure{label: i18n.T(c, "meter_output_speed"),
+		figures = append(figures, contextFigure{label: contextTPSLabel,
 			value: fmt.Sprintf("%.1f %s", *d.Speed, i18n.T(c, "meter_speed_unit"))})
 	}
 	if d.FirstToken != nil {
@@ -492,10 +544,64 @@ func contextConnection(c *ui.Context, d *ContextStats) {
 	if d.Elapsed != nil {
 		figures = append(figures, contextFigure{label: i18n.T(c, "meter_request_time"), value: contextDuration(c, *d.Elapsed)})
 	}
-	if len(figures) == 0 {
+	paired := d.PairedResponse != nil && d.WaitingAfterResponse != nil
+	if len(figures) == 0 && !paired {
 		return
 	}
 	contextSection(c, "connection", i18n.T(c, "meter_connection"), "", false, func() {
 		contextFigures(c, "connection", 16, figures)
+		if paired {
+			contextConnectionPath(c, *d.PairedResponse, *d.WaitingAfterResponse)
+		}
+	})
+}
+
+// contextConnectionPath draws the request path as stations joined by links:
+// the execution host, the API response and the first output, each link
+// labelled with its stage's average from the same requests. The links share
+// the width equally, so a zero-length stage still has a readable label.
+func contextConnectionPath(c *ui.Context, response, waiting uint64) {
+	p := theme.Of(c)
+	const station, linkLabel = 28, 16
+	stops := []struct {
+		icon *ui.SVG
+		key  string
+	}{{icons.Monitor, "meter_execution_node"}, {icons.Globe, "meter_api_response"}, {icons.Chat, "meter_first_output"}}
+	ui.Column(c.Key("connection-path")).FillWidth().MinWidth(0).Gap(6).Children(func() {
+		ui.Row(c.Key("stations")).FillWidth().AlignItems(ui.Center).Children(func() {
+			for i, stop := range stops {
+				ui.Row(c.Key(stop.key)).Size(station, station).Shrink(0).Center().Radius(station/2).
+					Border(1, p.Border).Background(p.Muted).Children(func() {
+					ui.Icon(c, stop.icon).FontSize(14).TextColor(p.MutedForeground)
+				})
+				if i == len(stops)-1 {
+					break
+				}
+				value := []uint64{response, waiting}[i]
+				color := p.Chart[i+1]
+				// The duration sits above its link and an equal space below
+				// keeps the link at the stations' centre; the link stops short
+				// of both stations.
+				ui.Column(c.Key(i)).Grow(1).Basis(0).MinWidth(0).Padding(0, 8).Gap(3).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, contextDuration(c, value)).FontSize(kit.CaptionFont).FontFeatures("tnum").Height(linkLabel).SingleLine()
+					ui.Box(c).FillWidth().Height(1.5).Radius(1).Background(color)
+					ui.Box(c).Height(linkLabel)
+				})
+			}
+		})
+		// Each label lines up with its station: the first and last at the
+		// edges, the middle one at the centre where the equal links put it.
+		ui.Row(c.Key("labels")).FillWidth().Children(func() {
+			for i, stop := range stops {
+				align := ui.Center
+				switch i {
+				case 0:
+					align = ui.Start
+				case len(stops) - 1:
+					align = ui.End
+				}
+				ui.Text(c.Key(stop.key), i18n.T(c, stop.key)).FontSize(kit.CaptionFont).TextColor(p.MutedForeground).TextAlign(align).Grow(1).Basis(0).MinWidth(0).SingleLine()
+			}
+		})
 	})
 }

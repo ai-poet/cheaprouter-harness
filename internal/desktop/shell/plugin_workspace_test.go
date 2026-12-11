@@ -130,5 +130,72 @@ func TestPluginWorkspace(t *testing.T) {
 		if b.pluginWorkspacePrefs().Width != 480 {
 			t.Fatal("updated minimum did not clamp the saved workspace width")
 		}
+		b.setPluginWorkspace("wide", 200, 300, 400, 0, true)
+		if got := b.clampPluginDetails(b.pluginWorkspacePrefs().Width, 1400, 280); got != (1400-RailWidth-280)/2 {
+			t.Fatalf("wide details open at %v, want half the main area", got)
+		}
+		b.setPluginWorkspace("ratio35", 200, 300, 0, 0.35, false)
+		want1600 := (float32(1600) - RailWidth - NavWidth) * 0.35
+		if got := b.clampPluginDetails(b.pluginWorkspacePrefs().Width, 1600, NavWidth); got != want1600 {
+			t.Fatalf("35%% details open at %v, want %v", got, want1600)
+		}
+		// Custom dragged width wider than pluginDetailsMax (480) is preserved.
+		b.pluginWorkspacePrefs().Width = 620
+		if got := b.clampPluginDetails(b.pluginWorkspacePrefs().Width, 1600, NavWidth); got != 620 {
+			t.Fatalf("dragged ratio details width = %v, want 620", got)
+		}
 	})
+}
+
+func TestDefaultPanelWidthRatioAndExternalAssignment(t *testing.T) {
+	if PanelWidthRatio != 0.35 {
+		t.Fatalf("PanelWidthRatio = %v, want 0.35", PanelWidthRatio)
+	}
+	a := New(preview.Load())
+	tt := ui.NewTesterWith(a.View, 1600, 820, opaque)
+	tt.SetLocale("en")
+	a.PanelOpen = true
+	still(tt)
+	// On a 1600px window with RailWidth(56) and NavWidth(240), room=1304, 35%=456.4.
+	want1600 := (float32(1600) - RailWidth - NavWidth) * 0.35
+	if a.PanelWidth != want1600 {
+		t.Fatalf("1600px auto PanelWidth = %v, want %v", a.PanelWidth, want1600)
+	}
+	// Auto width is not persisted as a manual resize.
+	if saved := a.Prefs().PanelWidth; saved != 0 {
+		t.Fatalf("auto PanelWidth persisted as %v, want 0", saved)
+	}
+	// Resizing the window wider scales proportionally while auto.
+	tt.SetSize(2000, 820)
+	still(tt)
+	want2000 := (float32(2000) - RailWidth - NavWidth) * 0.35
+	if a.PanelWidth != want2000 {
+		t.Fatalf("2000px auto PanelWidth = %v, want %v", a.PanelWidth, want2000)
+	}
+	// On a narrow 1280px window (room=984, 35%=344.4), ClampPanel enforces PanelMin (360).
+	tt.SetSize(1280, 820)
+	still(tt)
+	if a.PanelWidth != PanelMin {
+		t.Fatalf("1280px auto PanelWidth = %v, want PanelMin (%v)", a.PanelWidth, PanelMin)
+	}
+	// Externally assigned PanelWidth must survive the next frame AND Prefs() before a frame.
+	a.PanelWidth = 540
+	if saved := a.Prefs().PanelWidth; saved != 540 {
+		t.Fatalf("Prefs() before next frame lost external PanelWidth: got %v, want 540", saved)
+	}
+	tt.SetSize(1600, 820)
+	still(tt)
+	if a.PanelWidth != 540 {
+		t.Fatalf("external PanelWidth overwritten on next frame: got %v, want 540", a.PanelWidth)
+	}
+	// External PanelWidth before the very first frame is also preserved.
+	b := New(preview.Load())
+	b.PanelOpen = true
+	b.PanelWidth = 510
+	tb := ui.NewTesterWith(b.View, 1600, 820, opaque)
+	tb.SetLocale("en")
+	still(tb)
+	if b.PanelWidth != 510 {
+		t.Fatalf("pre-first-frame external PanelWidth overwritten: got %v, want 510", b.PanelWidth)
+	}
 }

@@ -377,15 +377,21 @@ func TestDemoMode(t *testing.T) {
 			}, preview.DemoModel, "DeepSeek V4.1"); got != composed {
 				t.Errorf("%s: model picker %v, composer %v", cv.ID, got, composed)
 			}
-			if !open(cv.ID, "overview", "", named("chat_assets_title")) {
-				t.Errorf("%s: no session overview button", cv.ID)
+			draft := strings.HasPrefix(cv.ID, "draft/")
+			if got := open(cv.ID, "overview", "", named("chat_assets_title")); got == draft {
+				t.Errorf("%s: session overview button %v, draft %v", cv.ID, got, draft)
 			}
 			// A demo conversation has the core's context meter as a session
-			// has, and beside a composer the statistics package's figures of
-			// the conversation's own usage, the speed to one decimal as the
+			// has (a draft has no session, overview, or context meter), and
+			// beside a composer the statistics package's figures of the
+			// conversation's own usage, the speed to one decimal as the
 			// package writes it. The first conversation's meter details and
 			// a figure's card are opened.
-			if !until(func() bool { _, ok := contextPanel(locale); return ok || !composed }) {
+			if draft {
+				if _, ok := contextPanel(locale); ok {
+					t.Errorf("%s: a draft unexpectedly shows a context meter: %q", cv.ID, tester.Texts())
+				}
+			} else if !until(func() bool { _, ok := contextPanel(locale); return ok || !composed }) {
 				t.Errorf("%s: the composer has no context meter: %q", cv.ID, tester.Texts())
 			} else if cv == list[0] && composed {
 				at, _ := contextPanel(locale)

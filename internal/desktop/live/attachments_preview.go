@@ -15,7 +15,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	"lukechampine.com/blake3"
 )
 
@@ -291,7 +291,7 @@ func (r *Runtime) chooseArtifactDestination(descriptor attachmentDescriptor) {
 		r.Report(fileActionFault(protocol.ErrorCodeUnavailable, "native save panel is unavailable"))
 		return
 	}
-	native.SaveFile(filepath.Base(descriptor.name), func(path string) {
+	native.SaveFile(safePreviewBaseName(descriptor.name), func(path string) {
 		if path == "" {
 			return
 		}
@@ -336,7 +336,7 @@ func (r *Runtime) openExternalArtifact(descriptor attachmentDescriptor) {
 			r.Report(err)
 			return
 		}
-		path := filepath.Join(directory, filepath.Base(descriptor.name))
+		path := filepath.Join(directory, safePreviewBaseName(descriptor.name))
 		r.writePublishedArtifact(descriptor, path, func(err error) {
 			if err != nil {
 				release()

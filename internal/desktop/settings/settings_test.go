@@ -977,8 +977,8 @@ func TestProviderEditor(t *testing.T) {
 		}
 		follow := i18n.In("en", "media_follow")
 		for row, want := range map[string][]string{
-			"Vision": {follow, "see", "all"},
-			"Image":  {follow, "draw", "all"},
+			"Vision": {follow, "all", "see"},
+			"Image":  {follow, "all", "draw"},
 			"Video":  {follow, "all"},
 			"Speech": {follow, "all"},
 		} {
@@ -2648,7 +2648,7 @@ func TestExtensions(t *testing.T) {
 		tt := ui.NewTesterWith(func(c *ui.Context) {
 			ui.Column(c).Width(400).Children(func() { listRow{onClick: func() { clicked = true }}.row(c, "action", "Action") })
 			teamDialog(c, m)
-		}, 1100, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
+		}, 1100, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true, ReduceMotion: true}})
 		tt.SetLocale("en")
 		tt.Frame()
 		tt.Advance(time.Second)
@@ -2852,11 +2852,10 @@ func TestPackageConfigurationTabs(t *testing.T) {
 		frame()
 	}
 	click(ui.RoleButton, "Model")
-	click(ui.RoleOption, "m1")
 	if !tt.HasText(i18n.In("en", "plugins_settings_follow_model")) {
 		t.Fatalf("the picker offers no Follow model beside m1's levels: %q", tt.Texts())
 	}
-	click(ui.RoleOption, "high")
+	click(ui.RoleRadio, "high")
 	if m.config.fields[2].Value != "m1" || m.config.fields[3].Value != "high" {
 		t.Fatalf("the picker chose %q at %q, want m1 at high", m.config.fields[2].Value, m.config.fields[3].Value)
 	}

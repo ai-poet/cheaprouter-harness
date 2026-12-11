@@ -29,7 +29,7 @@ func captureDiscussionSpeakers(ctx context.Context, db *sql.Conn, node protocol.
 	var id protocol.RoleID
 	if a.Directory == protocol.DirectoryBot && a.Bot != nil {
 		id = *a.Bot
-	} else if a.Directory == protocol.DirectoryTeam && a.Team != nil && len(turn.Roles.Profiles) != 0 {
+	} else if a.Directory == protocol.DirectoryTeam && (a.Team != nil || a.ID == DefaultTeamContactID) && len(turn.Roles.Profiles) != 0 {
 		id = turn.Roles.Profiles[0].ID
 		if lead := turn.Roles.Lead; lead != nil {
 			id = *lead

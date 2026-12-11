@@ -39,6 +39,8 @@ const (
 	compactWidth = 680
 	iconWidth    = 440
 	tightWidth   = 320
+	// aboveGap is the space between a host's AboveSlot row and the input surface.
+	aboveGap = 8
 )
 
 // State is the composer's part of the app state: the draft and the
@@ -56,6 +58,9 @@ type State struct {
 	Model             string  // the chosen Model's ID
 	Effort            float64 // index into the chosen model's efforts
 	Running           bool    // a reply is running: Stop replaces Send
+	// Thinking: the running reply has shown nothing of its answer yet; the
+	// border beam shows meanwhile.
+	Thinking bool
 	// Searching is set by the page while its search bar shows: Escape
 	// closes the bar before it reaches the composer.
 	Searching bool
@@ -88,7 +93,7 @@ type State struct {
 	References              []Reference // chipped into the draft
 	recovery                draftRecovery
 
-	view              kit.Viewer[*Attachment] // the image viewer over the draft's pictures
+	view              attachmentViewer // the image viewer over the draft's pictures
 	picker            bool                    // the model controls are open
 	layer             layer
 	member            string // the team member whose model the controls set
@@ -107,7 +112,9 @@ type State struct {
 	in         interaction
 	act        activity
 	queue      queueState
-	queueOpen  bool // the queue tray's rows show: folded until the user unfolds it; kept while the queue empties
+	queueOpen  bool      // the queue tray's rows show: folded until the user unfolds it; kept while the queue empties
+	queueBox   ui.Handle // the queue tray, whose height last frame is the room it takes over the surface
+	noticeBox  ui.Handle // the notice tray stacked over the queue/surface
 	ref        refState
 	caret      int // a caret to put in the draft next frame, -1 for none
 	focus      bool
@@ -122,6 +129,20 @@ func New(model string) *State {
 // Focus puts the keyboard focus in the draft at the next frame that builds
 // the composer: New session over the draft already shown asks for it.
 func (s *State) Focus() { s.focus = true }
+
+// FillPrompt places text in the native editor and focuses its end. It never
+// submits a turn. IME composition retains ownership of its pending edit.
+func (s *State) FillPrompt(text string) bool {
+	if s.pluginEdit.composing || strings.TrimSpace(text) == "" {
+		return false
+	}
+	s.Draft = text
+	s.ref = refState{}
+	s.pluginEdit.pending = nil
+	s.caret = len([]rune(text))
+	s.focus = true
+	return true
+}
 
 // OpenModels is the ModelControls shortcut: it opens the model controls from
 // the model chip at any width, or the Node's model settings while no model is
@@ -199,6 +220,7 @@ func (s *State) message(ctx *Context) Message {
 func (s *State) clear() {
 	s.Draft, s.Attachments, s.References = "", nil, nil
 	s.ref = refState{}
+	s.view.close()
 }
 
 // hasInput reports whether the draft has anything to send: text, a file or a
@@ -260,7 +282,11 @@ func View(c *ui.Context, s *State, ctx *Context, actions Actions) {
 		msg := s.message(ctx)
 		s.clear()
 		if s.Running {
-			actions.Guide(msg)
+			if ctx.EnterQueuesWhenRunning {
+				actions.Queue(msg)
+			} else {
+				actions.Guide(msg)
+			}
 		} else {
 			actions.Send(msg)
 		}
@@ -279,12 +305,22 @@ func View(c *ui.Context, s *State, ctx *Context, actions Actions) {
 	s.syncReferences()
 	s.dropChipped(actions)
 	s.offer(c, ctx.Interactions)
-	ui.Column(c.Key("composer")).FillWidth().MaxWidth(Width).Margin(0, ui.Auto).Padding(8, 24, 16, 24).Gap(8).Children(func() {
+	width, gutter := float32(Width), float32(24)
+	if ctx.MaxWidth > 0 {
+		width, gutter = ctx.MaxWidth, 0
+	}
+	ui.Column(c.Key("composer")).FillWidth().MaxWidth(width).Margin(0, ui.Auto).Padding(8, gutter, 16, gutter).Gap(8).Children(func() {
 		s.activity(c, ctx, actions)
 		s.promptCapsules(c, ctx)
 		// the queue tray and the reference picker over the surface, the context bar
 		// under it.
 		ui.Column(c.Key("stack")).FillWidth().Shrink(0).Children(func() {
+			if ctx.AboveSlot != nil {
+				ui.Column(c.Key("above")).FillWidth().MinWidth(0).Margin(0, 0, aboveGap, 0).Children(func() {
+					ctx.AboveSlot(c.Key("native-above"))
+				})
+			}
+			s.noticeTray(c, ctx)
 			s.queueTray(c, ctx, actions)
 			surface := s.surface(c, ctx, actions, submit)
 			s.referencePicker(c, ctx, actions, surface)
@@ -295,23 +331,44 @@ func View(c *ui.Context, s *State, ctx *Context, actions Actions) {
 	})
 }
 
+// surfaceFill is the composer's and its queue tray's tone: the muted fill,
+// and in dark mode the hover tint over it, a step brighter than the page's
+// cards so the input reads as the surface to type on.
+func surfaceFill(p *theme.Palette) ui.Color {
+	if p.Dark {
+		return p.Hover.Over(p.Muted)
+	}
+	return p.Muted
+}
+
+// composerFill is the surface's fill under the theme variant's composer
+// color, shared by the capsules above it so both read as one material.
+func composerFill(p *theme.Palette) ui.Color {
+	fill := surfaceFill(p)
+	if v := p.Variant; v != nil {
+		fill = v.Composer.Background.Or(fill)
+	}
+	return fill
+}
+
 // surface is padding 12, radius_2xl, muted, the package's border width in the
 // input border color and its corner art; files dropped on it attach, tinting
 // it while they are over it (drop_target).
 func (s *State) surface(c *ui.Context, ctx *Context, actions Actions, submit func() bool) ui.Element {
 	p := theme.Of(c)
-	fill := p.Muted
-	if v := p.Variant; v != nil {
-		fill = v.Composer.Background.Or(fill)
-	}
-	surface := kit.Frost(c, ui.Column(c.Key("surface")).FillWidth().Padding(12).Gap(8).Radius(p.Radius2xl()), fill, kit.SurfaceTint)
+	fill := composerFill(p)
+	surface := ui.Column(c.Key("surface")).OnUnmount(s.view.close).FillWidth().Padding(12).Gap(8).Radius(p.Radius2xl())
+	surface = kit.Frost(c, surface, fill, kit.SurfaceTint)
+	// What draws over the surface: a theme's edge art, then the border
+	// beam from sending until the reply's answer starts, fading out then.
+	var over []func(pt *ui.Painter, r ui.Rect)
 	if v := p.Variant; v != nil {
 		if w := v.Composer.BorderWidth; w > 0 {
 			edge, radius := v.Composer.Border.Or(p.Input), p.Radius2xl()
 			end := v.Composer.BorderGradient.Or(edge)
 			glow := v.Composer.InnerGlow
 			if v.Composer.BorderGradient.OK || glow > 0 {
-				surface.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+				over = append(over, func(pt *ui.Painter, r ui.Rect) {
 					kit.InnerGlow(pt, r, radius, glow, edge, end)
 					kit.GradientEdge(pt, r, radius, w, edge, end)
 				})
@@ -325,8 +382,34 @@ func (s *State) surface(c *ui.Context, ctx *Context, actions Actions, submit fun
 		if v.Asset("composer.top_left") != nil || v.Asset("composer.bottom_right") != nil {
 			surface.Draw(func(pt *ui.Painter, r ui.Rect) { kit.Corners(pt, r, v, "composer") })
 		}
+	} else {
+		queueShown := len(ctx.Queue) > 0 || s.queue.editing != "" || ctx.Outgoing != nil
+		focused := surface.FocusWithin() && !ctx.Readonly
+		if focused || !queueShown {
+			edge, radius := p.Border, p.Radius2xl()
+			if focused {
+				edge = p.Primary.Alpha(0.45)
+			}
+			over = append(over, func(pt *ui.Painter, r ui.Rect) {
+				pt.Stroke(r, edge, radius, 1)
+			})
+		}
+		if !p.Dark {
+			surface.Shadow(0, 4, 12, -2, ui.RGBA(0, 0, 0, 0.06))
+		}
 	}
-	if !ctx.Readonly {
+	if beam := kit.BorderBeamLevel(surface, s.Running && s.Thinking && !ctx.Readonly); beam > 0 {
+		radius, dark := p.Radius2xl(), p.Dark
+		over = append(over, func(pt *ui.Painter, r ui.Rect) { kit.BorderBeam(pt, r, radius, beam, dark) })
+	}
+	if len(over) > 0 {
+		surface.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			for _, draw := range over {
+				draw(pt, r)
+			}
+		})
+	}
+	if !ctx.Readonly && !s.attachmentsLocked() {
 		if surface.FileDragOver() {
 			surface.Background(fill.Mix(p.Primary, 0.12))
 		}
@@ -338,6 +421,9 @@ func (s *State) surface(c *ui.Context, ctx *Context, actions Actions, submit fun
 		s.width = b.W - 24
 	}
 	surface.Children(func() {
+		if ctx.TopSlot != nil {
+			ctx.TopSlot(c.Key("native-top"))
+		}
 		s.attachments(c, actions)
 		s.input(c, ctx, actions, submit)
 		s.toolbar(c, ctx, actions, submit)
@@ -360,9 +446,16 @@ func placeholder(p *theme.Palette) ui.Color {
 // Enter and Escape while it shows.
 func (s *State) input(c *ui.Context, ctx *Context, actions Actions, submit func() bool) {
 	p := theme.Of(c)
-	area := ui.TextAreaBase(c.Key("draft"), &s.Draft).Label(i18n.T(c, "composer")).Placeholder(i18n.T(c, "composer")).
-		PlaceholderColor(placeholder(p)).Lines(2, 6).FontSize(14).LineHeight(1.5).TextColor(p.Foreground).
+	placeholderText := strings.TrimSpace(ctx.Placeholder)
+	if placeholderText == "" {
+		placeholderText = i18n.T(c, "composer")
+	}
+	area := ui.TextAreaBase(c.Key("draft"), &s.Draft).Label(i18n.T(c, "composer")).Placeholder(placeholderText).
+		PlaceholderColor(placeholder(p)).Lines(2, 6).FontSize(14).LineHeight(1.5).PaddingX(4).TextColor(p.Foreground).
 		ReadOnly(ctx.Readonly)
+	if ctx.EditorMinHeight > 0 {
+		area.MinHeight(ctx.EditorMinHeight)
+	}
 	s.area = area
 	if s.caret >= 0 {
 		area.SetTextSelection(s.caret, s.caret)
@@ -453,8 +546,21 @@ func (s *State) toolbar(c *ui.Context, ctx *Context, actions Actions, submit fun
 	}
 	ui.Row(c.Key("toolbar")).FillWidth().MinWidth(0).MinHeight(32).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
 		ui.Row(c.Key("start")).Gap(4).Wrap().AlignItems(ui.Center).Children(func() {
-			kit.IconButton(c.Key("attach"), icons.Plus, i18n.T(c, "composer_attachment"), 32, false).Radius(16).
-				Disabled(!s.canPickFiles(ctx)).OnClick(func() { s.openFiles(c, ctx) })
+			if ctx.AttachMenu != nil && !ctx.Readonly {
+				var pickLocal func()
+				if s.canPickFiles(ctx) {
+					pickLocal = func() { s.openFiles(c, ctx) }
+				}
+				kit.MenuButton(c.Key("attach"), s.menuID("attach"), func(b ui.Element) {
+					kit.IconLook(c, b, icons.Plus, i18n.T(c, "composer_attachment"), "", 32, false)
+					b.Radius(16).Shrink(0)
+				}, func(m *kit.Menu) {
+					ctx.AttachMenu(c, m, pickLocal)
+				}, kit.MenuOptions{At: ui.AnchorTopStart, Self: ui.AnchorBottomStart, MaxHeight: 360})
+			} else {
+				kit.IconButton(c.Key("attach"), icons.Plus, i18n.T(c, "composer_attachment"), 32, false).Radius(16).
+					Shrink(0).Disabled(!s.canPickFiles(ctx)).OnClick(func() { s.openFiles(c, ctx) })
+			}
 			if compact {
 				s.settingsButton(c, ctx, actions)
 			} else {

@@ -1,12 +1,15 @@
 package kit
 
 import (
+	"math"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -15,6 +18,9 @@ import (
 type documentImageRun struct {
 	markdown string
 	link     string
+	image    bool
+	width    float32
+	height   float32
 }
 
 // Pinned MyGo only loads images in paragraphs containing images alone; raw
@@ -22,6 +28,10 @@ type documentImageRun struct {
 // document paragraphs into native Markdown runs. The outer view retains the
 // original source, and nested views share its selection and image loader.
 func documentImageBlock(o *markdown.Options) func(*ui.Context, *parser.Document, int) bool {
+	return alignedDocumentImageBlock(o, ui.Start)
+}
+
+func alignedDocumentImageBlock(o *markdown.Options, justify ui.Align) func(*ui.Context, *parser.Document, int) bool {
 	inner := &markdown.Options{}
 	var source string
 	cache := map[int][]documentImageRun{}
@@ -42,25 +52,39 @@ func documentImageBlock(o *markdown.Options) func(*ui.Context, *parser.Document,
 			return false
 		}
 		copyNestedOptions(c, inner, o)
-		ui.Column(c).Gap(8).Children(func() {
+		var layout ui.Element
+		if len(runs) > 1 && !slices.ContainsFunc(runs, func(run documentImageRun) bool { return !run.image }) {
+			layout = ui.Row(c).Wrap().Justify(justify).AlignItems(ui.Center)
+		} else {
+			layout = ui.Column(c)
+		}
+		layout.Gap(8).Children(func() {
 			for k, run := range runs {
+				prevImageSize := inner.ImageSize
+				if run.width > 0 || run.height > 0 {
+					w, h := run.width, run.height
+					inner.ImageSize = func(string) (float32, float32) { return w, h }
+				}
 				if run.link == "" {
-					markdown.View(c.Key(k), run.markdown, inner)
+					markdown.View(c.Key(k), run.markdown, inner).MaxWidthPercent(100)
+					inner.ImageSize = prevImageSize
 					continue
 				}
-				link := ui.Link(c.Key(k), "", "").Tooltip(run.link)
+				// MyGo links are text-only; an image view needs a container with link semantics.
+				link := ui.ButtonBase(c.Key(k)).Role(ui.RoleLink).Cursor(ui.CursorPointer).Tooltip(run.link).MaxWidthPercent(100)
 				if link.Clicked() {
 					openDocumentLink(c, o, run.link)
 				}
 				if o.LinkMenu != nil {
 					link.ContextMenu(func(m *ui.Menu) { o.LinkMenu(m, run.link) })
 				}
-				link.Children(func() { markdown.View(c, run.markdown, inner) })
+				link.Children(func() { markdown.View(c, run.markdown, inner).MaxWidthPercent(100) })
 				if o.Preview != nil {
 					if fill := o.Preview(c, run.link); fill != nil {
 						ui.TooltipBase(c, link, fill)
 					}
 				}
+				inner.ImageSize = prevImageSize
 			}
 		})
 		return true
@@ -194,7 +218,8 @@ func splitDocumentImages(source string) []documentImageRun {
 			if err != nil || strings.TrimSpace(string(md)) == "" {
 				return
 			}
-			run := documentImageRun{markdown: string(md)}
+			w, h := htmlImageDimensions(n)
+			run := documentImageRun{markdown: string(md), image: true, width: w, height: h}
 			for _, parent := range ancestors {
 				if parent.DataAtom == atom.A {
 					for _, attr := range parent.Attr {
@@ -233,4 +258,76 @@ func splitDocumentImages(source string) []documentImageRun {
 		return nil
 	}
 	return runs
+}
+
+func collectHTMLImageSizes(n *html.Node, out *map[string][2]float32) {
+	if n == nil {
+		return
+	}
+	if n.Type == html.ElementNode && n.DataAtom == atom.Img {
+		var src string
+		for _, a := range n.Attr {
+			if a.Key == "src" {
+				src = strings.TrimSpace(a.Val)
+				break
+			}
+		}
+		if src != "" {
+			if w, h := htmlImageDimensions(n); w > 0 || h > 0 {
+				if *out == nil {
+					*out = map[string][2]float32{}
+				}
+				(*out)[src] = [2]float32{w, h}
+			}
+		}
+	}
+	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		collectHTMLImageSizes(child, out)
+	}
+}
+
+func htmlImageDimensions(n *html.Node) (width, height float32) {
+	var style string
+	for _, a := range n.Attr {
+		switch strings.ToLower(a.Key) {
+		case "width":
+			width = parseHTMLDimension(a.Val)
+		case "height":
+			height = parseHTMLDimension(a.Val)
+		case "style":
+			style = a.Val
+		}
+	}
+	if style != "" && (width == 0 || height == 0) {
+		for _, decl := range strings.Split(style, ";") {
+			prop, val, ok := strings.Cut(decl, ":")
+			if !ok {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(prop)) {
+			case "width":
+				if width == 0 {
+					width = parseHTMLDimension(val)
+				}
+			case "height":
+				if height == 0 {
+					height = parseHTMLDimension(val)
+				}
+			}
+		}
+	}
+	return width, height
+}
+
+func parseHTMLDimension(raw string) float32 {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	if s == "" || strings.HasSuffix(s, "%") {
+		return 0
+	}
+	s = strings.TrimSpace(strings.TrimSuffix(s, "px"))
+	v, err := strconv.ParseFloat(s, 32)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	return float32(v)
 }

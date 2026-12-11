@@ -60,7 +60,14 @@ func directoryContact(node string, a *protocol.ConversationAssociation) *viewmod
 			return nil
 		}
 	case protocol.DirectoryTeam:
-		if a.Team == nil || a.Bot != nil || a.Team.String() != a.ID {
+		if a.Bot != nil {
+			return nil
+		}
+		if a.ID == protocol.DefaultTeamContactID {
+			if a.Team != nil {
+				return nil
+			}
+		} else if a.Team == nil || a.Team.String() != a.ID {
 			return nil
 		}
 	default:
@@ -163,7 +170,9 @@ func (r *Runtime) draftCreationCommand(cv *viewmodel.Conversation, comp *compose
 				association = protocol.NewBotDiscussion(id)
 			}
 		case protocol.DirectoryTeam:
-			if id, err := protocol.ParseTeamID(contact.ID); err == nil {
+			if contact.ID == protocol.DefaultTeamContactID {
+				association = protocol.NewDefaultTeamDiscussion()
+			} else if id, err := protocol.ParseTeamID(contact.ID); err == nil {
 				association = protocol.NewTeamDiscussion(id)
 			}
 		}
@@ -193,7 +202,7 @@ func (r *Runtime) draftCreationCommand(cv *viewmodel.Conversation, comp *compose
 		return protocol.Command{}, err
 	}
 	var project *protocol.ProjectID
-	if comp.Project != "" {
+	if config.Resource == nil && comp.Project != "" {
 		id, err := protocol.ParseProjectID(comp.Project)
 		if err != nil {
 			return protocol.Command{}, err

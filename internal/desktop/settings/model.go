@@ -255,8 +255,9 @@ type Model struct {
 	SkillQuery        string
 	MarketKind        int // 0 plugins, 1 skills, 2 themes, 3 Bots
 	MarketQuery       string
-	MarketCategory    int // of marketCategories
-	MarketMode        int // 0 all, 1 dark, 2 light
+	MarketCategory    string // dynamic plugin category ID, empty for all
+	MarketBotCategory string // dynamic bot category ID, empty for all
+	MarketMode        int    // 0 all, 1 dark, 2 light
 	MarketInstalled   bool
 	// MarketLoad is the catalog's load: the cards' skeleton shows while
 	// it runs, from the market's first frame.

@@ -84,6 +84,8 @@ func View(c *ui.Context, s *State, pr *Project, keys Shortcut) {
 			s.browser(c, t)
 		case Terminal:
 			s.TerminalView(c, t.ID)
+		case Computer:
+			s.computer(c)
 		}
 	})
 }
@@ -159,13 +161,21 @@ func (s *State) look(c *ui.Context, t Tab) (*ui.SVG, string) {
 				return icons.Web, page.Title
 			}
 		}
+	case Computer:
+		if title := s.computerTitle(); title != "" {
+			return icons.Monitor, title
+		}
 	}
 	r := ResourceOf(t.Kind)
 	return r.Icon, i18n.T(c, r.Label)
 }
 
-// busy reports whether a tab's content is loading: a live browser page.
+// busy reports whether a tab's content is loading: a live browser page or
+// active computer automation.
 func (s *State) busy(t Tab) bool {
+	if t.Kind == Computer {
+		return s.computerBusy()
+	}
 	return t.Kind == Browser && s.Live && s.BrowserActions != nil && s.BrowserActions.Page(t.ID).Loading
 }
 
@@ -277,6 +287,7 @@ type tabLook struct {
 	icon                  *ui.SVG
 	label, tip            string
 	active, busy, passing bool
+	menu                  func(*ui.Context, *ui.Menu)
 }
 
 // tab is a strip's tab: 28 DIPs up to 180 wide, the icon and the title, the
@@ -299,6 +310,9 @@ func tab(c *ui.Context, key any, l tabLook, show, close, keep, release func()) {
 		}
 	}
 	b.ContextMenu(func(m *ui.Menu) {
+		if l.menu != nil {
+			l.menu(c, m)
+		}
 		if keep != nil {
 			if !l.passing {
 				if m.Item(i18n.T(c, "workspace_tab_release")).Chosen() {
@@ -396,7 +410,11 @@ func Strip(c *ui.Context, s *State, pr *Project, keys Shortcut) {
 					tip = f.Path
 				}
 				keep, release := s.keeper(t)
-				tab(c, t, tabLook{icon: icon, label: label, tip: tip, active: t == s.Active, busy: s.busy(t), passing: s.passes(t)},
+				var extraMenu func(*ui.Context, *ui.Menu)
+				if t.Kind == Computer {
+					extraMenu = s.computerTabMenu
+				}
+				tab(c, t, tabLook{icon: icon, label: label, tip: tip, active: t == s.Active, busy: s.busy(t), passing: s.passes(t), menu: extraMenu},
 					func() { s.Show(t) }, func() {
 						// The button that closed is in the header: the focus
 						// goes to the panel, where ⌘W closes the next tab.

@@ -216,7 +216,7 @@ func TestAgentManagementTools(t *testing.T) {
 	}
 	// turn submits one message and settles it, resolving every pending
 	// approval with decide. It returns the approvals the turn recorded.
-	turn := func(t *testing.T, mode protocol.WorkMode, permission protocol.Permission, decide func(protocol.ConversationApproval) string, plan func(int, map[string]string) [][3]string, roster ...protocol.RoleReference) (protocol.Session, []protocol.ConversationApproval, protocol.ConversationHistory) {
+	turnWithMessage := func(t *testing.T, message string, mode protocol.WorkMode, permission protocol.Permission, decide func(protocol.ConversationApproval) string, plan func(int, map[string]string) [][3]string, roster ...protocol.RoleReference) (protocol.Session, []protocol.ConversationApproval, protocol.ConversationHistory) {
 		t.Helper()
 		script.reset(plan)
 		config := protocol.DefaultSessionConfig()
@@ -226,7 +226,7 @@ func TestAgentManagementTools(t *testing.T) {
 			session = commandFixture(t, node, protocol.Command{Kind: "set_session_roles", Data: protocol.CommandSetSessionRolesPayload{Session: session.ID, ExpectedRevision: session.Revision, Roles: roster}}).Data.(protocol.Session)
 		}
 		commandFixture(t, node, protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{
-			Session: session.ID, ExpectedRevision: session.Revision, Message: protocol.ConversationInput{Text: "Manage the catalog"},
+			Session: session.ID, ExpectedRevision: session.Revision, Message: protocol.ConversationInput{Text: message},
 		}})
 		for {
 			var history protocol.ConversationHistory
@@ -254,6 +254,10 @@ func TestAgentManagementTools(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	turn := func(t *testing.T, mode protocol.WorkMode, permission protocol.Permission, decide func(protocol.ConversationApproval) string, plan func(int, map[string]string) [][3]string, roster ...protocol.RoleReference) (protocol.Session, []protocol.ConversationApproval, protocol.ConversationHistory) {
+		t.Helper()
+		return turnWithMessage(t, "Manage the catalog", mode, permission, decide, plan, roster...)
 	}
 	expect := func(t *testing.T, results map[string]string, expected map[string][]string) {
 		t.Helper()
@@ -645,6 +649,32 @@ func TestAgentManagementTools(t *testing.T) {
 		})
 	}
 
+	t.Run("a short question and plan do not create outputs", func(t *testing.T) {
+		tests := []struct {
+			message, rule string
+			mode          protocol.WorkMode
+		}{
+			{"What is a worktree?", "answer short questions", protocol.WorkModeCode},
+			{"Plan a cross-module refactor without making changes.", "Do not implement changes, write project files", protocol.WorkModePlan},
+		}
+		for _, tc := range tests {
+			session, approvals, _ := turnWithMessage(t, tc.message, tc.mode, protocol.PermissionAsk, func(protocol.ConversationApproval) string {
+				t.Error("read-only reply requested an approval")
+				return "deny"
+			}, func(int, map[string]string) [][3]string {
+				return nil
+			})
+			if len(script.prompts) != 1 || !strings.Contains(script.prompts[0], tc.rule) ||
+				!strings.Contains(script.prompts[0], tc.message) || !strings.Contains(script.prompts[0], "Create HTML only when the user requests or accepts it") {
+				t.Fatalf("turn prompt did not carry the expected planning and HTML policy for %q", tc.message)
+			}
+			listed := commandFixture(t, node, protocol.Command{Kind: "list_artifacts", Data: protocol.CommandListArtifactsPayload{Session: session.ID, Limit: 64}}).Data.(protocol.ArtifactPage)
+			if len(approvals) != 0 || len(listed.Items) != 0 {
+				t.Fatalf("reply for %q created approvals or artifacts: %+v %+v", tc.message, approvals, listed.Items)
+			}
+		}
+	})
+
 	// A written artifact is a conversation fact: a conversation opened later
 	// reads it in its snapshot, and an open one is told when the write commits.
 	t.Run("an artifact reaches its conversation", func(t *testing.T) {
@@ -659,7 +689,7 @@ func TestAgentManagementTools(t *testing.T) {
 				return nil
 			}
 		}
-		session, _, _ := turn(t, protocol.WorkModeCode, protocol.PermissionAsk, func(approval protocol.ConversationApproval) string {
+		session, _, _ := turnWithMessage(t, "Create a session HTML preview of the plan without implementing it.", protocol.WorkModePlan, protocol.PermissionAsk, func(approval protocol.ConversationApproval) string {
 			t.Errorf("an artifact write asked the user: %+v", approval)
 			return "deny"
 		}, write("First"))
@@ -681,7 +711,7 @@ func TestAgentManagementTools(t *testing.T) {
 		script.reset(write("Second"))
 		current := commandFixture(t, node, protocol.Command{Kind: "read_session", Data: protocol.CommandReadSessionPayload{Session: session.ID}}).Data.(protocol.Session)
 		commandFixture(t, node, protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{
-			Session: session.ID, ExpectedRevision: current.Revision, Message: protocol.ConversationInput{Text: "Write another"},
+			Session: session.ID, ExpectedRevision: current.Revision, Message: protocol.ConversationInput{Text: "Create another session HTML preview; do not implement it."},
 		}})
 		var written []protocol.ArtifactSummary
 		for finished := false; !finished; {
@@ -887,7 +917,7 @@ func TestAgentManagementTools(t *testing.T) {
 		// The tool belongs to the browser package, as every bound browser
 		// tool does: each call checks that its package is still enabled.
 		owner := plugins.PackageReference(commandFixture(t, node, protocol.Command{Kind: "read_plugin", Data: protocol.CommandReadPluginPayload{Name: "browser"}}).Data.(protocol.PluginInfo))
-		tool := node.browserTool(inv, owner, "capture", browserReadOperation, schema)
+		tool := node.browserTool(inv, owner, "capture", browserReadOperation, schema, nil)
 		if tool.Approval || !tool.ReadOnly {
 			t.Fatalf("capture tool is not a read: %+v", tool)
 		}
@@ -1122,5 +1152,132 @@ func TestWorkspaceRevisionsTrackPatchReceipts(t *testing.T) {
 	observed.update(records[:1])
 	if len(observed.paths) != 1 || observed.paths["a"] != "old" {
 		t.Fatalf("rewound history: %v", observed.paths)
+	}
+}
+
+func TestCatalogToolsAvailableInProjectlessBotSessions(t *testing.T) {
+	t.Parallel()
+	node, err := Start(t.Context(), filepath.Join(t.TempDir(), "profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = node.Stop(context.Background()) })
+
+	toolNames := func(inv *store.AgentInvocation) map[string]string {
+		tools, err := node.agentTools(inv)
+		if err != nil {
+			t.Fatalf("agentTools: %v", err)
+		}
+		out := make(map[string]string, len(tools))
+		for _, tool := range tools {
+			out[tool.Definition.Name] = tool.Definition.Description
+		}
+		return out
+	}
+
+	// Projectless / Bot session gets all 8 catalog CRUD tools (no session-level apply_agents/apply_team).
+	projectless := &store.AgentInvocation{
+		Caller:  node.ID(),
+		Session: protocol.Session{ID: protocol.NewSessionID()},
+	}
+	botTools := toolNames(projectless)
+	for _, want := range []string{"list_agents", "add_agent", "edit_agent", "delete_agent"} {
+		desc, ok := botTools[want]
+		if !ok {
+			t.Fatalf("projectless session missing %q: %v", want, botTools)
+		}
+		if !strings.Contains(desc, "Bot") {
+			t.Fatalf("%q description missing Bot keyword for tool_search: %q", want, desc)
+		}
+	}
+	for _, want := range []string{"list_teams", "add_team", "edit_team", "delete_team"} {
+		desc, ok := botTools[want]
+		if !ok {
+			t.Fatalf("projectless session missing %q: %v", want, botTools)
+		}
+		if !strings.Contains(desc, "group") {
+			t.Fatalf("%q description missing group keyword for tool_search: %q", want, desc)
+		}
+	}
+	for _, forbidden := range []string{"apply_agents", "apply_team"} {
+		if _, exists := botTools[forbidden]; exists {
+			t.Fatalf("projectless session unexpectedly exposed %q", forbidden)
+		}
+	}
+
+	// Project session gets all 10 catalog tools including apply_agents and apply_team.
+	projID := protocol.NewProjectID()
+	withProject := &store.AgentInvocation{
+		Caller:   node.ID(),
+		Session:  protocol.Session{ID: protocol.NewSessionID()},
+		Worktree: protocol.Worktree{Project: &projID},
+	}
+	projTools := toolNames(withProject)
+	for _, want := range []string{"list_agents", "add_agent", "edit_agent", "delete_agent", "apply_agents", "list_teams", "add_team", "edit_team", "delete_team", "apply_team"} {
+		if _, ok := projTools[want]; !ok {
+			t.Fatalf("project session missing %q", want)
+		}
+	}
+
+	// Restricted resource session without assistant gets no catalog tools.
+	restricted := &store.AgentInvocation{
+		Caller:  node.ID(),
+		Session: protocol.Session{ID: protocol.NewSessionID()},
+	}
+	restricted.Turn.Config.Resource = &protocol.ConnectionResource{}
+	restrictedTools := toolNames(restricted)
+	for _, forbidden := range []string{"list_agents", "add_agent", "edit_agent", "delete_agent", "list_teams", "add_team", "edit_team", "delete_team"} {
+		if _, exists := restrictedTools[forbidden]; exists {
+			t.Fatalf("restricted session unexpectedly exposed %q", forbidden)
+		}
+	}
+
+	// Execute add_agent -> edit_agent -> delete_agent end-to-end from the projectless invocation.
+	tools, err := node.agentTools(projectless)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTool := func(name, id, args string) map[string]any {
+		for i := range tools {
+			if tools[i].Definition.Name != name {
+				continue
+			}
+			req := canonical.ToolRequest{ID: id, Name: name, Arguments: json.RawMessage(args)}
+			if err := tools[i].Prepare(t.Context(), req); err != nil {
+				t.Fatalf("%s Prepare: %v", name, err)
+			}
+			res := tools[i].Execute(t.Context(), req)
+			if res.Failure != nil {
+				t.Fatalf("%s Execute: failure=%+v", name, res.Failure)
+			}
+			raw, err := json.Marshal(res.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded map[string]any
+			if json.Unmarshal(raw, &decoded) == nil {
+				return decoded
+			}
+			return nil
+		}
+		t.Fatalf("tool %q not found", name)
+		return nil
+	}
+
+	added := runTool("add_agent", "c1", `{"key":"helper-bot","name":"Helper Bot","instructions":"Help with daily tasks"}`)
+	agentID, _ := added["id"].(string)
+	rev1, _ := added["revision"].(string)
+	if agentID == "" || rev1 != "1" {
+		t.Fatalf("add_agent result = %+v", added)
+	}
+	edited := runTool("edit_agent", "c2", `{"id":"`+agentID+`","expected_revision":"`+rev1+`","name":"Helper Bot v2"}`)
+	rev2, _ := edited["revision"].(string)
+	if edited["name"] != "Helper Bot v2" || rev2 != "2" {
+		t.Fatalf("edit_agent result = %+v", edited)
+	}
+	runTool("delete_agent", "c3", `{"id":"`+agentID+`","expected_revision":"`+rev2+`"}`)
+	remaining := commandFixture(t, node, protocol.Command{Kind: "list_roles"}).Data.([]protocol.RoleProfile)
+	if slices.ContainsFunc(remaining, func(role protocol.RoleProfile) bool { return role.ID.String() == agentID }) {
+		t.Fatalf("delete_agent left %q in %+v", agentID, remaining)
 	}
 }

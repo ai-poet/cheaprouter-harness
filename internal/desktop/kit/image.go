@@ -28,15 +28,16 @@
 // Changes: a click calls OnOpen, and ImageGroup opens the caller's Viewer,
 // which the caller draws with ImageViewer once; Fill for a box the caller
 // sizes; Radius; the frame and the failed placeholder in the palette's muted
-// and border colors; a nil source loads as Kit's Skeleton;
+// and border colors; a nil source loads as Kit's Skeleton, still and muted
+// with QuietLoading;
 // internal/desktop/icons; Lobe's download hook is the viewer's Save.
 
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // ImageVariant is an Image's frame.
@@ -65,6 +66,12 @@ type ImageProps struct {
 	Radius  float32
 	// Loading shows a Skeleton in the box, as a nil source does.
 	Loading bool
+	// QuietLoading uses a stationary, muted placeholder for transient previews.
+	QuietLoading bool
+	// SourceInView resolves pixels for a sized tile only when it is in view.
+	SourceInView func() ui.ImageSource
+	// OpenWhileLoading keeps a known image actionable if its pixels are gone.
+	OpenWhileLoading bool
 	// Failed shows the placeholder picture, as when it could not load.
 	Failed bool
 	// Alt names the picture for assistive technology.
@@ -93,8 +100,13 @@ func Image(c *ui.Context, src ui.ImageSource, p ImageProps) ui.Element {
 	if radius == 0 {
 		radius = pal.RadiusLg
 	}
-	if (p.Loading || src == nil) && !p.Failed {
-		s := Skeleton(c, SkeletonProps{Width: w, Height: h, Radius: radius})
+	placeholder := SkeletonProps{Radius: radius, Secondary: p.QuietLoading}
+	if p.QuietLoading {
+		placeholder.Animation = SkeletonStatic
+	}
+	if p.SourceInView == nil && (p.Loading || src == nil) && !p.Failed {
+		placeholder.Width, placeholder.Height = w, h
+		s := Skeleton(c, placeholder)
 		if p.Fill {
 			s.Fill()
 		}
@@ -103,7 +115,7 @@ func Image(c *ui.Context, src ui.ImageSource, p ImageProps) ui.Element {
 		}
 		return s
 	}
-	open := p.OnOpen != nil && !p.Failed
+	open := p.OnOpen != nil && !p.Failed && (p.SourceInView == nil || p.OpenWhileLoading)
 	var root ui.Element
 	if open {
 		root = ui.ButtonBase(c).Column().Cursor(ui.CursorPointer).OnClick(p.OnOpen)
@@ -124,15 +136,33 @@ func Image(c *ui.Context, src ui.ImageSource, p ImageProps) ui.Element {
 	if !sized {
 		root.MaxWidthPercent(100)
 	}
-	switch p.Variant {
-	case ImageOutlined:
-		root.Border(1, pal.Border).Background(pal.Background)
-	case ImageBorderless:
-	default:
-		root.Border(1, pal.Border).Background(pal.Muted)
+	if p.SourceInView != nil && !p.Failed {
+		inView := root.InViewMargin()
+		wasInView := ui.Local(root, "kit-image-in-view", func() bool { return false })
+		if *wasInView != inView {
+			// List rows can build after the owner's frame cleanup. Give it
+			// one more frame to reconcile visible tiles with its pixel budget.
+			c.Invalidate()
+		}
+		*wasInView = inView
+		if inView {
+			src = p.SourceInView()
+		}
+	}
+	loading := (p.Loading || src == nil) && !p.Failed
+	if !loading || p.OpenWhileLoading {
+		switch p.Variant {
+		case ImageOutlined:
+			root.Border(1, pal.Border).Background(pal.Background)
+		case ImageBorderless:
+		default:
+			root.Border(1, pal.Border).Background(pal.Muted)
+		}
 	}
 	root.Children(func() {
-		if p.Failed {
+		if loading {
+			Skeleton(c, placeholder).Fill()
+		} else if p.Failed {
 			imageFallback(c, pal, w, h, sized)
 		} else {
 			img := ui.Image(c, src).Fit(ui.Cover)

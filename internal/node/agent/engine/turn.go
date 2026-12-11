@@ -5,8 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -246,7 +246,15 @@ func (r *Runtime) execute(x *execution) {
 		r.ctx.Err() == nil && x.suggestion.reply != "" {
 		candidate, user, storageUser := x.suggestion, x.inv.User, x.inv.StorageUser
 		input := clipSuggestionText(strings.TrimSpace(x.inv.Message.Text), suggestionUserBytes)
-		r.workers.Go(func() { r.suggestFollowUps(user, storageUser, run, candidate, input) })
+		r.workers.Go(func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					logging.Emit(slog.LevelError, slog.String("area", "agent"), slog.String("operation", "follow_up_suggestions"), slog.String("phase", logging.Failed),
+						slog.String("session", run.Session.String()), slog.String("turn", run.Turn.String()), slog.String("exception", fmt.Sprintf("panic: %v", rec)))
+				}
+			}()
+			r.suggestFollowUps(user, storageUser, run, candidate, input)
+		})
 	}
 	// Packages observe every ended main task turn, whatever its status, once
 	// its end is stored and published. A stopping Node calls none.
@@ -315,6 +323,12 @@ func inputRecord(turn protocol.TurnID, input protocol.ConversationInput, nowCloc
 	}
 	index := uint64(len(blocks))
 	blocks = append(blocks, canonical.Text(index, input.Text))
+	var contextPart *uint64
+	if ctxText := strings.TrimSpace(input.Context); ctxText != "" {
+		cp := uint64(len(blocks))
+		contextPart = &cp
+		blocks = append(blocks, canonical.Text(cp, ctxText))
+	}
 	for _, id := range input.Attachments {
 		mime := ""
 		blocks = append(blocks, canonical.Block{Index: uint64(len(blocks)), Kind: "file", Data: &canonical.FileContent{File: canonical.FileRef{URI: attachmentPrefix + id.String(), Mime: &mime}}})
@@ -322,7 +336,7 @@ func inputRecord(turn protocol.TurnID, input protocol.ConversationInput, nowCloc
 	record := canonical.NewRecord(turn, "message", canonical.NewMessage(canonical.User, blocks...), nowClock.clock.Now())
 	record.Provenance.Author = "user"
 	source := canonical.InputUser
-	record.Metadata.Input = &canonical.Input{Turn: &turn, Source: &source, TextPart: &index, References: input.References}
+	record.Metadata.Input = &canonical.Input{Turn: &turn, Source: &source, TextPart: &index, ContextPart: contextPart, References: input.References}
 	return record
 }
 
@@ -339,6 +353,13 @@ func (r *Runtime) turn(x *execution) error {
 	if inv.AuthorizationFailure != nil {
 		return inv.AuthorizationFailure
 	}
+	if origin := inv.Run.TurnOrigin; origin != nil && origin.TaskPermission != "" {
+		if err := r.db.Read(x.ctx, func(db *sql.Conn) error {
+			return store.CheckTaskTurnPermission(x.ctx, db, inv)
+		}); err != nil {
+			return err
+		}
+	}
 	if inv.Provider == nil {
 		return &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "captured model provider is unavailable"}
 	}
@@ -350,6 +371,7 @@ func (r *Runtime) turn(x *execution) error {
 	if err != nil {
 		return err
 	}
+	x.contextLimit = model.ContextLimit(binding)
 	x.sessionRoute = model.RouteOf(languageModel, inv.Session.ID).Session
 	if err = r.captureTools(x); err != nil {
 		return err
@@ -409,7 +431,7 @@ func (r *Runtime) turn(x *execution) error {
 			return err
 		}
 	}
-	guides, err := prompt.CaptureGuides(x.ctx, inv.Worktree.Path, nil)
+	guides, err := prompt.CaptureGuides(x.ctx, inv.Worktree.Path, nil, state.Context.Guides)
 	if err != nil {
 		return err
 	}
@@ -423,13 +445,7 @@ func (r *Runtime) turn(x *execution) error {
 		initial = append(initial, record)
 	}
 	if inv.Run.Kind != protocol.ConversationRunKindCompaction {
-		current := canonical.Context{Policy: &policy, Personal: &personal, Guides: maps.Clone(state.Context.Guides)}
-		if current.Guides == nil {
-			current.Guides = map[string]canonical.Guide{}
-		}
-		for key, guide := range guides {
-			current.Guides[key] = guide
-		}
+		current := canonical.Context{Policy: &policy, Personal: &personal, Guides: guides}
 		if err := validateInstructionContext(binding, current, inv.Session.Delegation != nil); err != nil {
 			return err
 		}
@@ -691,6 +707,17 @@ func (r *Runtime) save(ctx context.Context, session protocol.SessionID, records 
 
 func (r *Runtime) guidance(x *execution) (bool, error) {
 	ctx := x.ctx
+	var has bool
+	if err := r.db.Read(ctx, func(db *sql.Conn) error {
+		var err error
+		has, err = store.HasPendingGuidance(ctx, db, x.inv.Run.Turn)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	if !has {
+		return false, nil
+	}
 	unlock := r.LockPublication()
 	defer unlock()
 	var entries []protocol.ConversationEntry
@@ -753,14 +780,15 @@ func pending(records []canonical.Record) []canonical.ToolRequest {
 // was possible. A reused call ID begins a new observation after its response.
 func pendingCalls(records []canonical.Record, admitted map[string]bool) []canonical.ToolRequest {
 	start := 0
-	for i := range records {
+	for i := len(records) - 1; i >= 0; i-- {
 		if background := records[i].Background(); background != nil && background.Initial {
 			start = i
-			continue
+			break
 		}
 		input := records[i].Metadata.Input
 		if m := records[i].Message(); m != nil && m.Role == canonical.User && (records[i].Provenance.Author == "user" || input != nil && input.Source != nil && *input.Source == canonical.InputNotice) {
 			start = i
+			break
 		}
 	}
 	var requests []*canonical.ToolRequest

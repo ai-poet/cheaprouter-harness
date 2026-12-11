@@ -8,8 +8,8 @@ import (
 	"path"
 	"sort"
 
-	"github.com/egoist/mygo/ui"
 	sailry "github.com/ai-poet/cheaprouter-harness"
+	"github.com/egoist/mygo/ui"
 )
 
 // BuiltinID is the built-in default theme's identifier.
@@ -243,6 +243,11 @@ func (d *Decoration) Bitmap() *ui.Bitmap {
 		return nil
 	}
 	return d.pic.bitmap
+}
+
+// PreviewBitmap returns the bitmap used in the Appearance gallery.
+func (d *Decoration) PreviewBitmap() *ui.Bitmap {
+	return d.Bitmap()
 }
 
 // Kind is an effect's motion.

@@ -2,62 +2,64 @@ package theme
 
 import "github.com/egoist/mygo/ui"
 
-// neutral is the built-in default theme's Kit colors, by the keys of
-// theme.json's theme.colors. A package overlays them key by key, so what it
-// leaves out keeps these values.
+// neutral is the built-in default theme's Kit colors, mapped directly from
+// Lobe MyGo (@lobehub/ui 6.15.2) light and dark tokens. A package overlays
+// them key by key, so what it leaves out keeps these values.
 func neutral(dark bool) map[string]string {
-	base, fg, mfg := "#ffffff", "#000000e0", "#00000099"
-	// Secondary text steps further from the foreground than the other
-	// muted inks (ring, slider, scrollbar), so a description reads below
-	// its title.
-	muted := "#0000008c"
-	// Light fills step up from the page: the composer's inset fill reads as
-	// a box, the selected row is stronger than the hovered one, and a border
-	// (input edges, dashed empty states) shows on white.
-	surface, inset, hover, active, border := "#00000008", "#00000012", "#0000000d", "#00000014", "#0000001a"
-	box, button := "#00000000", "#00000000" // light group boxes and buttons are clear
+	base, titleBar, fg, mfg, muted := "#ffffff", "#f8f8f8", "#1f1f1f", "#8a8a8a", "#666666"
+	surface, inset, hover, active, border := "#00000008", "#00000010", "#00000016", "#0000001f", "#e6e6e6"
+	titleBarBorder := "#e0e0e0"
+	box, button, sliderThumb := "#f5f5f5", "#00000000", "#ffffff"
 	m := map[string]string{
-		"sidebar.background":               "#fafafa",
+		"sidebar.background":               "#f8f8f8",
 		"border":                           border,
-		"sidebar.border":                   "#00000014",
-		"popover.background":               base,
-		"primary.background":               "#2563eb", // blue-600
-		"primary.hover.background":         "#3b82f6", // blue-500
-		"primary.active.background":        "#1d4ed8", // blue-700
-		"button.primary.hover.background":  "#000000f0",
-		"button.primary.active.background": "#000000ff",
-		"selection.background":             "#00000018",
+		"sidebar.border":                   "#e0e0e0",
+		"popover.background":               "#ffffff",
+		"primary.background":               "#0559ff",
+		"primary.hover.background":         "#044ee0",
+		"primary.active.background":        "#0343c2",
+		"primary.foreground":               "#ffffff",
+		"button.primary.background":        "#000000",
+		"button.primary.hover.background":  "#000000bf",
+		"button.primary.active.background": "#000000f2",
+		"button.primary.foreground":        "#ffffff",
+		"link":                             "#0060cc",
+		"selection.background":             "#0000001f",
 		"tab.active.background":            "#ffffff",
-		"tab.active.foreground":            "#181818",
+		"tab.active.foreground":            "#1f1f1f",
 	}
 	if dark {
-		base, fg, mfg, muted = "#181818", "#ffffffd9", "#ffffff99", "#ffffff8c"
-		surface, inset, hover, active, border = "#ffffff0a", "#ffffff12", "#ffffff0f", "#ffffff1f", "#ffffff10"
-		box, button = surface, surface
+		base, titleBar, fg, mfg, muted = "#161616", "#080808", "#d9d9d9", "#6b6b6b", "#8f8f8f"
+		surface, inset, hover, active, border = "#ffffff05", "#ffffff0f", "#ffffff12", "#ffffff1c", "#262626"
+		titleBarBorder = border
+		box, button, sliderThumb = "#ffffff0f", surface, fg
 		m = map[string]string{
-			"sidebar.background":               "#1d1d1d",
-			"border":                           "#ffffff0c",
-			"sidebar.border":                   "#ffffff14",
-			"popover.background":               "#242424",
-			"primary.background":               "#60a5fa", // blue-400
-			"primary.hover.background":         "#93c5fd", // blue-300
-			"primary.active.background":        "#3b82f6", // blue-500
-			"button.primary.hover.background":  "#fffffff0",
-			"button.primary.active.background": "#ffffffff",
-			"selection.background":             "#ffffff4d",
-			"tab.active.background":            "#454545",
-			"tab.active.foreground":            "#ffffff",
+			"sidebar.background":               "#161616",
+			"border":                           border,
+			"sidebar.border":                   border,
+			"popover.background":               "#1e1e1e",
+			"primary.background":               "#82c1f1",
+			"primary.hover.background":         "#9cd0f5",
+			"primary.active.background":        "#6bb2e8",
+			"primary.foreground":               "#111111",
+			"button.primary.background":        "#d4d4d4",
+			"button.primary.hover.background":  "#e0e0e0",
+			"button.primary.active.background": "#c4c4c4",
+			"button.primary.foreground":        "#111111",
+			"link":                             "#4cb3ff",
+			"selection.background":             "#ffffff29",
+			"tab.active.background":            "#2d2d2d",
+			"tab.active.foreground":            fg,
 		}
 	}
 	for k, v := range map[string]string{
-		"background": base, "title_bar.background": base,
+		"background": base, "title_bar.background": titleBar,
 		"foreground": fg, "accent.foreground": fg, "group_box.foreground": fg,
 		"group_box.title.foreground": fg, "popover.foreground": fg, "secondary.foreground": fg,
 		"button.secondary.foreground": fg, "sidebar.foreground": fg,
 		"sidebar.accent.foreground": fg, "caret": fg,
-		"button.primary.background": fg, "progress.bar.background": fg,
-		"primary.foreground": base, "button.primary.foreground": base,
-		"muted.foreground": muted, "ring": mfg, "slider.background": mfg,
+		"progress.bar.background": fg,
+		"muted.foreground":        muted, "ring": mfg, "slider.background": mfg,
 		"scrollbar.thumb.hover.background": mfg,
 		"group_box.background":             box, "button.background": button, "button.secondary.background": button,
 		"list.background": surface, "table.background": surface,
@@ -68,9 +70,9 @@ func neutral(dark bool) map[string]string {
 		"button.secondary.hover.background":  hover,
 		"secondary.active.background":        active,
 		"button.secondary.active.background": active,
-		"input.border":                       border, "title_bar.border": border,
+		"input.border":                       border, "title_bar.border": titleBarBorder,
 		"tab.background":          "#00000000",
-		"slider.thumb.background": "#ffffff",
+		"slider.thumb.background": sliderThumb,
 	} {
 		m[k] = v
 	}
@@ -85,23 +87,13 @@ var fallbacks = [][2]string{
 	{"switch.thumb.background", "background"},
 }
 
-// status colors are Kit's own, not package keys: Tailwind's blue, red,
-// green and amber 500.
-var (
-	info    = ui.Hex("#3b82f6")
-	danger  = ui.Hex("#ef4444")
-	success = ui.Hex("#22c55e")
-	warning = ui.Hex("#f59e0b")
-	white   = ui.Hex("#ffffff")
-	tooltip = ui.Hex("#3a3a3a") // the built-in dark theme's tooltips
-)
+var white = ui.Hex("#ffffff")
 
-// base are Kit's base colors (default-theme.json): Tailwind 600 in light,
-// 400 in dark, magenta being purple. Orange marks the selected theme
-// (500 dark, 600 light).
+// base are the five accent colors from Lobe MyGo's light and dark token sets:
+// Blue, Green, Gold/Yellow, Magenta, and Orange.
 var base = map[bool][5]ui.Color{
-	false: {ui.Hex("#2563eb"), ui.Hex("#16a34a"), ui.Hex("#ca8a04"), ui.Hex("#9333ea"), ui.Hex("#ea580c")},
-	true:  {ui.Hex("#60a5fa"), ui.Hex("#4ade80"), ui.Hex("#facc15"), ui.Hex("#c084fc"), ui.Hex("#f97316")},
+	false: {lightTokens.Blue, lightTokens.Green, lightTokens.Gold, lightTokens.Magenta, lightTokens.Orange},
+	true:  {darkTokens.Blue, darkTokens.Green, darkTokens.Yellow, darkTokens.Magenta, darkTokens.Orange},
 }
 
 // charts are the built-in theme's categorical chart colors, chart.1 to
