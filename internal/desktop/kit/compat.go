@@ -134,6 +134,12 @@ func SliderRow(c *ui.Context, key any, title, description string, value *float64
 	return changed
 }
 
+// RoleIdenticon is a subagent's mark: its role's avatar when the role has
+// one, else its generated Bauhaus mark, muted when not running.
+func RoleIdenticon(c *ui.Context, id, avatar string, running bool, size float32) ui.Element {
+	return ChildAvatarState(c, id, avatar, size, running)
+}
+
 // ButtonRow is a setting acted on with a button: Secondary, or Danger for what removes something.
 func ButtonRow(c *ui.Context, key any, title, description, action string, danger bool, onClick func()) {
 	Row(c, key, title, description, func() {
