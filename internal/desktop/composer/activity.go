@@ -1,6 +1,7 @@
 package composer
 
 import (
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -39,10 +40,21 @@ type Activity struct {
 	Unsynced bool
 }
 
+// RecentChanges is how many changed files the Git badge lists.
+const RecentChanges = 10
+
+// ChangedFile is a file of the worktree's Git status.
+type ChangedFile struct {
+	Path           string
+	Status         string // M, A, D
+	Added, Removed int
+}
+
 // Changes are the worktree's Git totals and the file changed most recently.
 type Changes struct {
 	Added, Removed, Files int
 	LatestPath            string
+	Recent                []ChangedFile // newest first, at most RecentChanges
 }
 
 // ActivityCallbacks adds labels for host-owned worktree identities.
@@ -133,9 +145,9 @@ type Command struct {
 
 // activity is the State's part for the strip: which popovers are open.
 type activity struct {
-	progress, commands, children bool
-	badges                       map[string]*bool
-	command                      string // the command row open
+	changes, progress, commands, children bool
+	badges                                map[string]*bool
+	command                               string // the command row open
 }
 
 // activity builds the strip: min_h_7, px_4, gap_2.
@@ -143,7 +155,9 @@ func (s *State) activity(c *ui.Context, ctx *Context, actions Actions) {
 	a := ctx.Activity
 	ui.Row(c.Key("activity")).FillWidth().MinHeight(28).PaddingX(16).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		if a.Changes != nil {
-			gitChanges(c, *a.Changes, actions)
+			s.gitChanges(c, *a.Changes, actions)
+		} else {
+			s.act.changes = false
 		}
 		for _, b := range a.Badges {
 			s.badge(c, b, actions)
@@ -166,19 +180,54 @@ func (s *State) activity(c *ui.Context, ctx *Context, actions Actions) {
 	})
 }
 
-// gitChanges is the worktree's +added −removed; clicking or pressing Enter/Space
-// opens the right Git diff panel directly on the current changed file.
-func gitChanges(c *ui.Context, ch Changes, actions Actions) {
+// gitChanges is the worktree's +added −removed; when Recent files are listed,
+// it opens a popover of the changed files, otherwise clicking opens the Git
+// diff panel directly on LatestPath.
+func (s *State) gitChanges(c *ui.Context, ch Changes, actions Actions) {
 	p := theme.Of(c)
 	name := "Git +" + strconv.Itoa(ch.Added) + " -" + strconv.Itoa(ch.Removed)
-	b := chipLook(c, ui.ButtonBase(c.Key("git-changes")).Label(name), false, func() {
+	if len(ch.Recent) == 0 {
+		s.act.changes = false
+		b := chipLook(c, ui.ButtonBase(c.Key("git-changes")).Label(name), false, func() {
+			ui.Icon(c, icons.Network).FontSize(14)
+			ui.Row(c).Gap(8).Children(func() {
+				chipText(c, "+"+strconv.Itoa(ch.Added)).TextColor(p.Success)
+				chipText(c, "-"+strconv.Itoa(ch.Removed)).TextColor(p.Danger)
+			})
+		}).OnClick(func() { actions.OpenChange(ch.LatestPath) })
+		kit.Tooltip(c, b, i18n.T(c, "git_view_diff")+" · "+i18n.T(c, "directory_count_files", "count", ch.Files))
+		return
+	}
+	b := chip(c.Key("git-changes"), name, s.act.changes, func() {
 		ui.Icon(c, icons.Network).FontSize(14)
 		ui.Row(c).Gap(8).Children(func() {
 			chipText(c, "+"+strconv.Itoa(ch.Added)).TextColor(p.Success)
 			chipText(c, "-"+strconv.Itoa(ch.Removed)).TextColor(p.Danger)
 		})
-	}).OnClick(func() { actions.OpenChange(ch.LatestPath) })
-	kit.Tooltip(c, b, i18n.T(c, "git_view_diff")+" · "+i18n.T(c, "directory_count_files", "count", ch.Files))
+	}).HasPopup(ui.PopupDialog).OnClick(func() { s.act.changes = !s.act.changes })
+	placeStart(kit.Popover(c, b, &s.act.changes, func() {
+		ui.Row(c.Key("totals")).Gap(8).Padding(6, 4, 8, 4).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, i18n.T(c, "directory_count_files", "count", ch.Files)).FontSize(kit.RowFont).SingleLine().TextColor(p.MutedForeground)
+			ui.Spacer(c)
+			ui.Textf(c, "+%d", ch.Added).FontSize(kit.RowFont).SingleLine().TextColor(p.Success)
+			ui.Textf(c, "-%d", ch.Removed).FontSize(kit.RowFont).SingleLine().TextColor(p.Danger)
+		})
+		for _, f := range ch.Recent {
+			dir, base := path.Split(f.Path)
+			kit.GhostLook(c, ui.ButtonBase(c.Key(f.Path)).Label(f.Path), false).FillWidth().Height(32).PaddingX(4).Gap(8).Children(func() {
+				ui.Icon(c, icons.File).FontSize(14).TextColor(p.MutedForeground)
+				ui.Row(c).Grow(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, base).FontSize(kit.RowFont).SingleLine().Shrink(0).MaxWidth(200).TextColor(p.Foreground)
+					ui.Text(c, strings.TrimSuffix(dir, "/")).FontSize(kit.CaptionFont).SingleLine().Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
+				})
+				ui.Textf(c, "+%d", f.Added).FontSize(kit.CaptionFont).SingleLine().TextColor(p.Success)
+				ui.Textf(c, "-%d", f.Removed).FontSize(kit.CaptionFont).SingleLine().TextColor(p.Danger)
+			}).OnClick(func() {
+				s.act.changes = false
+				actions.OpenChange(f.Path)
+			})
+		}
+	}), b, 384, 8, 0)
 }
 
 // tone is a segment's color.

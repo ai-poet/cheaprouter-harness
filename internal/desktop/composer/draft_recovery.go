@@ -38,6 +38,47 @@ func (s *State) KeepFailedDraft(m Message, restoreNow bool) {
 	s.recovery.drafts = append(s.recovery.drafts, d)
 }
 
+// Idle reports whether the composer holds no user draft, attachments,
+// recovery entries, active run or open popovers.
+func (s *State) Idle() bool {
+	if s == nil {
+		return true
+	}
+	for _, open := range s.act.badges {
+		if *open {
+			return false
+		}
+	}
+	return !s.in.approvals && !s.in.question && !s.in.receipts && s.in.asked == "" &&
+		!s.act.changes && !s.act.progress && !s.act.commands && !s.act.children &&
+		!s.pluginEdit.composing && s.pluginEdit.pending == nil &&
+		s.Draft == "" && len(s.Attachments) == 0 && len(s.References) == 0 &&
+		!s.Running &&
+		len(s.recovery.drafts) == 0 && len(s.recovery.outgoing) == 0 && s.recovery.pending == nil &&
+		len(s.later) == 0 && !s.picker && !s.settings && !s.projectPicker &&
+		!s.queueOpen && s.queue.editing == "" && s.queue.text == "" && !s.queue.saving && !s.queue.loading &&
+		len(s.view.Images) == 0
+}
+
+// ClearLiveCallbacks drops closures and surface callbacks held for the
+// controller before a retained composer leaves view.
+func (s *State) ClearLiveCallbacks() {
+	if s == nil {
+		return
+	}
+	s.pluginControls = nil
+	s.pluginCommand = nil
+	s.statusCallbacks = nil
+	s.ActivityCallbacks = nil
+	s.Metrics = nil
+	s.Indicator = nil
+	s.SelectTeam = nil
+	s.attachmentCallbacks = nil
+	s.referenceChildren = nil
+	s.referencePickerOpen = nil
+	s.view.close()
+}
+
 // HoldOutgoingAttachments keeps the staged files valid even if a newer draft
 // removes one of their cards or reference chips while admission is pending.
 func (s *State) HoldOutgoingAttachments(files []*Attachment, pending func() bool) {
@@ -45,6 +86,19 @@ func (s *State) HoldOutgoingAttachments(files []*Attachment, pending func() bool
 		pending = nil
 	}
 	s.recovery.outgoing, s.recovery.pending = slices.Clone(files), pending
+}
+
+func (s *State) ReleaseCommittedAttachment(a *Attachment) {
+	if slices.Contains(s.view.Images, a) {
+		s.view.close()
+	}
+	r := &s.recovery
+	if i := slices.Index(r.outgoing, a); i >= 0 {
+		r.outgoing = slices.Delete(r.outgoing, i, i+1)
+		if len(r.outgoing) == 0 {
+			r.outgoing, r.pending = nil, nil
+		}
+	}
 }
 
 func (s *State) holdsDraftAttachment(a *Attachment) bool {
@@ -86,9 +140,9 @@ func (s *State) draftRecovery(c *ui.Context, ctx *Context) {
 			for i, d := range r.drafts {
 				ui.Column(c.Key(i)).Gap(4).Children(func() {
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, d.text).FontSize(14).Grow(1).MinWidth(0).MaxLines(3).Selectable()
+						ui.Text(c, d.text).FontSize(kit.RowFont).Grow(1).MinWidth(0).MaxLines(3).Selectable()
 						blocked := func() bool {
-							return ctx.Readonly || !s.draftEmpty() || !d.onHost(s.Host)
+							return ctx.Readonly || s.attachmentsLocked() || !s.draftEmpty() || !d.onHost(s.Host)
 						}
 						hint := ""
 						if !s.draftEmpty() {

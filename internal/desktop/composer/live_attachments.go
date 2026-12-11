@@ -20,6 +20,10 @@ type AttachmentCallbacks struct {
 	Pick   func()
 	Remove func(*Attachment)
 	Image  func(kit.ImageAction, *Attachment)
+	// ViewerImage resolves the current gallery item while its viewer is open.
+	ViewerImage func(*Attachment) ui.ImageSource
+	// Locked holds attachment changes while the first message is admitted.
+	Locked func() bool
 }
 
 func (s *State) SetAttachmentCallbacks(callbacks *AttachmentCallbacks) {
@@ -38,8 +42,15 @@ func (s *State) openFiles(c *ui.Context, ctx *Context) {
 // canPickFiles reports whether files can be chosen: not in a read-only
 // conversation, and only where the window offers its picker.
 func (s *State) canPickFiles(ctx *Context) bool {
-	return !ctx.Readonly && s.attachmentCallbacks != nil && s.attachmentCallbacks.Pick != nil
+	return !ctx.Readonly && !s.attachmentsLocked() && s.attachmentCallbacks != nil && s.attachmentCallbacks.Pick != nil
 }
+
+func (s *State) attachmentsLocked() bool {
+	return s.attachmentCallbacks != nil && s.attachmentCallbacks.Locked != nil && s.attachmentCallbacks.Locked()
+}
+
+// AttachmentEditsLocked reports the composer lock to callers staging a batch.
+func (s *State) AttachmentEditsLocked() bool { return s.attachmentsLocked() }
 
 // SetReferenceChildren keeps an open page tied to its current shared listing.
 func (s *State) SetReferenceChildren(children func(Reference) ([]Reference, bool)) {
@@ -54,11 +65,27 @@ func (s *State) AttachPaths(c *ui.Context, paths []string, actions Actions) {
 	s.attachPaths(c, paths, actions)
 }
 
+func (s *State) AttachPicked(c *ui.Context, list []*Attachment, actions Actions) {
+	s.add(c, list, actions)
+}
+
+func (s *State) DetachAttachment(a *Attachment) {
+	if i := slices.Index(s.Attachments, a); i >= 0 {
+		s.Attachments = slices.Delete(s.Attachments, i, i+1)
+		if slices.Contains(s.view.Images, a) {
+			s.view.close()
+		}
+	}
+}
+
 // AttachElement adds the attachments of an element picked in the browser,
 // its picture and its page context, behind one chip named label at the end
 // of the draft: all of them or, over the limit, none. They have no cards
 // (Attachment.Chip) and leave when the chip is deleted (dropChipped).
 func (s *State) AttachElement(c *ui.Context, id, label string, list []*Attachment, actions Actions) bool {
+	if s.attachmentsLocked() {
+		return false
+	}
 	if len(s.Attachments)+len(list) > MaxAttachments {
 		kit.Toast(c, kit.Failed, i18n.T(c, "chat_attachment_limit"))
 		return false

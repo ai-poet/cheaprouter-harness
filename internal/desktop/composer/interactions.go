@@ -257,23 +257,96 @@ func capsule(c *ui.Context, label string, open bool) ui.Element {
 	}).HasPopup(ui.PopupDialog)
 }
 
+// toned recolors a chip of a request the run waits on in tone (Info for a
+// question, Warning for approvals), so it stands apart from the strip's
+// muted chips: a light wash of it behind, deepening a step on hover and
+// again while pressed or open, a thin border of it, and the tone moved
+// toward the foreground for its icon and text (which inherit the chip's),
+// so they stay readable on light and dark themes alike.
+func toned(c *ui.Context, b ui.Element, open bool, tone ui.Color) ui.Element {
+	p := theme.Of(c)
+	wash, ink := float32(0.08), float32(0.45)
+	if p.Dark {
+		wash, ink = 0.12, 0.2
+	}
+	switch {
+	case b.Pressed() || open:
+		wash *= 2.5
+	case b.Hovered():
+		wash *= 1.75
+	}
+	b = kit.Frost(c, b, tone.Alpha(wash).Over(composerFill(p)), kit.SurfaceTint)
+	return b.Border(1, tone.Alpha(0.4)).TextColor(tone.Mix(p.Foreground, ink))
+}
+
 // chip is a small round outlined button, muted, named label, holding
 // children; the strip's capsules are all chips.
 func chip(c *ui.Context, label string, open bool, children func()) ui.Element {
 	return chipLook(c, ui.ButtonBase(c).Label(label), open, children).Expanded(open)
 }
 
-// chipLook gives b, a ghost button or a menu's trigger, a chip's look.
+// chipLook gives b, a ghost button or a menu's trigger, a chip's look: the
+// composer surface's material (composerFill frosted at SurfaceTint), so the
+// capsules above the input read as part of it, with Kit's ghost hover and
+// press tones over that fill.
 func chipLook(c *ui.Context, b ui.Element, open bool, children func()) ui.Element {
 	p := theme.Of(c)
-	return kit.GhostLook(c, b, open).Height(28).PaddingX(12).Gap(6).Radius(14).Border(1, p.Border).
-		TextColor(p.MutedForeground).Shrink(0).Children(children)
+	fill := composerFill(p)
+	switch {
+	case b.Pressed() || open:
+		fill = p.Active.Over(fill)
+	case b.Hovered():
+		fill = p.Hover.Over(fill)
+	}
+	// A faint outline: the fill already sets a chip apart from the page.
+	b = kit.GhostLook(c, b, open).Height(28).PaddingX(12).Gap(6).Radius(14).Border(1, p.Border.Alpha(0.55)).
+		TextColor(p.MutedForeground).Shrink(0)
+	return kit.Frost(c, b, fill, kit.SurfaceTint).Children(children)
 }
 
-// chipText is a chip's text, 14 DIPs on one line, level with the chip's
+// ChipLook gives b the look of the strip's capsules, for a host's own
+// capsules over the composer (a conversation's follow-up prompts).
+func ChipLook(c *ui.Context, b ui.Element, children func()) ui.Element {
+	return chipLook(c, b, false, children)
+}
+
+// Capsule is one of a host's capsules over the composer: its text, what
+// leads it (an icon, a muted hash), and what a click does.
+type Capsule struct {
+	Label   string
+	Lead    func(c *ui.Context)
+	OnClick func()
+}
+
+// CapsuleStrip lays a host's capsules over the composer on one line, inset
+// 16 to the input's text: wider than the composer, it scrolls sideways
+// without a bar, and fades out at an edge with more past it.
+func CapsuleStrip(c *ui.Context, capsules []Capsule) ui.Element {
+	row := ui.ScrollHorizontal(c.Key("capsules")).FillWidth().MinWidth(0).PaddingX(16).Gap(8).Scrollbars(false)
+	scroll := ui.Local(row, "scroll", func() *ui.ScrollState { return &ui.ScrollState{} })
+	row.TrackScroll(*scroll)
+	kit.ScrollFadeMask(row, (*scroll).X, (*scroll).MaxX, 90, 0.06)
+	row.Children(func() {
+		for i, capsule := range capsules {
+			b := ui.ButtonBase(c.Key(i)).Label(capsule.Label).Cursor(ui.CursorPointer).OnClick(capsule.OnClick)
+			chipLook(c, b, false, func() {
+				if capsule.Lead != nil {
+					capsule.Lead(c)
+				}
+				chipText(c, capsule.Label)
+			})
+		}
+	})
+	return row
+}
+
+// ChipText draws a capsule's label text, level with its icon.
+func ChipText(c *ui.Context, text string) ui.Element { return chipText(c, text) }
+
+// chipText is a chip's text, RowFont on one line, level with the chip's
 // icon (kit.Level).
 func chipText(c *ui.Context, text string) ui.Element {
-	return kit.Level(c, ui.Text(c, text).FontSize(14).SingleLine(), 14, text)
+	return kit.Level(c, ui.Text(c, text).FontSize(kit.RowFont).SingleLine(), kit.RowFont, text)
 }
 
 // place puts a capsule's popover (MyGo's, as it is) anchored at its bottom
@@ -370,6 +443,9 @@ func (s *State) approvals(c *ui.Context, list []Approval, actions Actions) {
 		label = i18n.T(c, "approval_live_count", "count", pending)
 	}
 	trigger := capsule(c.Key("approvals"), label, s.in.approvals).OnClick(func() { s.in.approvals = !s.in.approvals })
+	if pending > 0 {
+		trigger = toned(c, trigger, s.in.approvals, p.Warning)
+	}
 	s.in.at = min(max(s.in.at, 0), len(list)-1)
 	place(c, kit.Popover(c, trigger, &s.in.approvals, func() {
 		if len(list) > 1 {
@@ -541,7 +617,7 @@ func (s *State) ask(c *ui.Context, q *Ask, actions Actions) {
 		}
 	}
 	label := i18n.T(c, "question_reply")
-	trigger := capsule(c.Key("question"), label, in.question).OnClick(func() {
+	trigger := toned(c, capsule(c.Key("question"), label, in.question), in.question, p.Info).OnClick(func() {
 		in.question = !in.question
 		in.focusChoice = in.question
 	})
