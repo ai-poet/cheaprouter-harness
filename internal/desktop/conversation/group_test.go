@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,13 +23,12 @@ func named(name string, n int) []Call {
 	return out
 }
 
-// TestGrouping groups the pure grouping and summary rules; each case keeps its own fixture.
+// TestGrouping groups the pure grouping and row rules; each case keeps its own fixture.
 func TestGrouping(t *testing.T) {
 	t.Run("Compact", testCompact)
-	t.Run("RunsAndSequence", testRunsAndSequence)
-	t.Run("Summary", testSummary)
+	t.Run("RowColor", testRowColor)
 	t.Run("AnswerFrom", testAnswerFrom)
-	t.Run("PreviewLines", testPreviewLines)
+	t.Run("LastLines", testLastLines)
 	t.Run("Elapsed", testElapsed)
 	t.Run("Disclosures", testDisclosures)
 	t.Run("TextSize", testTextSize)
@@ -127,12 +127,11 @@ func testTextSize(t *testing.T) {
 	outline := map[float32]float64{} // the first row's icon, top to bottom
 	for _, size := range []float32{12, 14, 18} {
 		s := New()
-		turns := []Turn{{ID: "turn", User: user, Reply: Reply{Status: Running, Blocks: []Block{
+		// Waiting on a child keeps the phase row below earlier output.
+		turns := []Turn{{ID: "turn", User: user, Reply: Reply{Status: Running, Phase: WaitingChildren, Waiting: 1, Blocks: []Block{
 			{Kind: ToolsBlock, Calls: []Call{{ID: "a", Name: "shell", Label: first, Icon: "circle-check", Detail: "MAKE TEST", Code: true, Output: &Output{Text: "ok"}}}},
 			{Kind: TextBlock, Text: between},
 			{Kind: ToolsBlock, Calls: []Call{{ID: "b", Name: "read", Label: second, Icon: "file-text", Output: &Output{Text: "ok"}}}},
-			// The phase row shows once content follows the calls (showPhase).
-			{Kind: TextBlock, Text: "After"},
 		}}}}
 		var userWidth, labelWidth float32
 		tt := ui.NewTester(func(c *ui.Context) {
@@ -282,6 +281,14 @@ func testCompact(t *testing.T) {
 			t.Fatal("citation rendering changed canonical copy or answer grouping", blocks)
 		}
 	})
+	t.Run("unmatched citations leave the original blocks in place", func(t *testing.T) {
+		blocks := []Block{{Kind: TextBlock, Text: "First"}, {Kind: ToolsBlock}, {Kind: TextBlock, Text: "Last"}}
+		for _, citations := range [][]Citation{nil, {{URI: "unused", End: -100}}} {
+			if got := cited(blocks, citations); &got[0] != &blocks[0] {
+				t.Error("copied blocks without inserting a citation")
+			}
+		}
+	})
 	read, grep := named("read", 2), named("grep", 1)
 	ask := Call{ID: "ask", Name: "ask_user", Terminal: true}
 	got := Compact([]Block{
@@ -306,45 +313,59 @@ func testCompact(t *testing.T) {
 	if len(got[0].Calls) != 3 || len(got[1].Calls) != 1 || len(got[4].Children) != 2 {
 		t.Errorf("not joined: %d calls, %d terminal, %d children", len(got[0].Calls), len(got[1].Calls), len(got[4].Children))
 	}
+	// The progress card keeps its place without splitting the run around
+	// it; a card before any call, text and children still bound runs.
+	progress := Block{Kind: ProgressBlock, Steps: []Step{{Text: "Inspect"}}}
+	got = Compact([]Block{
+		progress,
+		{Kind: ToolsBlock, Calls: named("read", 1)},
+		progress,
+		{Kind: ToolsBlock, Calls: named("grep", 2)},
+		{Kind: ChildrenBlock, Children: []Child{{ID: "a"}}},
+		{Kind: ToolsBlock, Calls: named("edit", 1)},
+	})
+	kinds = []BlockKind{ProgressBlock, ToolsBlock, ProgressBlock, ChildrenBlock, ToolsBlock}
+	if len(got) != len(kinds) {
+		t.Fatalf("%d blocks around progress: %+v", len(got), got)
+	}
+	for i, k := range kinds {
+		if got[i].Kind != k {
+			t.Errorf("around progress, block %d is %d, want %d", i, got[i].Kind, k)
+		}
+	}
+	if len(got[1].Calls) != 3 || len(got[4].Calls) != 1 {
+		t.Errorf("progress split the run: %d calls before it, %d after the children", len(got[1].Calls), len(got[4].Calls))
+	}
+	// Already-compact blocks return without allocating and clip capacity so
+	// appending to the result never mutates the caller's backing array.
+	compact := []Block{{Kind: ToolsBlock, Calls: named("read", 2)}, {Kind: TextBlock, Text: "final"}}
+	reused := Compact(compact)
+	if &reused[0] != &compact[0] || cap(reused) != len(compact) {
+		t.Fatalf("already-compact blocks were not reused with clipped cap: same=%v cap=%d len=%d", &reused[0] == &compact[0], cap(reused), len(compact))
+	}
 }
 
-func testRunsAndSequence(t *testing.T) {
-	calls := append(append(named("read", 2), named("grep", 1)...), named("read", 1)...)
-	runs := Runs(calls)
-	if len(runs) != 3 || len(runs[0]) != 2 {
-		t.Fatalf("runs %v", runs)
-	}
-	if !Sequence(calls) || Sequence(named("read", 3)) || Sequence(named("read", 1)) {
-		t.Error("a sequence is more than one call of more than one name")
-	}
-}
-
-func testSummary(t *testing.T) {
+// A row's color is its own call's state alone.
+func testRowColor(t *testing.T) {
 	p := &theme.Palette{
 		MutedForeground: ui.RGBA(100, 100, 100, 1), Foreground: ui.RGBA(250, 250, 250, 1),
 		Danger: ui.RGBA(240, 40, 40, 1), Warning: ui.RGBA(240, 170, 40, 1),
 	}
-	failed := Call{Name: "read", Failed: true}
 	for _, row := range []struct {
 		name string
-		last Call
+		call Call
 		want ui.Color
 	}{
-		{"settled after failure", Call{}, p.MutedForeground},
-		{"running after failure", Call{Running: true}, p.MutedForeground.Mix(p.Foreground, 0.35)},
-		{"awaiting approval after failure", Call{Pending: true}, p.Warning},
-		{"interrupted after failure", Call{Warning: true, State: NotExecuted}, p.Warning},
-		{"latest failure", Call{Failed: true}, p.Danger},
+		{"settled", Call{}, p.MutedForeground},
+		{"running", Call{Running: true}, p.MutedForeground},
+		{"awaiting approval", Call{Pending: true}, p.Warning},
+		{"interrupted", Call{Warning: true, State: NotExecuted}, p.Warning},
+		{"tool error", Call{Error: "exit status 1", Output: &Output{Failure: "boom", ToolFailure: true}}, p.MutedForeground},
+		{"failed", Call{Failed: true}, p.Danger},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			row.last.Name, row.last.Detail, row.last.Output = "read", "last", &Output{}
-			calls := []Call{failed, {Name: "read", Pending: true}, row.last}
-			s := Summary(calls)
-			if s.Detail != "last" || s.Output != nil || rowColor(p, s) != row.want {
-				t.Fatalf("summary %+v has color %v, want %v", s, rowColor(p, s), row.want)
-			}
-			if rowColor(p, calls[0]) != p.Danger || calls[2].Output == nil {
-				t.Fatal("summary changed a grouped call's status or output")
+			if got := rowColor(p, row.call); got != row.want {
+				t.Fatalf("%+v has color %v, want %v", row.call, got, row.want)
 			}
 		})
 	}
@@ -361,7 +382,7 @@ func testBackground(t *testing.T) {
 	}{
 		{Background{Running: true}, "Running in background", "后台运行中", false},
 		{Background{Outcome: OutcomeCompleted, Waiting: true}, "Completed · Result not delivered", "已完成 · 结果待送达", false},
-		{Background{Outcome: OutcomeFailed, Exit: &exit, Waiting: true}, "Exit code 2 · Result not delivered", "退出码 2 · 结果待送达", true},
+		{Background{Outcome: OutcomeFailed, Exit: &exit, Waiting: true}, "Exit code 2 · Result not delivered", "退出码 2 · 结果待送达", false},
 		{Background{Outcome: OutcomeFailed, Waiting: true}, "Failed · Result not delivered", "失败 · 结果待送达", true},
 		{Background{Outcome: OutcomeTimedOut}, "Timed out", "超时", true},
 		{Background{Outcome: OutcomeStopped}, "Stopped", "已停止", false},
@@ -372,14 +393,6 @@ func testBackground(t *testing.T) {
 		if got := flagged(calls[i]); got != rows[i].flagged {
 			t.Errorf("%+v takes the warning color: %v, want %v", rows[i].background, got, rows[i].flagged)
 		}
-	}
-	if s := Summary(calls[:2]); s.Background != calls[1].Background || s.Running {
-		t.Errorf("a settled group is headed %+v, want its last call's state", s)
-	}
-	active := append([]Call{}, calls[:2]...)
-	active[0].Running = true
-	if s := Summary(active); s.Background != calls[1].Background || s.Running {
-		t.Errorf("an earlier running call changed the last call's settled state: %+v", s)
 	}
 	for _, lang := range []string{"en", "zh-CN"} {
 		for _, size := range []float32{12, 18} {
@@ -448,22 +461,18 @@ func testAnswerFrom(t *testing.T) {
 	}
 }
 
-func testPreviewLines(t *testing.T) {
-	lines := make([]int, 412)
-	for i := range lines {
-		lines[i] = i
+func testLastLines(t *testing.T) {
+	var lines []string
+	for i := range 130 {
+		lines = append(lines, fmt.Sprint(i))
 	}
-	for _, tc := range []struct {
-		full, tail          bool
-		first, last, hidden int
-	}{
-		{false, true, 400, 411, 400}, {false, false, 0, 11, 400},
-		{true, true, 12, 411, 12}, {true, false, 0, 399, 12},
-	} {
-		got, hidden := previewLinesOf(lines, tc.full, tc.tail)
-		if len(got) != tc.last-tc.first+1 || got[0] != tc.first || got[len(got)-1] != tc.last || hidden != tc.hidden {
-			t.Errorf("full=%v tail=%v: got %v, hidden %d", tc.full, tc.tail, got, hidden)
-		}
+	text, hidden := lastLines(strings.Join(lines, "\n") + "\n")
+	if hidden != 30 || !strings.HasPrefix(text, "30\n") || !strings.HasSuffix(text, "129") {
+		t.Errorf("hidden %d, text starts %q", hidden, text[:4])
+	}
+	text, hidden = lastLines(strings.Join(lines, "\n") + "\n\n\n")
+	if hidden != 32 || !strings.HasPrefix(text, "32\n") || !strings.HasSuffix(text, "129\n\n") {
+		t.Errorf("preview lost the command's trailing blank lines: hidden %d, starts %q", hidden, text[:4])
 	}
 }
 
@@ -476,3 +485,24 @@ func testElapsed(t *testing.T) {
 }
 
 func secs(n int) time.Duration { return time.Duration(n) * time.Second }
+
+// A closed preview keeps a command's last lines and another text's first;
+// shown in full it is bounded, and a short text is whole either way.
+func TestPreviewText(t *testing.T) {
+	var lines []int
+	for i := range expandedLines + 5 {
+		lines = append(lines, i)
+	}
+	if shown, hidden := previewText(lines, false, true); len(shown) != previewLines || shown[0] != len(lines)-previewLines || hidden != len(lines)-previewLines {
+		t.Fatalf("command preview %v, %d hidden", shown, hidden)
+	}
+	if shown, hidden := previewText(lines, false, false); len(shown) != previewLines || shown[0] != 0 || hidden != len(lines)-previewLines {
+		t.Fatalf("text preview %v, %d hidden", shown, hidden)
+	}
+	if shown, hidden := previewText(lines, true, false); len(shown) != expandedLines || hidden != 5 {
+		t.Fatalf("full text %d lines, %d hidden", len(shown), hidden)
+	}
+	if shown, hidden := previewText(lines[:3], false, true); len(shown) != 3 || hidden != 0 {
+		t.Fatalf("short text %v, %d hidden", shown, hidden)
+	}
+}

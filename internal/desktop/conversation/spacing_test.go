@@ -1,10 +1,8 @@
 package conversation
 
 import (
-	"cmp"
 	"fmt"
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -48,9 +46,8 @@ func TestReplyContentSpacing(t *testing.T) {
 					}
 				}
 			})
-			// A sequence's rows sit one rail gap apart, the first under its
-			// summary as the others under each other.
-			t.Run("sequence rows", func(t *testing.T) {
+			// An opened group's rows share a level and retain the rail gap.
+			t.Run("group rows", func(t *testing.T) {
 				state := New()
 				calls := []Call{
 					{ID: "scope-1", Name: "scope", Label: "Read scope", Output: &Output{Text: "First output"}},
@@ -61,26 +58,25 @@ func TestReplyContentSpacing(t *testing.T) {
 				tester := ui.NewTester(func(c *ui.Context) {
 					theme.Apply(c, "", theme.Light)
 					kit.SetPreferences(c, kit.Preferences{MessageTextSize: size})
-					state.tools(c, calls)
+					state.toolsShimmer(c, calls, true)
 				}, 900, 700)
+				tester.SetLocale("en")
 				tester.Frame()
-				if err := tester.Click("Command"); err != nil {
+				if err := tester.Click("Read scope, Review scope, Update plan, Command"); err != nil {
 					t.Fatal(err)
 				}
-				scope, plan := spacingRow(t, tester, "Review scope"), spacingRow(t, tester, "Update plan")
+				tester.Frame()
 				var rows []ui.Rect
-				for _, item := range tester.AccessAll() {
-					if item.Role == ui.RoleButton && item.Bounds.H > 0 {
-						rows = append(rows, item.Bounds)
+				for index, call := range calls {
+					row := spacingRow(t, tester, call.Label)
+					rows = append(rows, row)
+					if row.X != rows[0].X {
+						t.Fatalf("row %q at %v should share the first row's level %v", call.Label, row, rows[0])
 					}
-				}
-				slices.SortFunc(rows, func(a, b ui.Rect) int { return cmp.Compare(a.Y, b.Y) })
-				if len(rows) != 4 {
-					t.Fatalf("sequence rows=%d, want its summary and three runs", len(rows))
-				}
-				for index, gap := range []float32{scope.Y - (rows[0].Y + rows[0].H), plan.Y - (scope.Y + scope.H), rows[3].Y - (plan.Y + plan.H)} {
-					if math.Abs(float64(gap-railGap)) > 0.5 {
-						t.Fatalf("sequence row %d spacing=%v, want %v", index, gap, railGap)
+					if index > 0 {
+						if gap := rows[index].Y - (rows[index-1].Y + rows[index-1].H); math.Abs(float64(gap-railGap)) > 0.5 {
+							t.Fatalf("block row %d spacing=%v, want %v", index, gap, railGap)
+						}
 					}
 				}
 			})

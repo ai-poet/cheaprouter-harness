@@ -40,13 +40,21 @@ func BindMermaid(o *markdown.Options, chart MermaidChart) {
 		code = make(map[string]func(*ui.Context, *markdown.CodeBlockView))
 	}
 	code["mermaid"] = func(c *ui.Context, b *markdown.CodeBlockView) {
+		cb := o.CodeBlock
+		if cb == nil {
+			cb = CodeBlock
+		}
 		if b.Open {
-			o.CodeBlock(c, b)
+			cb(c, b)
 			return
 		}
+		size := float32(RowFont)
+		if o.Theme != nil && o.Theme.FontSize > 0 {
+			size = o.Theme.FontSize
+		}
 		box := ui.Column(c.Key("mermaid")).AlignSelf(ui.Stretch).MinWidth(0)
-		if !showMermaid(c, box, b.Code(), "", o.Theme.FontSize, chart) {
-			box.Children(func() { o.CodeBlock(c, b) })
+		if !showMermaid(c, box, b.Code(), "", size, chart) {
+			box.Children(func() { cb(c, b) })
 		}
 	}
 	o.Code = code
