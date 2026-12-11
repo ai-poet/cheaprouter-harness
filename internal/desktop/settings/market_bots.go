@@ -15,7 +15,8 @@ const (
 
 type MarketBot struct {
 	protocol.BotCatalogEntry
-	Action string
+	CategoryLabel string
+	Action        string
 }
 
 // MarketBotAction compares catalog provenance, not mutable Bot names or keys.
@@ -62,8 +63,16 @@ func marketBots(c *ui.Context, m *Model) {
 		bot               MarketBot
 		name, description string
 	}
+	catID := m.MarketBotCategory
+	if catID != "" && !hasCategoryOption(extractBotCategories(c, m.MarketBots), catID) {
+		catID = ""
+		m.MarketBotCategory = ""
+	}
 	var shown []card
 	for _, bot := range m.MarketBots {
+		if catID != "" && bot.Category != catID {
+			continue
+		}
 		name, description := bot.text(c.Locale())
 		if bot.matches(m.MarketQuery, name, description, m.MarketInstalled) {
 			shown = append(shown, card{bot, name, description})

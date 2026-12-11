@@ -2,6 +2,8 @@ package live
 
 import (
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -89,6 +91,37 @@ func (r *Runtime) searchPackageMarket(kind int, query string) {
 	})
 }
 
+func resolveLocaleLabel(labels map[string]string, preferred string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	if v := strings.TrimSpace(labels[i18n.Match(preferred)]); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(labels[preferred]); v != "" {
+		return v
+	}
+	if strings.HasPrefix(strings.ToLower(preferred), "zh") {
+		if v := strings.TrimSpace(labels["zh-CN"]); v != "" {
+			return v
+		}
+	}
+	if v := strings.TrimSpace(labels["en"]); v != "" {
+		return v
+	}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		if v := strings.TrimSpace(labels[k]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 func catalogPackageView(entry protocol.PluginCatalogEntry, locale string) viewmodel.Package {
 	row := viewmodel.Package{ID: entry.ID, Name: entry.Name, Version: stringValue(entry.Version), MarketVersion: stringValue(entry.Version),
 		Description: stringValue(entry.Description), Source: "market_details_source_official", Official: true,
@@ -106,6 +139,7 @@ func catalogPackageView(entry protocol.PluginCatalogEntry, locale string) viewmo
 	if entry.Category != nil {
 		row.Category = "market_category_" + string(*entry.Category)
 	}
+	row.CategoryLabel = resolveLocaleLabel(entry.CategoryLocales, locale)
 	compatibility := entry.Compatibility
 	if entry.CompatibleVersion != nil {
 		row.Version = entry.CompatibleVersion.Version

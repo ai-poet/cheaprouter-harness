@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -37,6 +38,8 @@ const (
 type botMarketTemplate struct {
 	ID               string               `json:"id"`
 	Version          string               `json:"version"`
+	Category         string               `json:"category,omitempty"`
+	CategoryLabels   map[string]string    `json:"category_labels,omitempty"`
 	Name             string               `json:"name"`
 	Description      string               `json:"description"`
 	Avatar           string               `json:"avatar"`
@@ -53,8 +56,9 @@ type botMarketItem struct {
 }
 
 type botMarketDocument struct {
-	SchemaVersion int             `json:"schema_version"`
-	Bots          []botMarketItem `json:"bots"`
+	SchemaVersion int                          `json:"schema_version"`
+	Categories    map[string]map[string]string `json:"categories,omitempty"`
+	Bots          []botMarketItem              `json:"bots"`
 }
 
 type marketBot struct {
@@ -94,7 +98,8 @@ func makeBuiltinMarketBots() []marketBot {
 
 func (v botMarketTemplate) summary(digest string, builtin bool, skills []protocol.RoleSkill) protocol.BotCatalogEntry {
 	entry := protocol.BotCatalogEntry{
-		ID: v.ID, Version: v.Version, Name: v.Name, Description: v.Description, Avatar: v.Avatar,
+		ID: v.ID, Version: v.Version, Category: v.Category, CategoryLabels: maps.Clone(v.CategoryLabels),
+		Name: v.Name, Description: v.Description, Avatar: v.Avatar,
 		Digest: digest, RecommendedModel: v.RecommendedModel, Builtin: builtin,
 	}
 	for _, skill := range skills {
@@ -119,13 +124,56 @@ func marketLabel(s string, limit int) bool {
 	return s != "" && len(s) <= limit && strings.TrimSpace(s) == s && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
+func validBotCatalogCategory(cat string) bool {
+	trimmed := strings.TrimSpace(cat)
+	if trimmed == "" || len(trimmed) > 64 || trimmed != cat {
+		return false
+	}
+	for _, r := range trimmed {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validCategoryLabels(labels map[string]string) bool {
+	if len(labels) > 32 {
+		return false
+	}
+	for locale, label := range labels {
+		if !marketLabel(locale, 32) || !marketLabel(label, 64) {
+			return false
+		}
+	}
+	return true
+}
+
 func decodeMarketBots(body []byte) ([]marketBot, error) {
+	bots, _, err := decodeMarketCatalog(body)
+	return bots, err
+}
+
+func decodeMarketCatalog(body []byte) ([]marketBot, map[string]map[string]string, error) {
 	var doc botMarketDocument
 	if err := jsonv2.Unmarshal(body, &doc, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if doc.SchemaVersion != 1 || doc.Bots == nil || len(doc.Bots) > maxBotMarketTemplates {
-		return nil, errors.New("unsupported market bot catalog schema or size")
+		return nil, nil, errors.New("unsupported market bot catalog schema or size")
+	}
+	var categories map[string]map[string]string
+	if len(doc.Categories) > 0 {
+		if len(doc.Categories) > maxBotMarketTemplates {
+			return nil, nil, errors.New("market bot catalog categories exceed limit")
+		}
+		categories = make(map[string]map[string]string, len(doc.Categories))
+		for cat, labels := range doc.Categories {
+			if !validBotCatalogCategory(cat) || !validCategoryLabels(labels) {
+				return nil, nil, fmt.Errorf("invalid bot catalog category %q", cat)
+			}
+			categories[cat] = maps.Clone(labels)
+		}
 	}
 	seen := make(map[string]bool, len(doc.Bots)+len(builtinMarketBots))
 	for _, item := range builtinMarketBots {
@@ -134,21 +182,27 @@ func decodeMarketBots(body []byte) ([]marketBot, error) {
 	bots := make([]marketBot, 0, len(doc.Bots))
 	for _, item := range doc.Bots {
 		if item.Digest != botMarketDigest(item.Template) {
-			return nil, errors.New("market bot template digest does not match")
+			return nil, nil, errors.New("market bot template digest does not match")
 		}
 		var v botMarketTemplate
 		if err := jsonv2.Unmarshal(item.Template, &v, jsonv2.RejectUnknownMembers(true)); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// ValidateRole additionally checks the ID's syntax as a personal role key.
 		if seen[v.ID] || len(v.ID) > 63 || len(v.Version) > 64 ||
 			!marketLabel(v.Name, 128) || !marketLabel(v.Description, 512) || !protocol.ValidBotAvatar(v.Avatar) ||
 			strings.TrimSpace(v.Instructions) == "" || len(v.Instructions) > 64<<10 ||
 			v.RecommendedModel != "" && !marketLabel(v.RecommendedModel, 256) {
-			return nil, errors.New("invalid or duplicate market bot template")
+			return nil, nil, errors.New("invalid or duplicate market bot template")
+		}
+		if v.Category != "" && !validBotCatalogCategory(v.Category) {
+			return nil, nil, fmt.Errorf("invalid bot catalog category %q for %s", v.Category, v.ID)
+		}
+		if len(v.CategoryLabels) > 0 && !validCategoryLabels(v.CategoryLabels) {
+			return nil, nil, fmt.Errorf("invalid bot catalog category labels for %s", v.ID)
 		}
 		if _, err := semver.StrictNewVersion(v.Version); err != nil {
-			return nil, errors.New("invalid market bot template version")
+			return nil, nil, errors.New("invalid market bot template version")
 		}
 		draft := protocol.RoleProfile{
 			Key: v.ID, Name: v.Name, Description: v.Description, Instructions: v.Instructions,
@@ -157,17 +211,24 @@ func decodeMarketBots(body []byte) ([]marketBot, error) {
 		}
 		skills, err := store.ValidateMarketBot(draft, v.Skills)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		entry := v.summary(item.Digest, false, skills)
+		if len(entry.CategoryLabels) == 0 && entry.Category != "" {
+			if labels := categories[entry.Category]; len(labels) > 0 {
+				entry.CategoryLabels = maps.Clone(labels)
+			}
 		}
 		seen[v.ID] = true
-		bots = append(bots, marketBot{entry: v.summary(item.Digest, false, skills), draft: draft, skills: skills})
+		bots = append(bots, marketBot{entry: entry, draft: draft, skills: skills})
 	}
-	return bots, nil
+	return bots, categories, nil
 }
 
 type remoteMarketBots struct {
-	etag string
-	bots []marketBot
+	etag       string
+	categories map[string]map[string]string
+	bots       []marketBot
 }
 
 type botMarket struct {
@@ -222,6 +283,12 @@ func (m *botMarket) listing(ctx context.Context, revalidate bool) protocol.BotCa
 		m.refreshRemote(ctx)
 	}
 	if remote := m.available.Load(); remote != nil {
+		if len(remote.categories) > 0 {
+			out.Categories = make(map[string]map[string]string, len(remote.categories))
+			for cat, labels := range remote.categories {
+				out.Categories[cat] = maps.Clone(labels)
+			}
+		}
 		for _, bot := range remote.bots {
 			out.Bots = append(out.Bots, bot.entry)
 		}
@@ -276,11 +343,11 @@ func (m *botMarket) fetch(ctx context.Context) (*remoteMarketBots, []byte, error
 	if err != nil || len(body) > maxBotMarketBytes {
 		return nil, nil, errors.New("unreadable or oversized market bot catalog")
 	}
-	bots, err := decodeMarketBots(body)
+	bots, categories, err := decodeMarketCatalog(body)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &remoteMarketBots{etag: res.Header.Get("ETag"), bots: bots}, body, nil
+	return &remoteMarketBots{etag: res.Header.Get("ETag"), categories: categories, bots: bots}, body, nil
 }
 
 type botMarketCache struct {
@@ -301,11 +368,11 @@ func (m *botMarket) readCache() *remoteMarketBots {
 		cache.Source != m.source || len(cache.Body) > maxBotMarketBytes {
 		return nil
 	}
-	bots, err := decodeMarketBots(cache.Body)
+	bots, categories, err := decodeMarketCatalog(cache.Body)
 	if err != nil {
 		return nil
 	}
-	return &remoteMarketBots{etag: cache.ETag, bots: bots}
+	return &remoteMarketBots{etag: cache.ETag, categories: categories, bots: bots}
 }
 
 func (m *botMarket) writeCache(body []byte, etag string) {

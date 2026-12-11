@@ -43,6 +43,7 @@ type Package struct {
 	Unsupported         string
 	Kind                PackageKind
 	Category            string
+	CategoryLabel       string
 	Source              string
 	Host                string
 	InstallName         string
