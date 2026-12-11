@@ -3,6 +3,34 @@
 Release entries supply the corresponding GitHub Release notes. A version is
 released only after its entry is here.
 
+## [0.5.8](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.8) — 2026-12-11
+
+同步上游 0.4.6–0.4.19 的核心修复，并把桌面端 UI/UX 对齐到上游：主题与图标、Markdown 渲染、磨砂浮层、动态 Bot 头像、侧栏目录卡片、对话区工具流与上下文计量、输入区与模型选择器、设置页与通知未读态均为上游实现。另补全 MCP 诊断、存储清理、per-bot 技能、可配置市场源与任务权限语义链。
+
+Brings in the core fixes from upstream 0.4.6–0.4.19 and aligns the desktop UI/UX with upstream: theme and icons, Markdown rendering, frosted overlays, animated Bot avatars, sidebar directory cards, conversation tool flow and context meter, composer and model picker, settings and notification unread states now come from the upstream implementation. Also adds MCP diagnostics, storage cleanup, per-Bot skills, configurable market sources and the task-permission semantic chain.
+
+### 改进 / Improved
+
+- **桌面 UI/UX 对齐上游**：Lobe 明暗语义令牌与文件类型图标、自研 Markdown 渲染器（Mermaid、表格增强、懒加载公式、无障碍链接）、90% 暗色磨砂浮层与对话框、Runeglow 动态几何 Bot 头像与群组拼图头像、侧栏目录卡片（状态点与相对时间）、对话区工具流与 ActionCard、上下文计量与遥测详情、输入区磨砂卡片与队列托盘、统一模型选择器、设置页快捷键录制器与主题画廊、导航轨未读红点
+
+  **Desktop UI/UX aligned with upstream**: Lobe light/dark semantic tokens and file-type icons, the in-house Markdown renderer (Mermaid, table enhancements, lazy math, accessible links), 90% dark frosted overlays and dialogs, Runeglow animated geometric Bot avatars and squad collages, sidebar directory cards with status dots and relative times, conversation tool flow and ActionCards, context meter with telemetry details, frosted composer with queue tray, unified model picker, settings shortcut recorder and theme gallery, and unread dots on the navigation rail
+
+- **引擎与存储**：工具队列排序、流式拼接去重、ACP 退化断路器、压缩交接解析、guidance 一致性、小上下文自动延后非核心工具、标准/Flagship 提示词分流、启动期 schema 对齐与不兼容插件清理
+
+  **Engine and storage**: tool-queue ordering, streaming concatenation without copies, ACP degeneration breakers, compaction handoff parsing, guidance consistency, automatic deferral of non-core tools on small context windows, standard/flagship prompt split, and startup schema reconciliation with incompatible plugin pruning
+
+- **Node 能力**：MCP 连接诊断、存储清理、AGENTS.md 软链支持、per-bot 技能安装与开关、可配置市场源（含 SSRF 校验）、附件轮次捕获与隐藏上下文、Bot 后续回复
+
+  **Node capabilities**: MCP connection diagnostics, storage cleanup, AGENTS.md symlink support, per-Bot skill install and toggle, configurable market sources with SSRF checks, attachment turn capture with hidden context, and Bot follow-up replies
+
+- **协议与审批**：任务权限语义链（单项任务卡表）、Smart 审批可选项（默认关闭，高风险操作强制回人工）、Bot/Plugin 动态市场分类
+
+  **Protocol and approvals**: the task-permission semantic chain on the single task-card table, opt-in Smart approval (off by default, high-risk actions always fall back to a human) and dynamic Bot/Plugin market categories
+
+- **模型目录**：刷新至上游最新元数据
+
+  **Model catalog**: refreshed to the latest upstream metadata
+
 ## [0.5.7](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.7) — 2026-12-07
 
 新增 Bot 与团队：创建带人设、私有记忆和笔记本的 Bot，把角色编成团队，在项目目录中群聊、跨会话审批并直接派发任务；项目任务板和 Market Bot 目录一并上线。编辑器新增「单模型 / 团队」执行模式，新对话默认单模型，切换时保留各自的模型选择。另含上游的请求分类、重试与数据保护修复。

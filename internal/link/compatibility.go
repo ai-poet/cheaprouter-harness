@@ -10,7 +10,7 @@ import (
 //
 // Deprecated: Use CurrentProductVersion and SetProductVersion. Legacy writes
 // to this variable must finish before any concurrent use of Link.
-var ProductVersion = "0.5.7"
+var ProductVersion = "0.5.8"
 
 var productVersionState atomic.Pointer[string]
 
