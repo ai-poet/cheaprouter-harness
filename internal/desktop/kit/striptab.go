@@ -1,9 +1,9 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // StripTabHeight is the height of a strip's tab.
@@ -20,7 +20,7 @@ const StripTabTextPadding = 4
 func StripTab(c *ui.Context, key any, label string, active bool, width float32) (ui.Element, bool) {
 	p := theme.Of(c)
 	b := ui.ButtonBase(c.Key(key)).Label(label).Height(StripTabHeight).MaxWidth(width).
-		PaddingX(8).Gap(6).Justify(ui.Start).Radius(p.Radius).Cursor(ui.CursorPointer).TextColor(p.MutedForeground)
+		PaddingX(8).Gap(6).Justify(ui.Start).Radius(p.Radius).Cursor(ui.CursorPointer).TextColor(p.MutedForeground).Transition(controlHover)
 	hovered := b.Hovered()
 	switch {
 	case active:
@@ -58,7 +58,7 @@ func StripTabBodyWith(c *ui.Context, b ui.Element, lead func(), label string, ac
 		// At rest a long title ends in an ellipsis; under the button it is
 		// clipped instead.
 		title := ui.Row(c.Key("title")).Shrink(1).MinWidth(0).PaddingEnd(StripTabTextPadding).ClipX().Children(func() {
-			text := ui.Text(c, label).FontSize(14).SingleLine().MinWidth(0)
+			text := ui.Text(c, label).FontSize(RowFont).SingleLine().MinWidth(0)
 			if close != nil && hovered {
 				text.Shrink(0)
 			}

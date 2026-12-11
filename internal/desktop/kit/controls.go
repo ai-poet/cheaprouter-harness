@@ -1,9 +1,13 @@
 package kit
 
 import (
+	"time"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/egoist/mygo/ui"
 )
+
+var controlHover = ui.ElementTransition{Duration: 120 * time.Millisecond, Ease: EaseOut, Colors: true}
 
 // Ghost is Kit's ghost button with Sailry's subtle_button states:
 // transparent, accent on hover, secondary_active when pressed or selected. It
@@ -12,18 +16,23 @@ func Ghost(c *ui.Context, label string, selected bool) ui.Element {
 	// ButtonBase draws no text of its own: Label only names the control for
 	// assistive technology, so the visible label is a child element.
 	return GhostLook(c, ui.ButtonBase(c).Label(label), selected).
-		Children(func() { ui.Text(c, label).FontSize(14).SingleLine() })
+		Children(func() { ui.Text(c, label).FontSize(RowFont).SingleLine() })
 }
 
 // GhostLook gives a button without a look Kit's ghost states, as Ghost.
 func GhostLook(c *ui.Context, b ui.Element, selected bool) ui.Element {
 	p := theme.Of(c)
-	b.Radius(p.Radius).Center().TextColor(p.Foreground).Cursor(ui.CursorPointer)
-	switch {
-	case b.Pressed() || selected:
+	b.Radius(p.Radius).Center().TextColor(p.Foreground)
+	if !b.IsDisabled() {
+		b.Cursor(ui.CursorPointer)
+		switch {
+		case b.Pressed() || selected:
+			b.Background(p.Active)
+		case b.Hovered():
+			b.Background(p.Hover)
+		}
+	} else if selected {
 		b.Background(p.Active)
-	case b.Hovered():
-		b.Background(p.Hover)
 	}
 	return b
 }
@@ -35,20 +44,35 @@ func IconButton(c *ui.Context, icon *ui.SVG, label string, size float32, selecte
 	return IconButtonHint(c, icon, label, "", size, selected)
 }
 
+// IconButtonPlaced is an IconButton whose tooltip opens on placement.
+func IconButtonPlaced(c *ui.Context, icon *ui.SVG, label string, size float32, selected bool, placement Placement) ui.Element {
+	return IconButtonHintPlaced(c, icon, label, "", size, selected, placement)
+}
+
 // IconButtonHint is an IconButton whose tooltip also shows the shortcut
 // that does the same, hint.
 func IconButtonHint(c *ui.Context, icon *ui.SVG, label, hint string, size float32, selected bool) ui.Element {
 	return IconLook(c, ui.ButtonBase(c), icon, label, hint, size, selected)
 }
 
+// IconButtonHintPlaced is an IconButtonHint whose tooltip opens on placement.
+func IconButtonHintPlaced(c *ui.Context, icon *ui.SVG, label, hint string, size float32, selected bool, placement Placement) ui.Element {
+	return IconLookPlaced(c, ui.ButtonBase(c), icon, label, hint, size, selected, placement)
+}
+
 // IconLook gives a button without a look, as a MenuButton's trigger, the
 // look of an IconButtonHint.
 func IconLook(c *ui.Context, b ui.Element, icon *ui.SVG, label, hint string, size float32, selected bool) ui.Element {
+	return IconLookPlaced(c, b, icon, label, hint, size, selected, Top)
+}
+
+// IconLookPlaced is IconLook with an explicit tooltip Placement.
+func IconLookPlaced(c *ui.Context, b ui.Element, icon *ui.SVG, label, hint string, size float32, selected bool, placement Placement) ui.Element {
 	tip := label
 	if hint != "" {
 		tip += " " + hint
 	}
-	Tooltip(c, GhostLook(c, b.Label(label), selected).Size(size, size), tip)
+	Tooltip(c, GhostLook(c, b.Label(label), selected).Size(size, size), tip, TooltipProps{Placement: placement})
 	glyph := float32(15)
 	if size < 24 {
 		glyph = 14
@@ -62,20 +86,25 @@ func Primary(c *ui.Context, label string, disabled bool) ui.Element {
 	// ButtonBase draws no text: Label only names the control for assistive
 	// technology, so the visible caption is a child element.
 	return PrimaryLook(c, ui.ButtonBase(c), label, disabled).
-		Children(func() { ui.Text(c, label).FontSize(14).SingleLine() })
+		Children(func() { ui.Text(c, label).FontSize(RowFont).SingleLine() })
 }
 
-// PrimaryLook gives b, a button of any kind, Primary's look and no caption, for
-// a caller that draws its own content (PrimaryBusy's busy mark and label).
+// PrimaryLook styles b, such as a menu trigger, as Primary.
 func PrimaryLook(c *ui.Context, b ui.Element, label string, disabled bool) ui.Element {
+	if label != "" {
+		b = b.Label(label)
+	}
 	p := theme.Of(c)
-	b = b.Label(label).Disabled(disabled).DimDisabled(false).Radius(p.Radius).Center().Gap(6).
-		PaddingX(12).Height(32).TextColor(p.OnPrimary).Background(p.ButtonPrimary)
+	b.Disabled(disabled).DimDisabled(false).Radius(p.Radius).Center().Gap(6).
+		PaddingX(12).Height(32).TextColor(p.OnPrimary).Background(p.ButtonPrimary).Transition(controlHover)
+	if !disabled {
+		b.Cursor(ui.CursorPointer)
+	}
 	switch {
 	case disabled && !p.Dark:
-		b.Background(p.Active).TextColor(p.MutedForeground.Alpha(0.5))
+		b.Background(p.Muted).Border(1, p.Border).TextColor(p.MutedForeground.Alpha(0.75))
 	case disabled:
-		b.Background(p.ButtonPrimary.Alpha(0.15)).TextColor(p.MutedForeground.Alpha(0.5))
+		b.Background(p.ButtonPrimary.Alpha(0.15)).TextColor(p.MutedForeground.Alpha(0.65))
 	case b.Pressed():
 		b.Background(p.ButtonPrimaryActive)
 	case b.Hovered():
@@ -87,14 +116,23 @@ func PrimaryLook(c *ui.Context, b ui.Element, label string, disabled bool) ui.El
 // Tag is Kit's small Tag: a rounded label in the emphasis color at 12%.
 func Tag(c *ui.Context, text string) ui.Element {
 	p := theme.Of(c)
-	return ui.Text(c, text).FontSize(12).SingleLine().Padding(1, 6).Radius(999).
+	return ui.Text(c, text).FontSize(CaptionFont).SingleLine().Padding(2, 7).Radius(999).
 		Background(p.Primary.Alpha(0.12)).TextColor(p.Primary)
 }
 
 // Secondary is Kit's outline button: a 1 DIP border over the
 // button.secondary fill, 32 high, its label 14.
 func Secondary(c *ui.Context, label string) ui.Element {
-	return SecondaryLook(c, ui.ButtonBase(c).Label(label)).Children(func() { ui.Text(c, label).FontSize(14).SingleLine() })
+	return SecondaryLook(c, ui.ButtonBase(c).Label(label)).Children(func() { ui.Text(c, label).FontSize(RowFont).SingleLine() })
+}
+
+// SecondaryIcon is Secondary with a leading 16 DIP icon before its 14 DIP
+// label, for a toolbar action that names itself in words.
+func SecondaryIcon(c *ui.Context, icon *ui.SVG, label string) ui.Element {
+	return SecondaryLook(c, ui.ButtonBase(c).Label(label)).Children(func() {
+		ui.Icon(c, icon).FontSize(16).PassThrough()
+		ui.Text(c, label).FontSize(RowFont).SingleLine()
+	})
 }
 
 // PrimaryBusy is Primary with its label, and while the operation it started
@@ -104,7 +142,7 @@ func PrimaryBusy(c *ui.Context, label string, disabled, busy bool) ui.Element {
 		if busy {
 			Busy(c)
 		}
-		ui.Text(c, label).FontSize(14).SingleLine()
+		ui.Text(c, label).FontSize(RowFont).SingleLine()
 	})
 }
 
@@ -123,7 +161,7 @@ func SecondaryBusy(c *ui.Context, label string, busy bool) ui.Element {
 		if busy {
 			Busy(c)
 		}
-		ui.Text(c, label).FontSize(14).SingleLine()
+		ui.Text(c, label).FontSize(RowFont).SingleLine()
 	})
 }
 
@@ -132,39 +170,48 @@ func SecondaryBusy(c *ui.Context, label string, busy bool) ui.Element {
 func SecondaryLook(c *ui.Context, b ui.Element) ui.Element {
 	p := theme.Of(c)
 	b.Radius(p.Radius).Center().Gap(6).PaddingX(12).Height(32).
-		Border(1, p.Border).Background(p.ButtonSecondary).TextColor(p.ButtonSecondaryForeground).Cursor(ui.CursorPointer)
-	switch {
-	case b.Pressed():
-		b.Background(p.ButtonSecondaryActive)
-	case b.Hovered():
-		b.Background(p.ButtonSecondaryHover)
+		Border(1, p.Border).Background(p.ButtonSecondary).TextColor(p.ButtonSecondaryForeground).Transition(controlHover)
+	if !b.IsDisabled() {
+		b.Cursor(ui.CursorPointer)
+		switch {
+		case b.Pressed():
+			b.Background(p.ButtonSecondaryActive)
+		case b.Hovered():
+			b.Background(p.ButtonSecondaryHover)
+		}
 	}
 	return b
 }
 
 // Danger is Kit's danger button, for what removes something.
 func Danger(c *ui.Context, label string) ui.Element {
-	return dangerLook(c, label).Children(func() { ui.Text(c, label).FontSize(14).SingleLine() })
+	return dangerLook(c, ui.ButtonBase(c).Label(label)).Children(func() { ui.Text(c, label).FontSize(RowFont).SingleLine() })
 }
 
 // DangerBusy is Danger, and while the removal it started runs the busy
 // mark before its label and no press.
 func DangerBusy(c *ui.Context, label string, busy bool) ui.Element {
-	return dangerLook(c, label).Disabled(busy).Busy(busy).Children(func() {
+	return dangerLook(c, ui.ButtonBase(c).Label(label).Disabled(busy).Busy(busy)).Children(func() {
 		if busy {
 			BusyIn(c, theme.Of(c).DangerForeground)
 		}
-		ui.Text(c, label).FontSize(14).SingleLine()
+		ui.Text(c, label).FontSize(RowFont).SingleLine()
 	})
 }
 
 // dangerLook is the destructive button without its content.
-func dangerLook(c *ui.Context, label string) ui.Element {
+func dangerLook(c *ui.Context, b ui.Element) ui.Element {
 	p := theme.Of(c)
-	b := ui.ButtonBase(c).Label(label).Radius(p.Radius).Center().Gap(6).PaddingX(12).Height(32).
-		Background(p.Danger).TextColor(p.DangerForeground).Cursor(ui.CursorPointer)
-	if b.Hovered() || b.Pressed() {
-		b.Background(p.Danger.Mix(p.Foreground, 0.12))
+	b.Radius(p.Radius).Center().Gap(6).PaddingX(12).Height(32).
+		Background(p.Danger).TextColor(p.DangerForeground).Transition(controlHover)
+	if !b.IsDisabled() {
+		b.Cursor(ui.CursorPointer)
+		switch {
+		case b.Pressed():
+			b.Background(p.Tokens.ErrorActive)
+		case b.Hovered():
+			b.Background(p.Tokens.ErrorHover)
+		}
 	}
 	return b
 }
@@ -197,48 +244,36 @@ func (t Tone) color(p *theme.Palette) ui.Color {
 // Badge is a Tag in a tone: the tone's color on 12% of it.
 func Badge(c *ui.Context, text string, tone Tone) ui.Element {
 	col := tone.color(theme.Of(c))
-	return ui.Text(c, text).FontSize(12).SingleLine().Padding(1, 6).Radius(999).
+	return ui.Text(c, text).FontSize(CaptionFont).SingleLine().Padding(2, 7).Radius(999).
 		Background(col.Alpha(0.12)).TextColor(col)
 }
 
-// StatusPill draws a rounded semantic badge with an optional leading icon
-// using Kit's Tone palette tokens.
-func StatusPill(c *ui.Context, text string, icon *ui.SVG, tone Tone, compact bool) ui.Element {
-	p := theme.Of(c)
-	fg := tone.color(p)
-	bg := fg.Alpha(0.12)
-	if tone == Neutral {
-		bg = p.Muted
-	} else if tone == Caution {
-		bg = fg.Alpha(0.14)
-	}
-	fontSize, iconSize := float32(11), float32(11)
-	padV, padH := float32(1), float32(6)
-	if compact {
-		fontSize, iconSize = 10, 10
-		padV, padH = 0, 5
-	}
-	return ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(3).Padding(padV, padH).Radius(999).Background(bg).Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).FontSize(iconSize).Shrink(0).TextColor(fg)
+// Tags are short facts about a record as Tags in the emphasis color, in place
+// of a line joined by separators: each reads apart from the others.
+func Tags(c *ui.Context, tags ...string) ui.Element {
+	return ui.Row(c).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		for i, tag := range tags {
+			if tag != "" {
+				Tag(c.Key(i), tag).Shrink(0)
+			}
 		}
-		ui.Text(c, text).FontSize(fontSize).FontWeight(500).SingleLine().Shrink(0).TextColor(fg)
 	})
 }
 
-// StatusIndicator draws an inline semantic status readout (icon + text) with
-// no pill fill, pairing color with icon and text.
-func StatusIndicator(c *ui.Context, text string, icon *ui.SVG, tone Tone, compact bool) ui.Element {
-	fg := tone.color(theme.Of(c))
-	fontSize, iconSize := float32(11), float32(11)
-	if compact {
-		fontSize, iconSize = 10, 10
-	}
-	return ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(3).Children(func() {
-		if icon != nil {
-			ui.Icon(c, icon).FontSize(iconSize).Shrink(0).TextColor(fg)
-		}
-		ui.Text(c, text).FontSize(fontSize).FontWeight(500).SingleLine().Shrink(0).TextColor(fg)
+// IconBadge is a Badge led by a glyph: metadata such as a project or a
+// checklist marker in the same pill, the glyph a step below the text.
+func IconBadge(c *ui.Context, icon *ui.SVG, text string, tone Tone) ui.Element {
+	col := tone.color(theme.Of(c))
+	return badgeWithGlyph(c, text, col, func(size float32) {
+		ui.Icon(c, icon).FontSize(size).TextColor(col).Shrink(0)
+	})
+}
+
+func badgeWithGlyph(c *ui.Context, text string, col ui.Color, glyph func(float32)) ui.Element {
+	return ui.Row(c).Shrink(1).MinWidth(0).Gap(4).AlignItems(ui.Center).Padding(2, 7, 2, 6).Radius(999).
+		Background(col.Alpha(0.12)).TextColor(col).Children(func() {
+		glyph(11)
+		ui.Text(c, text).FontSize(CaptionFont).TextColor(col).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0)
 	})
 }
 

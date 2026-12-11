@@ -1,8 +1,8 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // Settings building blocks: a page frame, groups with a header over a card of
@@ -13,15 +13,21 @@ const PageWidth = 800
 
 // Page is a settings page: a scrolling column at most 800 wide, padded 24,
 // its title (18, semibold) and description (14, muted) over its groups 24
-// apart. key keeps each page's scroll place.
-func Page(c *ui.Context, key any, title, description string, body func()) ui.Element {
+// apart. Optional actions sit at the header's trailing edge, centered beside
+// its title and description. key keeps each page's scroll place.
+func Page(c *ui.Context, key any, title, description string, body func(), actions ...func()) ui.Element {
 	p := theme.Of(c)
 	return ui.Scroll(c.Key(key)).Fill().Children(func() {
 		ui.Column(c).FillWidth().MaxWidth(PageWidth).Margin(0, ui.Auto).Padding(24).Gap(24).Children(func() {
-			ui.Column(c).Gap(8).Children(func() {
-				ui.Text(c, title).FontSize(18).FontWeight(600).TextColor(p.Foreground)
-				if description != "" {
-					ui.Text(c, description).FontSize(14).TextColor(p.MutedForeground)
+			ui.Row(c.Key("heading")).Gap(16).AlignItems(ui.Center).Children(func() {
+				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
+					ui.Text(c, title).FontSize(PageTitleFont).TextColor(p.Foreground)
+					if description != "" {
+						ui.Text(c, description).FontSize(RowFont).TextColor(p.MutedForeground)
+					}
+				})
+				if len(actions) > 0 && actions[0] != nil {
+					ui.Row(c.Key("actions")).Shrink(0).MaxWidthPercent(50).Gap(8).Children(actions[0])
 				}
 			})
 			body()
@@ -39,10 +45,10 @@ func Group(c *ui.Context, key any, title, description string, actions, body func
 			ui.Row(c).MinHeight(32).Gap(8).Children(func() {
 				ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(TitleGap).Children(func() {
 					if title != "" {
-						ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.SurfaceTitle)
+						ui.Text(c, title).FontSize(RowFont).TextColor(p.SurfaceTitle)
 					}
 					if description != "" {
-						ui.Text(c, description).FontSize(14).TextColor(p.MutedForeground)
+						ui.Text(c, description).FontSize(RowFont).TextColor(p.MutedForeground)
 					}
 				})
 				if actions != nil {
@@ -99,17 +105,32 @@ func LeadRow(c *ui.Context, key any, lead func(), title, description string, con
 	})
 }
 
-// RowText is a list row's text at the row metrics: the title in the body
-// size and regular weight over its description in the same size, muted,
-// TitleGap below. description may be "".
-func RowText(c *ui.Context, title, description string) ui.Element {
-	p := theme.Of(c)
-	return ui.Column(c).MinWidth(0).Gap(TitleGap).Children(func() {
-		ui.Text(c, title).FontSize(RowFont).TextColor(p.SurfaceForeground)
-		if description != "" {
-			ui.Text(c, description).FontSize(RowFont).TextColor(p.Description())
+// LeadTagRow is LeadRow with Tags after the title: short facts, such as a
+// price, that read apart from the description instead of joined to it.
+func LeadTagRow(c *ui.Context, key any, lead func(), title string, tags []string, description string, control func()) ui.Element {
+	return ui.Row(c.Key(key)).Padding(RowPad, 0).Gap(16).MinHeight(RowMinHeight).Children(func() {
+		ui.Row(c).Grow(1).Shrink(1).MinWidth(0).Gap(RowIconGap).Children(func() {
+			if lead != nil {
+				ui.Row(c.Key("lead")).Size(RowIcon, RowIcon).Shrink(0).Center().Children(lead)
+			}
+			RowText(c, title, description, tags...).Grow(1).Shrink(1)
+		})
+		if control != nil {
+			ui.Row(c).Shrink(0).Gap(8).Children(control)
 		}
 	})
+}
+
+// RowText is a list row's text at the row metrics: the title in the body
+// size and regular weight, with any tags after it, over its description in
+// the same size, muted, TitleGap below. description may be "".
+func RowText(c *ui.Context, title, description string, tags ...string) ui.Element {
+	p := theme.Of(c)
+	o := MetaProps{Title: title, Description: description, WrapTitle: len(tags) == 0, DescriptionColor: p.Description()}
+	if len(tags) > 0 {
+		o.AfterTitle = func() { Tags(c, tags...).Shrink(0).MaxWidthPercent(50).ClipX() }
+	}
+	return Meta(c, o).TextColor(p.SurfaceForeground)
 }
 
 // SwitchRow is a setting turned on and off.
@@ -121,14 +142,32 @@ func SwitchRow(c *ui.Context, key any, title, description string, on *bool) bool
 	return changed
 }
 
-// SelectRow is a choice among options, shown as labels; *chosen is the
-// option chosen.
-func SelectRow(c *ui.Context, key any, title, description string, chosen *string, options []string) bool {
+// FormSwitch is a compact, rounded-bordered toggle field for forms and dialogs,
+// visually aligned with TextInput and SelectField controls.
+func FormSwitch(c *ui.Context, key any, title, description string, on *bool, disabled bool) bool {
+	p := theme.Of(c)
+	padY := float32(8)
+	if description != "" {
+		padY = 10
+	}
+	titleColor := p.Foreground
+	if disabled {
+		titleColor = p.MutedForeground
+	}
 	changed := false
-	Row(c, key, title, description, func() {
-		var b ui.Element
-		b, changed = Select(c.Key("select"), "setting-"+title, title, chosen, options, false)
-		b.MinWidth(160)
+	row := ui.Row(c.Key(key)).FillWidth().MinHeight(40).Padding(padY, 12).Gap(12).AlignItems(ui.Center).
+		Radius(p.Radius).Border(1, p.Input).Background(p.Foreground.Alpha(0.02))
+	if !disabled && row.Hovered() {
+		row.Background(p.Foreground.Alpha(0.04))
+	}
+	row.Children(func() {
+		ui.Column(c.Key("text")).Grow(1).Shrink(1).MinWidth(0).Gap(TitleGap).Children(func() {
+			ui.Text(c.Key("title"), title).FontSize(RowFont).TextColor(titleColor)
+			if description != "" {
+				ui.Text(c.Key("desc"), description).FontSize(CaptionFont).TextColor(p.Description())
+			}
+		})
+		changed = ui.Switch(c.Key("switch"), on).Label(title).Disabled(disabled).Changed()
 	})
 	return changed
 }
@@ -140,56 +179,6 @@ func SegmentedRow(c *ui.Context, key any, title, description string, chosen *int
 		changed = Segmented(c, "segments", chosen, labels, SegmentedProps{}).Label(title).Changed()
 	})
 	return changed
-}
-
-// TextRow is a line of text; placeholder may be "".
-func TextRow(c *ui.Context, key any, title, description, placeholder string, value *string) ui.Element {
-	var input ui.Element
-	Row(c, key, title, description, func() {
-		input = ui.TextInput(c.Key("input"), value).Label(title).Placeholder(placeholder).Width(240)
-	})
-	return input
-}
-
-// SecretRow is a line of text hidden as it is typed, as an API key.
-func SecretRow(c *ui.Context, key any, title, description, placeholder string, value *string) ui.Element {
-	var input ui.Element
-	Row(c, key, title, description, func() {
-		input = ui.TextInput(c.Key("secret"), value).Password().Label(title).Placeholder(placeholder).Width(240)
-	})
-	return input
-}
-
-// NumberRow is a number between lo and hi.
-func NumberRow(c *ui.Context, key any, title, description string, value *float64, lo, hi, step float64) bool {
-	changed := false
-	Row(c, key, title, description, func() {
-		changed = ui.NumberInput(c.Key("number"), value, lo, hi, step).Label(title).Width(120).Changed()
-	})
-	return changed
-}
-
-// SliderRow is a number on a slider, its value shown after it by label.
-func SliderRow(c *ui.Context, key any, title, description string, value *float64, lo, hi, step float64, label string) bool {
-	p := theme.Of(c)
-	changed := false
-	Row(c, key, title, description, func() {
-		changed = ui.StepSlider(c.Key("slider"), value, lo, hi, step).Label(title).Width(200).Changed()
-		ui.Text(c, label).FontSize(14).Width(48).TextAlign(ui.End).TextColor(p.MutedForeground)
-	})
-	return changed
-}
-
-// ButtonRow is a setting acted on with a button: Secondary, or Danger for
-// what removes something.
-func ButtonRow(c *ui.Context, key any, title, description, action string, danger bool, onClick func()) {
-	Row(c, key, title, description, func() {
-		b := Secondary(c.Key("action"), action)
-		if danger {
-			b = Danger(c.Key("action"), action)
-		}
-		b.OnClick(onClick)
-	})
 }
 
 // WideRow is a Row whose control takes 256 DIPs and wraps under the title
@@ -219,11 +208,17 @@ func Entry(c *ui.Context, key any, content, control, actions func()) ui.Element 
 // Record is an entry's content: a medium title over a muted detail,
 // TitleGap below, each on one line; detail may be "".
 func Record(c *ui.Context, title, detail string) {
+	Meta(c, MetaProps{Title: title, Description: detail, DescriptionLines: 1}).TextColor(theme.Of(c).SurfaceForeground)
+}
+
+// TagRecord is Record with its facts as Tags under the title in place of
+// a detail line.
+func TagRecord(c *ui.Context, title string, tags ...string) {
 	p := theme.Of(c)
 	ui.Column(c).MinWidth(0).Gap(TitleGap).Children(func() {
-		ui.Text(c, title).FontSize(RowFont).FontWeight(500).SingleLine().TextColor(p.SurfaceForeground)
-		if detail != "" {
-			ui.Text(c, detail).FontSize(RowFont).SingleLine().TextColor(p.MutedForeground)
+		ui.Text(c, title).FontSize(RowFont).SingleLine().TextColor(p.SurfaceForeground)
+		if len(tags) > 0 {
+			Tags(c, tags...)
 		}
 	})
 }
@@ -241,7 +236,7 @@ func Action(c *ui.Context, icon *ui.SVG, label string, disabled bool) ui.Element
 // TextAction is an entry's small ghost button with a label.
 func TextAction(c *ui.Context, label string, disabled bool) ui.Element {
 	b := GhostLook(c, ui.ButtonBase(c).Label(label).Disabled(disabled), false).Height(28).PaddingX(8).
-		Children(func() { ui.Text(c, label).FontSize(14).SingleLine() })
+		Children(func() { ui.Text(c, label).FontSize(RowFont).SingleLine() })
 	if disabled {
 		b.Opacity(0.5)
 	}
@@ -256,7 +251,7 @@ func TextActionBusy(c *ui.Context, label string, disabled, busy bool) ui.Element
 			if busy {
 				Busy(c)
 			}
-			ui.Text(c, label).FontSize(14).SingleLine()
+			ui.Text(c, label).FontSize(RowFont).SingleLine()
 		})
 	if disabled && !busy {
 		b.Opacity(0.5)
@@ -272,8 +267,14 @@ const (
 	RowPad = 12
 	// RowMinHeight is the height of a row with a title alone.
 	RowMinHeight = 56
+	// PageTitleFont is the size of a page's main heading.
+	PageTitleFont = 18
+	// DialogTitleFont is the size of a modal dialog's title.
+	DialogTitleFont = 16
 	// RowFont is the size of a row's title and of its description.
 	RowFont = 14
+	// CaptionFont is the size of quiet metadata such as timestamps and tags.
+	CaptionFont = 12
 	// TitleGap is the space between a row's title and its description
 	// (settings rows, records, media rows).
 	TitleGap = 5

@@ -6,7 +6,7 @@ import (
 
 	"github.com/ELY-Open-Source/CrychicUI/diagram"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	limudiagram "github.com/firede/limu/diagram"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"

@@ -1,8 +1,8 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // Resource cards: plugins, skills, market entries and teams are this card,
@@ -15,13 +15,16 @@ func Grid(c *ui.Context, cards func()) ui.Element {
 
 // ResourceCard is a card: a filled box with a 1 DIP border, radius 8,
 // padded 16 by 12, holding a summary button (its tile, a semibold title
-// and two lines of muted description at 75%) that opens it, and actions
+// and a single line of muted description at 75%) that opens it, and actions
 // after it. actions gets whether the pointer is over the card, for the
 // actions shown only then; open and actions may be nil.
 func ResourceCard(c *ui.Context, key any, title, description string, tile func(), open func(), actions func(hovered bool)) {
 	p := theme.Of(c)
-	card := Frost(c, ui.Row(c.Key(key)).MinWidth(0).Gap(12).Padding(12, 16).Radius(p.RadiusLg).Border(1, p.Border), p.Surface, CardTint)
+	card := Frost(c, ui.Row(c.Key(key)).MinWidth(0).Gap(12).Padding(12, 16).Radius(p.RadiusLg).Border(1, p.Border).Transition(controlHover), p.Surface, CardTint)
 	hovered := card.Hovered() || card.FocusWithin()
+	if hovered && open != nil {
+		card.Background(p.Hover).Border(1, p.Foreground.Alpha(0.16))
+	}
 	card.Children(func() {
 		b := ui.ButtonBase(c.Key("summary")).Label(title).Grow(1).Shrink(1).MinWidth(0).Gap(12).Justify(ui.Start)
 		if open != nil {
@@ -31,9 +34,9 @@ func ResourceCard(c *ui.Context, key any, title, description string, tile func()
 			if tile != nil {
 				ui.Row(c).Shrink(0).Children(tile)
 			}
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600).SingleLine().TextColor(p.SurfaceForeground)
-				ui.Text(c, description).FontSize(14).MaxLines(2).TextColor(p.MutedForeground.Alpha(0.75))
+			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(TitleGap).Children(func() {
+				ui.Text(c, title).FontSize(RowFont).SingleLine().TextColor(p.SurfaceForeground)
+				ui.Text(c, description).FontSize(CaptionFont).SingleLine().Ellipsis("…").TextColor(p.Description())
 			})
 		})
 		if actions != nil {

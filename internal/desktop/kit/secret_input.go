@@ -1,9 +1,9 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
+	"github.com/egoist/mygo/ui"
 )
 
 // SecretInputProps are a SecretInput's options.

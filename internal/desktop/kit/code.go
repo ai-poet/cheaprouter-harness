@@ -1,15 +1,17 @@
 package kit
 
 import (
+	"runtime"
 	"strings"
 	"sync"
+	"weak"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/markdown"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 // Code and diffs are MyGo's editor: editor.View for code and text
@@ -24,7 +26,7 @@ var codeFont = ui.Font{Family: "monospace", Size: 13}
 const codeLine = 1.6
 
 type codeThemeKey struct {
-	p    *theme.Palette
+	p    weak.Pointer[theme.Palette]
 	look codeLook
 }
 
@@ -52,12 +54,18 @@ func CodeTheme(c *ui.Context, tint bool) *editor.Theme {
 }
 
 func codeTheme(c *ui.Context, look codeLook) *editor.Theme {
-	p := theme.Of(c)
-	key := codeThemeKey{p, look}
+	return codeThemeForPalette(theme.Of(c), look, func() *editor.Theme {
+		return editor.DefaultTheme(c.Theme())
+	})
+}
+
+func codeThemeForPalette(p *theme.Palette, look codeLook, defaultTheme func() *editor.Theme) *editor.Theme {
+	key := codeThemeKey{weak.Make(p), look}
 	if t, ok := codeThemes.Load(key); ok {
+		runtime.KeepAlive(p)
 		return t.(*editor.Theme)
 	}
-	t := editor.DefaultTheme(c.Theme())
+	t := defaultTheme()
 	// Transparent: file tabs and sources show the surface they sit on,
 	// with no block ending at the last line, and no current-line band
 	// (as the reference's views).
@@ -86,8 +94,12 @@ func codeTheme(c *ui.Context, look codeLook) *editor.Theme {
 		t.Cursor = p.Caret
 	}
 	t.Added, t.Deleted = p.Success, p.Danger
-	codeThemes.Store(key, t)
-	return t
+	actual, loaded := codeThemes.LoadOrStore(key, t)
+	if !loaded && p != nil {
+		runtime.AddCleanup(p, func(k codeThemeKey) { codeThemes.Delete(k) }, key)
+	}
+	runtime.KeepAlive(p)
+	return actual.(*editor.Theme)
 }
 
 // codeView keeps an editor of a block of code and the text it shows.
@@ -119,15 +131,8 @@ type CodeOptions struct {
 	// Fill makes the view as high as box and scroll its own lines, so the
 	// editor's find bar stays at its top: a file's preview.
 	Fill bool
-	// KeepTrailingBreaks keeps trailing line breaks in read-only text.
+	// KeepTrailingBreaks preserves trailing line breaks in read-only previews.
 	KeepTrailingBreaks bool
-}
-
-// CodePane keeps a bounded editor with its own scrolling, for sources that
-// appear inside a larger scroll surface.
-func CodePane(c *ui.Context, text string, height float32, o CodeOptions) ui.Element {
-	o.Fill = true
-	return Code(c, ui.Column(c).Height(height).Clip(), text, o)
 }
 
 // Code is an editor of text, read-only unless Editable, as high as its
@@ -162,7 +167,6 @@ func Code(c *ui.Context, box ui.Element, text string, o CodeOptions) ui.Element 
 		look = lookTint
 	}
 	v.st.Theme = codeTheme(c, look)
-	v.st.ReadOnly = !o.Editable
 	if o.Bind != nil {
 		o.Bind(v.st)
 	}
@@ -186,18 +190,23 @@ func Code(c *ui.Context, box ui.Element, text string, o CodeOptions) ui.Element 
 }
 
 // CodeBlock is the Markdown hook (Options.CodeBlock) for code in
-// messages and documents: the language and Copy over a read-only editor
-// highlighting by the fence's language. Copy is an icon button, named by
+// messages and documents: the language and Copy over MyGo's incremental,
+// highlighted Markdown body. Copy is an icon button, named by
 // its tooltip, in place of MyGo's CopyButton, which has the icon and a
 // text: it copies the block's code and confirms with the app's toast, as
 // its other copy buttons, and waits for a block still being written to
 // close, as MyGo's.
 func CodeBlock(c *ui.Context, b *markdown.CodeBlockView) {
 	p := theme.Of(c)
-	ui.Column(c).AlignSelf(ui.Stretch).Background(p.Background.Mix(p.Foreground, 0.035)).Border(1, p.Border).
+	tint := float32(0.035)
+	if p.Dark {
+		tint = 0.05
+	}
+	ui.Column(c).AlignSelf(ui.Stretch).Background(p.Background.Mix(p.Foreground, tint)).Border(1, p.Border).
 		Radius(p.Radius).Clip().Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Padding(4, 6, 0, 12).Children(func() {
-			Level(c, ui.Text(c, b.Language).FontSize(12).TextColor(p.MutedForeground).Unselectable(), 12, b.Language)
+		ui.Row(c).AlignItems(ui.Center).Padding(4, 6, 4, 12).Background(p.Foreground.Alpha(0.03)).
+			BorderWidth(0, 0, 1, 0).BorderColor(p.Separator()).Children(func() {
+			Level(c, ui.Text(c, b.Language).FontSize(CaptionFont).TextColor(p.MutedForeground).Unselectable(), 12, b.Language)
 			ui.Spacer(c)
 			IconButton(c.Key("copy"), icons.Copy, i18n.T(c, "content_copy"), 24, false).TextColor(p.MutedForeground).
 				Disabled(b.Open).OnClick(func() {
@@ -205,8 +214,7 @@ func CodeBlock(c *ui.Context, b *markdown.CodeBlockView) {
 				Copied(c)
 			})
 		})
-		body := ui.Column(c).Padding(4, 0, 8, 4)
-		Code(c, body, b.Code(), CodeOptions{Language: editor.LanguageNamed(b.Language), Tint: true})
+		b.Body(c)
 	})
 }
 
