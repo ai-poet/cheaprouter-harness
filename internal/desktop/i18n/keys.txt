@@ -2958,3 +2958,13 @@ tool_summary_search
 tool_summary_separator
 tool_summary_worked
 tool_summary_working
+composer_edit_bot
+composer_edit_group
+composer_manage_models
+composer_no_model
+composer_notice_no_model
+composer_notice_select_model
+composer_rail_bots
+composer_rail_groups
+composer_workspace_no_project
+reference_one_recipient

@@ -4,12 +4,12 @@ import (
 	"slices"
 	"strings"
 
-	format "github.com/egoist/mygo/i18n"
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	format "github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 )
 
 // The dialog is 1040 by 680 at most and 24 DIP clear of the window's edges.
@@ -74,7 +74,7 @@ func (s *State) View(c *ui.Context) {
 						// Without the sidebar, whose first group names a
 						// remote host, the title's line does.
 						if s.o.Remote && s.o.Host != "" {
-							ui.Text(c.Key("host"), s.o.Host).FontSize(13).SingleLine().Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
+							ui.Text(c.Key("host"), s.o.Host).FontSize(kit.RowFont).SingleLine().Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
 						}
 					})
 				}
@@ -92,7 +92,7 @@ func (s *State) View(c *ui.Context) {
 				}
 				if notice != "" {
 					ui.Row(c.Key("notice")).Height(28).Shrink(0).PaddingX(16).AlignItems(ui.Center).Background(p.Muted).Children(func() {
-						ui.Text(c, i18n.T(c, notice)).FontSize(12).SingleLine().TextColor(p.MutedForeground)
+						ui.Text(c, i18n.T(c, notice)).FontSize(kit.CaptionFont).SingleLine().TextColor(p.MutedForeground)
 					})
 				}
 				s.entries(c, valid, width)
@@ -141,7 +141,7 @@ func (s *State) View(c *ui.Context) {
 // heading is the dialog's title alone, on one line in the size of the app's
 // dialog titles: what the picker chooses.
 func (s *State) heading(c *ui.Context, title string) {
-	ui.Text(c.Key("heading"), title).FontSize(16).FontWeight(600).SingleLine().Shrink(1).MinWidth(0)
+	ui.Text(c.Key("heading"), title).FontSize(kit.DialogTitleFont).SingleLine().Shrink(1).MinWidth(0)
 }
 
 // group is a group of the host's locations: its i18n key, and the locations
@@ -226,7 +226,7 @@ func (s *State) places(c *ui.Context, valid bool, title string) {
 		ui.Scroll(c.Key("locations")).Grow(1).MinHeight(0).Padding(0, 8, 12, 8).Gap(2).Children(func() {
 			groups, near := s.groups()
 			for n, g := range groups {
-				ui.Text(c.Key(g.key), s.title(c, g, n == 0)).FontSize(12).SingleLine().Padding(10, 8, 4, 8).TextColor(p.MutedForeground)
+				ui.Text(c.Key(g.key), s.title(c, g, n == 0)).FontSize(kit.CaptionFont).SingleLine().Padding(10, 8, 4, 8).TextColor(p.MutedForeground)
 				for i, loc := range g.items {
 					label := placeName(c, loc)
 					place := kit.GhostLook(c, ui.ButtonBase(c.Key([2]any{g.key, i})).Label(label), false).FillWidth().Height(30).PaddingX(8).Gap(8)
@@ -236,7 +236,7 @@ func (s *State) places(c *ui.Context, valid bool, title string) {
 					}
 					place.Justify(ui.Start).Disabled(s.busy || !valid).Children(func() {
 						ui.Icon(c, glyph(loc)).FontSize(15).Shrink(0)
-						ui.Text(c, label).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+						ui.Text(c, label).FontSize(kit.RowFont).SingleLine().Shrink(1).MinWidth(0)
 					}).OnClick(func() { s.navigate(loc.Path, push, 0) })
 				}
 			}
@@ -282,8 +282,13 @@ func kind(c *ui.Context, e Entry) string {
 // selected one. The files chosen in Files mode stay chosen only while they
 // show.
 func (s *State) arrange(c *ui.Context) {
-	s.rows = Visible(s.listing.Entries, s.Hidden, s.filter)
-	Order(s.listing.Entries, s.rows, s.sort.Column, s.sort.Descending, func(e Entry) string { return kind(c, e) })
+	inputs := arrangement{built: true, revision: s.revision, filter: s.filter, hidden: s.Hidden, sort: s.sort, locale: c.Locale()}
+	rebuilt := inputs != s.arranged
+	if rebuilt {
+		s.arranged = inputs
+		s.rows = visible(s.listing.Entries, s.lower, s.Hidden, s.filter)
+		order(s.listing.Entries, s.lower, s.rows, s.sort.Column, s.sort.Descending, func(e Entry) string { return kind(c, e) })
+	}
 	s.row = slices.IndexFunc(s.rows, func(i int) bool { return s.listing.Entries[i].Name == s.current })
 	if s.row < 0 {
 		s.current = ""
@@ -299,7 +304,9 @@ func (s *State) arrange(c *ui.Context) {
 			s.list.ScrollTo(0, ui.Start)
 		}
 	}
-	if s.chosen.Len() > 0 {
+	// Only entries that show can be chosen, so the chosen ones are checked
+	// when the rows change.
+	if rebuilt && s.chosen.Len() > 0 {
 		shown := make(map[string]bool, len(s.rows))
 		for _, i := range s.rows {
 			shown[s.listing.Entries[i].Name] = true
@@ -368,7 +375,7 @@ func (s *State) toolbar(c *ui.Context, valid, wide bool) {
 			s.naming.open, s.naming.from, s.naming.value = true, "", ""
 		})
 		kit.MenuButton(c.Key("more"), "picker-more", func(b ui.Element) {
-			kit.IconLook(c, b, icons.Ellipsis, i18n.T(c, "more"), "", 28, false)
+			kit.IconLook(c, b, icons.EllipsisVertical, i18n.T(c, "more"), "", 28, false)
 		}, func(m *kit.Menu) {
 			if m.Item(i18n.T(c, "directory_hidden")).Checked(s.Hidden).Chosen() {
 				s.Hidden = !s.Hidden
@@ -404,11 +411,12 @@ func (s *State) changed() {
 	}
 }
 
-// addressBar is the directory's path: its crumbs, each opening the
-// directories under it, or, once clicked beside them, a field taking a path.
-// Enter in the field goes there. Escape, and the focus leaving the field (a
-// click anywhere else, Tab), drop what was typed and show the crumbs again;
-// that Escape is the field's, so the dialog stays open.
+// addressBar is the directory's path: its crumbs, each navigating to its
+// directory while the chevron beside it opens the directories under it, or,
+// once clicked beside them, a field taking a path. Enter in the field goes
+// there. Escape, and the focus leaving the field (a click anywhere else, Tab),
+// drop what was typed and show the crumbs again; that Escape is the field's,
+// so the dialog stays open.
 func (s *State) addressBar(c *ui.Context, off bool) {
 	p := theme.Of(c)
 	// A path bar: the crumbs sit in a filled field.
@@ -449,7 +457,7 @@ func (s *State) addressBar(c *ui.Context, off bool) {
 		if !s.loaded {
 			// The path that is read, or failed to show, takes a click to
 			// change as any other does.
-			ui.Text(c, s.target).FontSize(13).SingleLine().Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
+			ui.Text(c, s.target).FontSize(kit.RowFont).SingleLine().Shrink(1).MinWidth(0).TextColor(p.MutedForeground)
 			ui.ButtonBase(c.Key("edit")).Label(i18n.T(c, "directory_address")).Grow(1).MinWidth(16).Height(24).
 				Disabled(off).OnClick(func() { s.editing, s.address = true, s.target })
 			reading()
@@ -457,20 +465,25 @@ func (s *State) addressBar(c *ui.Context, off bool) {
 		}
 		// A long path scrolls, showing its end: the directory itself.
 		crumbs := Crumbs(s.listing)
-		ui.ScrollHorizontal(c.Key("crumbs")).TrackScroll(&s.crumbs).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.ScrollHorizontal(c.Key("crumbs")).TrackScroll(&s.crumbs).Shrink(1).MinWidth(0).Gap(2).AlignItems(ui.Center).Children(func() {
 			for i, crumb := range crumbs {
-				if i > 0 {
-					ui.Icon(c.Key([2]any{"sep", i}), icons.ChevronRight).FontSize(14).Shrink(0).TextColor(p.MutedForeground)
+				btn := kit.GhostLook(c, ui.ButtonBase(c.Key([2]any{"crumb", i})).Label(crumb.Path), false).Height(24).PaddingX(6).MaxWidth(160).Shrink(0).Disabled(off)
+				kit.Tooltip(c, btn, crumb.Path)
+				btn.Children(func() {
+					ui.Text(c, crumb.Label).FontSize(kit.RowFont).SingleLine()
+				}).OnClick(func() {
+					if crumb.Path != s.listing.Path {
+						s.navigate(crumb.Path, push, 0)
+					}
+				})
+				if i == len(crumbs)-1 {
+					continue
 				}
+				next := crumbs[i+1].Path
 				id := "picker-crumb/" + crumb.Path
-				kit.MenuButton(c.Key([2]any{"crumb", i}), id, func(b ui.Element) {
-					kit.GhostLook(c, b.Label(crumb.Path), false).Height(24).PaddingX(6).MaxWidth(160).Shrink(0).Disabled(off)
-					kit.Tooltip(c, b, crumb.Path)
-					b.Children(func() {
-						text := ui.Text(c, crumb.Label).FontSize(13).SingleLine()
-						if i == len(crumbs)-1 {
-							text.FontWeight(600)
-						}
+				kit.MenuButton(c.Key([2]any{"sep", i}), id, func(b ui.Element) {
+					kit.GhostLook(c, b.Label(crumb.Path+" ›"), false).Width(20).Height(24).Shrink(0).Disabled(off).Children(func() {
+						ui.Icon(c, icons.ChevronRight).FontSize(14).TextColor(p.MutedForeground)
 					})
 				}, func(m *kit.Menu) {
 					list, ok := s.children[crumb.Path]
@@ -482,7 +495,7 @@ func (s *State) addressBar(c *ui.Context, off bool) {
 						m.Item(i18n.T(c, "directory_no_matches")).Disabled(true)
 					}
 					for _, child := range list {
-						if m.Item(child.Label).Icon(icons.Folder).Chosen() {
+						if m.Item(child.Label).Icon(icons.Folder).Checked(child.Path == next).Chosen() {
 							s.navigate(child.Path, push, 0)
 						}
 					}
@@ -610,23 +623,23 @@ func (s *State) entries(c *ui.Context, valid bool, width float32) {
 		var view ui.Element
 		label := func(i int) string { return entries[rows[i]].Name }
 		key := func(i int) any { return entries[rows[i]].Name }
-		// Files mode chooses several entries, by their names; the other modes
-		// one, the row the list holds.
+		// Files and Entries mode choose several entries, by their names; the
+		// other modes one, the row the list holds.
 		var chosen ui.Selector
-		if s.o.Mode == Files {
+		if s.o.Mode.several() {
 			chosen = &s.chosen
 		}
 		// A chosen row is filled with the neutral selected color (the list
 		// is built under theme.Neutral), so its tile and details keep their
 		// own colors; its name is bold.
 		on := func(i int) bool {
-			if s.o.Mode == Files {
+			if s.o.Mode.several() {
 				return s.chosen.Has(entries[rows[i]].Name)
 			}
 			return i == s.row
 		}
 		detail := func(text string) ui.Element {
-			return ui.Text(c, text).FontSize(13).SingleLine().TextColor(p.MutedForeground)
+			return ui.Text(c, text).FontSize(kit.RowFont).SingleLine().TextColor(p.MutedForeground)
 		}
 		// Hidden entries are dimmed, and so is what the mode cannot choose:
 		// the files of a directory picker.
@@ -658,7 +671,7 @@ func (s *State) entries(c *ui.Context, valid bool, width float32) {
 						s.tile(c, e, 36, 48)
 						// Two lines within the cell keep a long name's start
 						// and its end, the extension; the tip has the rest.
-						kit.Tooltip(c, ui.Text(c, e.Name).FontSize(12).FillWidth().MinWidth(0).MaxLines(2).TruncateMiddle().TextAlign(ui.Center), e.Name)
+						kit.Tooltip(c, ui.Text(c, e.Name).FontSize(kit.CaptionFont).FillWidth().MinWidth(0).MaxLines(2).TruncateMiddle().TextAlign(ui.Center), e.Name)
 					})
 				}).Grow(1).Padding(8)
 			} else {
@@ -688,7 +701,7 @@ func (s *State) entries(c *ui.Context, valid bool, width float32) {
 						dim(e, cell)
 						cell.Children(func() {
 							s.tile(c, e, 16, 16)
-							ui.Text(c, e.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+							ui.Text(c, e.Name).FontSize(kit.RowFont).SingleLine().Shrink(1).MinWidth(0)
 						})
 					case "kind":
 						detail(kind(c, e))
@@ -782,20 +795,30 @@ func (s *State) status(c *ui.Context) {
 	if hidden > 0 {
 		text = i18n.T(c, "directory_counts_hidden", "directories", dirs, "files", files, "hidden", hidden)
 	}
-	ui.Text(c.Key("status"), text).FontSize(12).SingleLine().Shrink(0).Role(ui.RoleStatus).TextColor(p.MutedForeground)
+	ui.Text(c.Key("status"), text).FontSize(kit.CaptionFont).SingleLine().Shrink(0).Role(ui.RoleStatus).TextColor(p.MutedForeground)
 }
 
 // footer is the footer bar, 52 high under a hairline: what Confirm would
-// choose, the counts, Cancel and Confirm. A directory picker always has a
-// choice, the selected directory or else the one shown, and names its path;
-// a file picker names the one file's path, counts several, and says so when
-// it has none.
+// choose, the counts, Cancel and Confirm. A directory or file-or-directory
+// picker names the selected entry's path or else the directory shown; a file
+// picker names the one file's path, counts several, and says so when it has
+// none.
 func (s *State) footer(c *ui.Context, valid bool) {
 	p := theme.Of(c)
 	paths := s.selection()
-	icon, text, path := icons.Folder, "", ""
-	if s.o.Mode != Directory {
-		icon = icons.File
+	icon, text, path := icons.File, "", ""
+	switch {
+	case s.o.Mode == Directory:
+		icon = icons.Folder
+	case s.o.Mode == FileOrDirectory:
+		icon = icons.Folder
+		if sel := s.selected(); len(sel) == 1 && sel[0] < len(s.listing.Entries) && s.listing.Entries[sel[0]].Kind == "file" {
+			icon = icons.File
+		}
+	case s.o.Mode == Entries && len(paths) == 1:
+		if sel := s.selected(); len(sel) == 1 && sel[0] < len(s.listing.Entries) && s.listing.Entries[sel[0]].Dir() {
+			icon = icons.Folder
+		}
 	}
 	switch {
 	case len(paths) == 1:
@@ -814,10 +837,10 @@ func (s *State) footer(c *ui.Context, valid bool) {
 			}
 			ui.Icon(c, icon).FontSize(14).Shrink(0)
 			if path == "" {
-				ui.Text(c, text).FontSize(12).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(c, text).FontSize(kit.CaptionFont).SingleLine().Shrink(1).MinWidth(0)
 				return
 			}
-			kit.Tooltip(c, ui.Text(c, path).Font("monospace").FontSize(12).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0), path)
+			kit.Tooltip(c, ui.Text(c, path).Font("monospace").FontSize(kit.CaptionFont).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0), path)
 		})
 		if s.loaded {
 			s.status(c)
@@ -828,7 +851,7 @@ func (s *State) footer(c *ui.Context, valid bool) {
 			if pending {
 				kit.Busy(c)
 			}
-			ui.Text(c, confirm).FontSize(14)
+			ui.Text(c, confirm).FontSize(kit.RowFont)
 		}).OnClick(s.confirm)
 		// The button says what it chooses: the path beside it, to assistive
 		// technology and in its tip.
@@ -849,13 +872,13 @@ func (s *State) nameDialog(c *ui.Context) {
 		title = i18n.T(c, "files_rename")
 	}
 	kit.Dialog(c.Key("picker-name"), &n.open, func() {
-		ui.Text(c, title).FontSize(16).FontWeight(600)
+		kit.DialogHeader(c, title)
 		input := ui.TextInput(c.Key("input"), &n.value).Placeholder(i18n.T(c, "directory_name")).Label(i18n.T(c, "directory_name")).
 			FillWidth().AutoFocus()
 		if input.Submitted() {
 			s.saveName()
 		}
-		ui.Row(c.Key("footer")).Gap(8).Justify(ui.End).Children(func() {
+		kit.DialogFooter(c, func() {
 			kit.Secondary(c.Key("cancel"), i18n.T(c, "settings_cancel")).OnClick(func() { n.open = false })
 			save := i18n.T(c, "settings_save")
 			kit.Primary(c.Key("save"), save, false).OnClick(s.saveName)

@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 func en(key string, args ...any) string { return i18n.In("en", key, args...) }
@@ -50,6 +50,7 @@ func newBench(t *testing.T, o Options) *bench {
 }
 
 func (b *bench) settle() {
+	b.tt.Frame()
 	b.tt.Advance(time.Second)
 	b.tt.Frame()
 }
@@ -313,6 +314,51 @@ func views(t *testing.T) {
 			t.Fatalf("after the sort %q is chosen at row %d of %d and %q shows %v", b.s.current, b.s.row, last, chosen, whole(chosen))
 		}
 	})
+	// The view arranges the entries before each part that reads them. The
+	// rows are built again only for another listing, filter, hidden toggle,
+	// order or language.
+	t.Run("rows are rebuilt only for a change", func(t *testing.T) {
+		b := newBench(t, Options{Mode: File, Source: NewCatalog(false).Source()})
+		same := func(rows []int) bool { return len(rows) > 0 && len(b.s.rows) > 0 && &rows[0] == &b.s.rows[0] }
+		rows := b.s.rows
+		b.tt.Frame()
+		if !same(rows) {
+			t.Fatal("a frame without a change rebuilt the rows")
+		}
+		name := b.s.listing.Entries[rows[len(rows)-1]].Name
+		b.s.filter = strings.ToUpper(name)
+		b.tt.Frame()
+		if same(rows) || len(b.s.rows) == 0 || len(b.s.rows) >= len(rows) {
+			t.Fatalf("the filter %q left %d of %d rows", b.s.filter, len(b.s.rows), len(rows))
+		}
+		for _, i := range b.s.rows {
+			if !strings.Contains(strings.ToLower(b.s.listing.Entries[i].Name), strings.ToLower(name)) {
+				t.Fatalf("the filter %q shows %q", b.s.filter, b.s.listing.Entries[i].Name)
+			}
+		}
+		b.s.filter = ""
+		b.tt.Frame()
+		if rows = b.s.rows; len(rows) == 0 {
+			t.Fatal("clearing the filter showed nothing")
+		}
+		b.s.Hidden = !b.s.Hidden
+		b.tt.Frame()
+		if same(rows) {
+			t.Fatal("the hidden toggle kept the rows")
+		}
+		rows = b.s.rows
+		b.s.reload()
+		b.settle()
+		if same(rows) {
+			t.Fatal("a directory read again kept the rows")
+		}
+		rows = b.s.rows
+		b.tt.SetLocale("zh-CN")
+		b.tt.Frame()
+		if same(rows) {
+			t.Fatal("another language kept the rows")
+		}
+	})
 	t.Run("places", func(t *testing.T) {
 		b := newBench(t, Options{Mode: Directory, Source: NewCatalog(false).Source(), Preview: true, Projects: projects})
 		marked := func() (out []string) {
@@ -408,6 +454,49 @@ func views(t *testing.T) {
 		b.press(en("directory_open"))
 		if !slices.Equal(chosen, []string{"/Users/alex/banner.png", "/Users/alex/release-notes.md"}) {
 			t.Fatalf("Confirm chose %q", chosen)
+		}
+
+		// A file-or-directory picker chooses the current directory with nothing
+		// selected, or a single selected directory or file; double-clicking a
+		// directory browses into it while double-clicking a file confirms it.
+		chosen = nil
+		b = newBench(t, Options{Mode: FileOrDirectory, Title: "plugins_package", Confirm: "directory_open", Source: NewCatalog(false).Source(), Preview: true, Choose: choose})
+		if c := b.button(en("directory_open")); c.Disabled || c.Description != "/Users/alex" {
+			t.Fatalf("FileOrDirectory with nothing selected: %+v", c)
+		}
+		b.press(en("directory_open"))
+		if !slices.Equal(chosen, []string{"/Users/alex"}) || b.s.Showing() {
+			t.Fatalf("FileOrDirectory confirm current dir chose %q", chosen)
+		}
+
+		chosen = nil
+		b = newBench(t, Options{Mode: FileOrDirectory, Title: "plugins_package", Confirm: "directory_open", Source: NewCatalog(false).Source(), Preview: true, Choose: choose})
+		b.click("scratch")
+		if c := b.button(en("directory_open")); c.Disabled || c.Description != "/Users/alex/scratch" {
+			t.Fatalf("FileOrDirectory with folder selected: %+v", c)
+		}
+		b.press(en("directory_open"))
+		if !slices.Equal(chosen, []string{"/Users/alex/scratch"}) || b.s.Showing() {
+			t.Fatalf("FileOrDirectory confirm selected folder chose %q", chosen)
+		}
+
+		chosen = nil
+		b = newBench(t, Options{Mode: FileOrDirectory, Title: "plugins_package", Confirm: "directory_open", Source: NewCatalog(false).Source(), Preview: true, Choose: choose})
+		b.double("scratch")
+		if !b.s.Showing() || b.s.listing.Path != "/Users/alex/scratch" || chosen != nil {
+			t.Fatalf("FileOrDirectory double-click folder left %q chosen=%q", b.s.listing.Path, chosen)
+		}
+		if c := b.button(en("directory_open")); c.Disabled || c.Description != "/Users/alex/scratch" {
+			t.Fatalf("FileOrDirectory inside folder: %+v", c)
+		}
+		b.press(en("directory_up"))
+		b.click("banner.png")
+		if c := b.button(en("directory_open")); c.Disabled || c.Description != "/Users/alex/banner.png" {
+			t.Fatalf("FileOrDirectory with file selected: %+v", c)
+		}
+		b.double("release-notes.md")
+		if !slices.Equal(chosen, []string{"/Users/alex/release-notes.md"}) || b.s.Showing() {
+			t.Fatalf("FileOrDirectory double-click file chose %q", chosen)
 		}
 	})
 
@@ -688,7 +777,7 @@ func views(t *testing.T) {
 		home := NewCatalog(false).Home()
 		b := newBench(t, Options{Mode: Directory, Source: NewCatalog(false).Source()})
 		crumbs := func() bool {
-			_, ok := b.control(home, ui.RoleMenuButton)
+			_, ok := b.control(home, ui.RoleButton)
 			return ok
 		}
 		edit := func(text string) {
@@ -781,7 +870,7 @@ func views(t *testing.T) {
 		for _, c := range []struct {
 			mode  Mode
 			title string
-		}{{Directory, "directory_title"}, {File, "plugins_package"}, {Files, "files_open"}} {
+		}{{Directory, "directory_title"}, {File, "files_open"}, {FileOrDirectory, "plugins_package"}, {Files, "files_open"}} {
 			b := newBench(t, Options{Mode: c.mode, Title: c.title, Confirm: "directory_open", Source: NewCatalog(false).Source(), Host: "this-mac.local"})
 			b.lacks("this-mac.local")
 			title := b.text(en(c.title))
@@ -865,8 +954,11 @@ func views(t *testing.T) {
 		// A volume names the first crumb of the paths on it.
 		b.press("Backup")
 		b.double("Archive")
-		if _, ok := b.control("/Volumes/Backup", ui.RoleMenuButton); !ok || b.s.listing.Path != "/Volumes/Backup/Archive" {
+		if _, ok := b.control("/Volumes/Backup", ui.RoleButton); !ok || b.s.listing.Path != "/Volumes/Backup/Archive" {
 			t.Fatalf("the volume is no crumb of %q: %q", b.s.listing.Path, b.tt.Texts())
+		}
+		if _, ok := b.control("/Volumes/Backup ›", ui.RoleMenuButton); !ok {
+			t.Fatalf("the volume crumb has no chevron dropdown at %q", b.s.listing.Path)
 		}
 		// The more menu holds the same groups once the sidebar gives way.
 		b.tt.SetSize(760, 560)
@@ -1023,6 +1115,77 @@ func views(t *testing.T) {
 		b.settle()
 		b.has(en("directory_trash_confirm", "name", "scratch"))
 	})
+
+	// Clicking a breadcrumb navigates directly to that directory; clicking the
+	// chevron beside it opens the dropdown of its subdirectories.
+	t.Run("breadcrumbs", func(t *testing.T) {
+		b := newBench(t, Options{Mode: Directory, Source: NewCatalog(false).Source()})
+		b.double("scratch")
+		b.double("new-project")
+		if b.s.listing.Path != "/Users/alex/scratch/new-project" {
+			t.Fatalf("navigated to %q", b.s.listing.Path)
+		}
+		// Click the chevron beside /Users/alex to open its subdirectory dropdown.
+		b.press("/Users/alex ›")
+		b.click("sailry")
+		if b.s.listing.Path != "/Users/alex/sailry" {
+			t.Fatalf("chevron dropdown led to %q, want /Users/alex/sailry", b.s.listing.Path)
+		}
+		// Click the /Users crumb directly to navigate without opening a menu.
+		b.press("/Users")
+		if b.s.listing.Path != "/Users" {
+			t.Fatalf("crumb click led to %q, want /Users", b.s.listing.Path)
+		}
+	})
+
+	// The picker remembers its last visited directory when reopened with an
+	// empty Initial, falls back quietly if it vanished, and ignores Preview.
+	t.Run("last directory", func(t *testing.T) {
+		host := newRemote()
+		b := newBench(t, Options{Mode: FileOrDirectory, Title: "plugins_package", Confirm: "directory_open", Source: host.source()})
+		b.double("scratch")
+		if b.s.listing.Path != "/Users/alex/scratch" || b.s.LastDirectory != "/Users/alex/scratch" {
+			t.Fatalf("LastDirectory = %q at %q", b.s.LastDirectory, b.s.listing.Path)
+		}
+		b.s.Close()
+		b.settle()
+
+		// Reopen with empty Initial: starts at the remembered directory.
+		b.s.Open(Options{Mode: FileOrDirectory, Title: "plugins_package", Confirm: "directory_open", Source: host.source()})
+		b.settle()
+		if b.s.listing.Path != "/Users/alex/scratch" {
+			t.Fatalf("reopened at %q, want /Users/alex/scratch", b.s.listing.Path)
+		}
+		b.s.Close()
+		b.settle()
+
+		// Explicit Initial overrides the remembered directory.
+		b.s.Open(Options{Mode: Directory, Title: "directory_title", Confirm: "directory_title", Initial: "/Users/alex/sailry", Source: host.source()})
+		b.settle()
+		if b.s.listing.Path != "/Users/alex/sailry" || b.s.LastDirectory != "/Users/alex/sailry" {
+			t.Fatalf("explicit Initial opened %q (LastDirectory=%q)", b.s.listing.Path, b.s.LastDirectory)
+		}
+		b.s.Close()
+		b.settle()
+
+		// Preview mode neither reads nor overwrites LastDirectory.
+		b.s.Open(Options{Mode: Directory, Title: "directory_title", Confirm: "directory_title", Preview: true, Source: host.source()})
+		b.settle()
+		if b.s.listing.Path != "/Users/alex" || b.s.LastDirectory != "/Users/alex/sailry" {
+			t.Fatalf("Preview opened %q (LastDirectory=%q)", b.s.listing.Path, b.s.LastDirectory)
+		}
+		b.s.Close()
+		b.settle()
+
+		// A missing remembered directory falls back to home quietly without a toast.
+		host.fail["/Users/alex/sailry"] = "directory_missing"
+		b.s.Open(Options{Mode: Directory, Title: "directory_title", Confirm: "directory_title", Source: host.source()})
+		b.settle()
+		if b.s.listing.Path != "/Users/alex" {
+			t.Fatalf("stale remembered dir fell back to %q", b.s.listing.Path)
+		}
+		b.lacks(en("directory_fallback", "path", "/Users/alex/sailry"))
+	})
 }
 
 // Another directory opens at its top, not at the row offset the one before
@@ -1063,13 +1226,13 @@ func TestSystemIcons(t *testing.T) {
 	SystemIcons.Folder = func(int) ([]byte, error) { return icon("folder") }
 	t.Cleanup(func() {
 		SystemIcons.File, SystemIcons.Type, SystemIcons.Folder = nil, nil, nil
-		clear(systemIcons)
+		systemIcons.Store(nil)
 	})
 	listing := Listing{Separator: "/", Path: "/work", Parent: "/", Entries: []Entry{
 		{Name: "docs", Kind: "directory"}, {Name: "notes.MD", Kind: "file"}, {Name: "readme.md", Kind: "file"}}}
 	source := Source{Browse: func(_ string, done func(Listing, string)) { done(listing, "") }}
 	for _, remote := range []bool{false, true} {
-		clear(systemIcons)
+		systemIcons.Store(nil)
 		clear(asked)
 		b := newBench(t, Options{Source: source, Remote: remote, Host: "host"})
 		b.settle()

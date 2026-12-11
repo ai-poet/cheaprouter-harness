@@ -704,9 +704,17 @@ func memberButton(c *ui.Context, key, name string, face func() ui.Element, overr
 	}).OnClick(pick)
 }
 
-// teamAvatar is a team's picture (kit.TeamAvatar).
+// teamAvatar renders the team's Runeglow squad avatar from its member faces,
+// falling back to TeamAvatar when no member roster is populated.
 func teamAvatar(c *ui.Context, team Team, size float32) ui.Element {
-	return kit.TeamAvatar(c, team.ID, team.Avatar, size)
+	if len(team.Members) == 0 && team.Avatar != "" {
+		return kit.TeamAvatar(c, team.ID, team.Avatar, size)
+	}
+	faces := make([]string, len(team.Members))
+	for i, m := range team.Members {
+		faces[i] = kit.MemberAvatar(m.ID, m.Avatar)
+	}
+	return kit.SquadAvatar(c, team.ID, faces, size)
 }
 
 // teamList offers actual teams with their roster summaries, then Manage teams.

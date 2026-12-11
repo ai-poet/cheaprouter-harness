@@ -2935,3 +2935,13 @@ tool_summary_search: 搜索 %{count} 次
 tool_summary_separator: ，
 tool_summary_worked: 已执行
 tool_summary_working: 执行中
+composer_edit_bot: 编辑助手
+composer_edit_group: 编辑群组
+composer_manage_models: 打开模型管理
+composer_no_model: 暂无模型
+composer_notice_no_model: 未配置可用模型，请先添加并启用模型渠道
+composer_notice_select_model: 未选择模型，请先选择可用模型后再发送
+composer_rail_bots: 助手
+composer_rail_groups: 群组
+composer_workspace_no_project: 无项目
+reference_one_recipient: 一条消息只能有一个收件人，请先移除已选收件人
