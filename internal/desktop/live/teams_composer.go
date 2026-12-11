@@ -648,6 +648,9 @@ func (r *Runtime) teamReferences(cv *viewmodel.Conversation, _ *composer.State) 
 			if contact.Kind == protocol.DirectoryBot {
 				return role.ID.String() != contact.ID
 			}
+			if contact.Kind == protocol.DirectoryTeam && contact.ID == protocol.DefaultTeamContactID {
+				return false
+			}
 			for _, team := range snapshot.Teams {
 				if team.ID.String() == contact.ID {
 					return !slices.Contains(team.Members, role.ID)

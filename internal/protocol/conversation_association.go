@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	DirectoryNamespace = "sailry"
-	DirectoryBot       = "bot"
-	DirectoryTeam      = "team"
+	DirectoryNamespace   = "sailry"
+	DirectoryBot         = "bot"
+	DirectoryTeam        = "team"
+	DefaultTeamContactID = "default"
 )
 
 func NewBotDiscussion(id RoleID) *ConversationAssociation {
@@ -19,6 +20,10 @@ func NewBotDiscussion(id RoleID) *ConversationAssociation {
 
 func NewTeamDiscussion(id TeamID) *ConversationAssociation {
 	return &ConversationAssociation{Namespace: DirectoryNamespace, Kind: DirectoryTeam, ID: id.String(), Team: &id, RequestedDirectory: DirectoryTeam}
+}
+
+func NewDefaultTeamDiscussion() *ConversationAssociation {
+	return &ConversationAssociation{Namespace: DirectoryNamespace, Kind: DirectoryTeam, ID: DefaultTeamContactID, RequestedDirectory: DirectoryTeam}
 }
 
 type ConversationAssociation struct {
@@ -35,6 +40,10 @@ type ConversationAssociation struct {
 
 func (value *ConversationAssociation) IsDirectoryDiscussion() bool {
 	return value != nil && value.Directory != ""
+}
+
+func (value *ConversationAssociation) IsDefaultTeamDiscussion() bool {
+	return value != nil && value.IsDirectoryDiscussion() && value.Directory == DirectoryTeam && value.ID == DefaultTeamContactID && value.Team == nil
 }
 
 // IsOwnerReview identifies a native review association without treating it as

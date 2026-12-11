@@ -340,6 +340,12 @@ CREATE TABLE IF NOT EXISTS teams (
     key TEXT NOT NULL UNIQUE,
     body BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS pinned_contacts (
+    user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact TEXT NOT NULL,
+    pinned_at_ms INTEGER NOT NULL CHECK(pinned_at_ms>0),
+    PRIMARY KEY(user,contact)
+);
 CREATE TABLE IF NOT EXISTS team_settings (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     body BLOB NOT NULL

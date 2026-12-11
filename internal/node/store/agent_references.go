@@ -235,11 +235,30 @@ func validateAgentReferences(ctx context.Context, db *sql.Conn, session protocol
 			index := slices.IndexFunc(session.Roles.Profiles, func(profile protocol.RoleProfile) bool {
 				return profile.ID == selected.ID && profile.Revision == selected.Revision
 			})
-			if index < 0 {
+			if index >= 0 {
+				if err := CapturedRoleAvailability(session.Roles, session.Roles.Profiles[index]); err != nil {
+					return err
+				}
+			} else if isDefaultTeamDirectory(session.Association) && session.Profile == nil {
+				role, err := readSelectedRole(ctx, db, selected)
+				if err != nil {
+					return invalid("select one role from the frozen session roster")
+				}
+				effective := role.Model
+				if override, ok := session.Roles.Models[role.ID]; ok {
+					effective = &override
+				}
+				if effective != nil {
+					provider, err := listedRoleProvider(ctx, db, effective.Provider)
+					if err != nil {
+						return err
+					}
+					if err := validateRoleModel(provider, *effective); err != nil {
+						return err
+					}
+				}
+			} else {
 				return invalid("select one role from the frozen session roster")
-			}
-			if err := CapturedRoleAvailability(session.Roles, session.Roles.Profiles[index]); err != nil {
-				return err
 			}
 			recipient = "agent"
 		case "team":
