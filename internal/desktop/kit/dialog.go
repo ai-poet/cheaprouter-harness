@@ -31,21 +31,21 @@ package kit
 import (
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
-// Field is a dialog's labeled control: a 14 DIP label over it, a muted
-// hint under it ("" for none).
+// Field draws a label above its control and an optional hint below it.
 func Field(c *ui.Context, key any, label, hint string, control func()) {
 	p := theme.Of(c)
+	size := c.Theme().FontSize
 	ui.Column(c.Key(key)).Gap(8).Children(func() {
-		ui.Text(c, label).FontSize(14).FontWeight(500).TextColor(p.PopoverForeground)
+		ui.Text(c, label).FontSize(size).TextColor(p.PopoverForeground)
 		control()
 		if hint != "" {
-			ui.Text(c, hint).FontSize(12).TextColor(p.MutedForeground)
+			ui.Text(c, hint).FontSize(CaptionFont).LineHeight(1.4).TextColor(p.Description())
 		}
 	})
 }
@@ -68,13 +68,67 @@ func Dialog(c *ui.Context, open *bool, fn func(), options ...DialogOptions) ui.E
 	return dialog(c, open, true, o, fn)
 }
 
-// dialogPadding is a Dialog's padding around its content.
-const dialogPadding = 20
+// dialogPadding is a Dialog's padding around its content, and dialogGap is the
+// vertical gap between its direct children (header, body, footer).
+const (
+	dialogPadding = 20
+	dialogGap     = 12
+	// dialogHeaderInset clears the top-right 28 DIP close button with breathing room.
+	dialogHeaderInset = 32
+	// dialogHeaderBottom adds to dialogGap (12) for 20 DIP effective header-to-body spacing.
+	dialogHeaderBottom = 8
+	// dialogFooterTop adds to dialogGap (12) for 24 DIP effective body-to-footer spacing.
+	dialogFooterTop = 12
+)
 
 // DialogInset is how far a Dialog's content sits from each side of the
 // panel: its padding and the panel's 1 DIP edge. A dialog sized to fit
 // content of a known width adds it on both sides.
 const DialogInset = dialogPadding + 1
+
+// dialogRingRoom is how far a focus ring reaches past its control: MyGo's
+// ring margin for the theme's default ring.
+const dialogRingRoom = 4
+
+// DialogBody is a Dialog's scrolling body. A scroll clips at its edge, so
+// it reaches dialogRingRoom into the Dialog's padding and pads its content
+// back by as much: the content sits where it did, and the focus ring of a
+// control at an edge draws whole instead of cut by the clip.
+func DialogBody(c *ui.Context) ui.Element {
+	return ui.Scroll(c).Margin(-dialogRingRoom).Padding(dialogRingRoom)
+}
+
+// DialogHeader renders a standard modal header with a title, keeping clear of
+// Dialog's top-right close button and applying consistent bottom spacing before
+// the modal body.
+func DialogHeader(c *ui.Context, title string) ui.Element {
+	p := theme.Of(c)
+	return ui.Column(c.Key("head")).FillWidth().Shrink(0).Padding(0, dialogHeaderInset, dialogHeaderBottom, 0).Children(func() {
+		ui.Text(c, title).FontSize(DialogTitleFont).TextColor(p.PopoverForeground)
+	})
+}
+
+// DialogHeaderRow renders a horizontal modal header (for a back button, icon,
+// or trailing badge) with the same close-button clearance and bottom spacing as
+// DialogHeader.
+func DialogHeaderRow(c *ui.Context, fn func()) ui.Element {
+	return ui.Row(c.Key("head")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Padding(0, dialogHeaderInset, dialogHeaderBottom, 0).Children(func() {
+		if fn != nil {
+			fn()
+		}
+	})
+}
+
+// DialogFooter renders a standard modal action row with consistent top spacing
+// below the modal body. Callers needing left/right alignment can chain
+// .Justify(ui.SpaceBetween) or include ui.Spacer inside fn.
+func DialogFooter(c *ui.Context, fn func()) ui.Element {
+	return ui.Row(c.Key("footer")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Padding(dialogFooterTop, 0, 0, 0).Children(func() {
+		if fn != nil {
+			fn()
+		}
+	})
+}
 
 // DialogOptions change how Dialog frames its content.
 type DialogOptions struct {
@@ -85,6 +139,10 @@ type DialogOptions struct {
 	// size and keeps clear of the close button, 28 DIP square, 12 from the
 	// top and the right.
 	Bleed bool
+	// Close, when set, runs on the close button in place of clearing *open,
+	// so a dialog with nested views can close entirely while Escape and the
+	// backdrop still clear *open, for it to step back.
+	Close func()
 }
 
 // BareDialog is Dialog without its close button, for content that draws
@@ -141,15 +199,15 @@ func dialog(c *ui.Context, open *bool, closer bool, o DialogOptions, fn func()) 
 			panel.Padding(0).Gap(0).MaxWidth(w - 48).MaxHeight(h - 48).Clip()
 		} else {
 			back.Justify(ui.Start).Padding(h/10, 0, 0, 0)
-			panel.Padding(dialogPadding).Gap(12).MaxWidth(w - 40).MaxHeight(h*0.9 - 20)
+			panel.Padding(dialogPadding).Gap(dialogGap).MaxWidth(w - 40).MaxHeight(h*0.9 - 20)
 		}
-		Floating(c, panel).Scale(scale, scale).Opacity(shown)
+		FloatingDialog(c, panel).Scale(scale, scale).Opacity(shown)
 		fn()
 		if !closer {
 			return
 		}
 		b := ui.ButtonBase(c.Key("dialog-close")).Label(i18n.T(c, "close")).Size(28, 28).Radius(p.Radius).Absolute().Top(12).Right(12).
-			Center().Cursor(ui.CursorPointer).Transition(toastHover)
+			Center().Cursor(ui.CursorPointer).Transition(dialogHover)
 		if b.Hovered() {
 			b.Background(p.Hover).TextColor(p.Foreground)
 		} else {
@@ -157,7 +215,11 @@ func dialog(c *ui.Context, open *bool, closer bool, o DialogOptions, fn func()) 
 		}
 		b.Children(func() { ui.Icon(c, icons.Close).FontSize(16) })
 		if b.Clicked() {
-			*open = false
+			if o.Close != nil {
+				o.Close()
+			} else {
+				*open = false
+			}
 		}
 	})
 	switch {
@@ -177,7 +239,9 @@ func dialog(c *ui.Context, open *bool, closer bool, o DialogOptions, fn func()) 
 type dialogState struct{ shown, closing, entered bool }
 
 var (
-	dialogIn   = ui.Animation{Duration: 220 * time.Millisecond, Ease: softEase}
-	dialogOut  = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 1, 1)}
-	dialogFade = ui.Animation{Duration: 180 * time.Millisecond, Ease: softEase}
+	dialogEase  = ui.CubicBezier(0.32, 0.72, 0, 1)
+	dialogHover = ui.ElementTransition{Duration: 160 * time.Millisecond, Ease: dialogEase, Colors: true}
+	dialogIn    = ui.Animation{Duration: 220 * time.Millisecond, Ease: dialogEase}
+	dialogOut   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 1, 1)}
+	dialogFade  = ui.Animation{Duration: 180 * time.Millisecond, Ease: dialogEase}
 )

@@ -1,21 +1,24 @@
 package kit
 
 import (
+	"image/color"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/uitest"
+	"github.com/egoist/mygo/ui"
 )
 
 // The menu paints the floating color, highlights in accent.background
 // (Palette.Hover), not the primary, and reports the item chosen.
 func TestMenuLooksAndChooses(t *testing.T) {
+	uitest.Parallel(t)
 	var p *theme.Palette
 	got := ""
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := uitest.New(func(c *ui.Context) {
 		theme.Apply(c, "", theme.Light)
 		p = theme.Of(c)
 		ui.Column(c).Fill().Padding(20).Children(func() {
@@ -29,8 +32,7 @@ func TestMenuLooksAndChooses(t *testing.T) {
 				}
 			})
 		})
-	}, 400, 300)
-	tt.Frame()
+	}, 400, 300, 1, "", ui.TesterOptions{})
 	if err := tt.Click("Open"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +74,10 @@ func TestMenuLooksAndChooses(t *testing.T) {
 	// A window that sweeps its menus each frame keeps the clicks of the frame
 	// before, and a menu whose button left does not come back open with it.
 	t.Run("swept", func(t *testing.T) {
+		uitest.Parallel(t)
 		shown := true
 		var states int
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := uitest.Fast(func(c *ui.Context) {
 			SweepMenus(c)
 			theme.Apply(c, "", theme.Light)
 			ui.Column(c).Fill().Padding(20).Children(func() {
@@ -85,8 +88,7 @@ func TestMenuLooksAndChooses(t *testing.T) {
 				}
 			})
 			states = len(*ui.Local(c.Root(), menuOpen{}, func() map[string]*menuEntry { return nil }))
-		}, 400, 300)
-		tt.Frame()
+		}, 400, 300, "")
 		if err := tt.Click("Open"); err != nil {
 			t.Fatal(err)
 		}
@@ -108,8 +110,9 @@ func TestMenuLooksAndChooses(t *testing.T) {
 	})
 	// A submenu opens from its item and its items are chosen as the menu's.
 	t.Run("Submenu", func(t *testing.T) {
+		uitest.Parallel(t)
 		got := ""
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := uitest.Fast(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Light)
 			ui.Column(c).Fill().Padding(20).Children(func() {
 				MenuButton(c, "test", func(b ui.Element) {
@@ -127,8 +130,7 @@ func TestMenuLooksAndChooses(t *testing.T) {
 					})
 				})
 			})
-		}, 400, 300)
-		tt.Frame()
+		}, 400, 300, "")
 		if err := tt.Click("Open"); err != nil {
 			t.Fatal(err)
 		}
@@ -151,8 +153,9 @@ func TestMenuLooksAndChooses(t *testing.T) {
 	// An item's own button runs its action and closes the menu without
 	// choosing the item.
 	t.Run("item action", func(t *testing.T) {
+		uitest.Parallel(t)
 		chosen, acted := false, 0
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := uitest.Fast(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Light)
 			ui.Column(c).Fill().Padding(20).Children(func() {
 				MenuButton(c, "test", func(b ui.Element) {
@@ -163,8 +166,7 @@ func TestMenuLooksAndChooses(t *testing.T) {
 					}
 				})
 			})
-		}, 400, 300)
-		tt.Frame()
+		}, 400, 300, "")
 		if err := tt.Click("Open"); err != nil {
 			t.Fatal(err)
 		}
@@ -185,8 +187,9 @@ func TestMenuLooksAndChooses(t *testing.T) {
 	// warning's description in the warning color, and nothing redrawn at
 	// rest.
 	t.Run("choice rows", func(t *testing.T) {
+		uitest.Parallel(t)
 		var p *theme.Palette
-		tt := ui.NewTesterWith(func(c *ui.Context) {
+		tt := uitest.New(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Dark)
 			p = theme.Of(c)
 			ui.Column(c).Fill().Padding(20).Children(func() {
@@ -198,8 +201,7 @@ func TestMenuLooksAndChooses(t *testing.T) {
 					m.Item("Gamma").Description("Third").Icon(icons.TriangleAlert).Tint(theme.Tints[3]).Warning().Chosen()
 				})
 			})
-		}, 400, 300, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
-		tt.Frame()
+		}, 400, 300, 1, "", ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
 		if err := tt.Click("Open"); err != nil {
 			t.Fatal(err)
 		}
@@ -244,8 +246,8 @@ func TestMenuLooksAndChooses(t *testing.T) {
 		if alpha, beta := item("Alpha"), item("Beta"); !alpha.Checked || beta.Checked {
 			t.Errorf("checked: Alpha %v, Beta %v", alpha.Checked, beta.Checked)
 		}
-		if got, rest := edge("Alpha"), edge("Beta"); !near(got, rest) {
-			t.Errorf("the checked row is filled %v, a row at rest %v", got, rest)
+		if got, want := edge("Alpha"), blend(p.Selected(), edge("Beta")); !near(got, want) {
+			t.Errorf("the checked row is %v, want the selected fill %v", got, want)
 		}
 		if most, _ := chroma(tile("Alpha")); most < 60 {
 			t.Errorf("the tinted tile's color is %d apart, want its tint", most)
@@ -272,8 +274,8 @@ func TestMenuLooksAndChooses(t *testing.T) {
 		if got, want := edge("Gamma"), blend(p.Hover, rest); !near(got, want) {
 			t.Errorf("the highlighted row is %v, want accent.background %v", got, want)
 		}
-		if got := edge("Alpha"); !near(got, rest) {
-			t.Errorf("the checked row is filled %v beside the highlight", got)
+		if got, want := edge("Alpha"), blend(p.Selected(), rest); !near(got, want) {
+			t.Errorf("the checked row is %v beside the highlight, want the selected fill %v", got, want)
 		}
 		tt.Advance(time.Second)
 		if tt.FramePending() {
@@ -282,20 +284,68 @@ func TestMenuLooksAndChooses(t *testing.T) {
 	})
 }
 
+// The select uses the text input's border for pointer and keyboard feedback.
+func TestSelectFocusFitsField(t *testing.T) {
+	uitest.Parallel(t)
+	chosen, text := "Alpha", ""
+	tt := uitest.New(func(c *ui.Context) {
+		theme.Apply(c, "", theme.Dark)
+		ui.Column(c).Fill().Padding(20).Gap(8).Children(func() {
+			b, _ := Select(c.Key("select"), "select", "Pick", &chosen, []string{"Alpha"}, false)
+			b.FillWidth()
+			ui.TextInput(c.Key("input"), &text).Label("Name").FillWidth()
+		})
+	}, 240, 150, 1, "", uitest.Quiet)
+	edge := func(label string) [6]color.RGBA {
+		t.Helper()
+		control, ok := tt.Access(label)
+		if !ok {
+			t.Fatalf("missing %s", label)
+		}
+		x, y := int(control.Bounds.X), int(control.Bounds.Y+control.Bounds.H/2)
+		img := tt.Image()
+		var pixels [6]color.RGBA
+		for i := range pixels {
+			pixels[i] = img.RGBAAt(x-3+i, y)
+		}
+		return pixels
+	}
+	hover := func(label string) [6]color.RGBA {
+		control, _ := tt.Access(label)
+		tt.Move(control.Bounds.X+10, control.Bounds.Y+5)
+		tt.Frame()
+		return edge(label)
+	}
+	rest := edge("Pick")
+	if got, want := hover("Pick"), hover("Name"); got != want || got == rest {
+		t.Fatalf("hovered select edge %v, input %v, resting %v", got, want, rest)
+	}
+	tt.Move(0, 0)
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	focused := edge("Pick")
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if want := edge("Name"); focused != want || focused[3] == rest[3] {
+		t.Fatalf("focused select edge %v, input %v, resting %v", focused, want, rest)
+	}
+}
+
 // The form controls line up with a text input.
 func TestControlsMatchInput(t *testing.T) {
+	uitest.Parallel(t)
 	// A select has a text input's height, and its dropdown is as wide as it.
 	t.Run("Select", func(t *testing.T) {
+		uitest.Parallel(t)
 		chosen, text := "Alpha", ""
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := uitest.Fast(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Dark)
 			ui.Column(c).Fill().Padding(20).Gap(8).Children(func() {
 				ui.TextInput(c.Key("input"), &text).Label("Name").Width(240)
 				b, _ := Select(c.Key("select"), "test-select", "Pick", &chosen, []string{"Alpha", "Beta"}, false)
 				b.Width(240)
 			})
-		}, 400, 400)
-		tt.Frame()
+		}, 400, 400, "")
 		in, _ := tt.Access("Name")
 		sel, ok := tt.Access("Pick")
 		if !ok || in.Bounds.H != sel.Bounds.H {
@@ -311,15 +361,15 @@ func TestControlsMatchInput(t *testing.T) {
 	})
 	// A Segmented is as high as a text input.
 	t.Run("Segmented", func(t *testing.T) {
+		uitest.Parallel(t)
 		chosen, text := 0, ""
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := uitest.Fast(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Light)
 			ui.Column(c).Fill().Padding(20).Gap(8).AlignItems(ui.Start).Children(func() {
 				ui.TextInput(c.Key("input"), &text).Label("Name").Width(240)
 				Segmented(c, "seg", &chosen, []string{"One", "Two"}, SegmentedProps{}).Label("Pick")
 			})
-		}, 400, 300)
-		tt.Frame()
+		}, 400, 300, "")
 		in, _ := tt.Access("Name")
 		seg, ok := tt.Access("Pick")
 		if d := in.Bounds.H - seg.Bounds.H; !ok || d > 1 || d < -1 {
@@ -330,14 +380,14 @@ func TestControlsMatchInput(t *testing.T) {
 
 // InputOTP keeps digits only, up to its length, and reports the full code.
 func TestInputOTP(t *testing.T) {
+	uitest.Parallel(t)
 	code, done := "", ""
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := uitest.Fast(func(c *ui.Context) {
 		theme.Apply(c, "", theme.Light)
 		ui.Column(c).Fill().Padding(20).Children(func() {
 			InputOTP(c, "otp", &code, InputOTPProps{OnComplete: func(s string) { done = s }}).Label("Code")
 		})
-	}, 400, 200)
-	tt.Frame()
+	}, 400, 200, "")
 	if err := tt.Click("Code"); err != nil {
 		t.Fatal(err)
 	}
@@ -352,9 +402,10 @@ func TestInputOTP(t *testing.T) {
 
 // A SortableList moves a row from the keyboard and reports the move.
 func TestSortableListKeyboard(t *testing.T) {
+	uitest.Parallel(t)
 	items := []string{"a", "b", "c"}
 	var moved [2]int
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := uitest.Fast(func(c *ui.Context) {
 		theme.Apply(c, "", theme.Light)
 		ui.Column(c).Fill().Padding(20).Children(func() {
 			SortableList(c, &items, func(s string) string { return s }, SortableListProps{Handle: "Drag",
@@ -363,8 +414,7 @@ func TestSortableListKeyboard(t *testing.T) {
 				ui.Text(c, s)
 			})
 		})
-	}, 300, 300)
-	tt.Frame()
+	}, 300, 300, "")
 	if err := tt.Click("Drag"); err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +432,7 @@ func TestSortableListKeyboard(t *testing.T) {
 	// or put back when it left, and no index outlives the list.
 	lifted := func(t *testing.T) (*[]string, *ui.Tester) {
 		items := []string{"a", "b", "c"}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := uitest.Fast(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Light)
 			ui.Column(c).Fill().Padding(20).Children(func() {
 				SortableList(c, &items, func(s string) string { return s }, SortableListProps{Handle: "Drag"}, func(s string, handle func()) {
@@ -390,8 +440,7 @@ func TestSortableListKeyboard(t *testing.T) {
 					ui.Text(c, s)
 				})
 			})
-		}, 300, 300)
-		tt.Frame()
+		}, 300, 300, "")
 		var handles []ui.AccessInfo
 		for _, e := range tt.AccessAll() {
 			if e.Name == "Drag" {
@@ -417,6 +466,7 @@ func TestSortableListKeyboard(t *testing.T) {
 		tt.Frame()
 	}
 	t.Run("list shrinks before the lifted row", func(t *testing.T) {
+		uitest.Parallel(t)
 		items, tt := lifted(t)
 		*items = (*items)[1:]
 		drop(tt)
@@ -425,6 +475,7 @@ func TestSortableListKeyboard(t *testing.T) {
 		}
 	})
 	t.Run("list grows before the lifted row", func(t *testing.T) {
+		uitest.Parallel(t)
 		items, tt := lifted(t)
 		*items = append([]string{"x"}, *items...)
 		drop(tt)
@@ -433,6 +484,7 @@ func TestSortableListKeyboard(t *testing.T) {
 		}
 	})
 	t.Run("lifted row leaves", func(t *testing.T) {
+		uitest.Parallel(t)
 		items, tt := lifted(t)
 		*items = []string{"a", "c"}
 		drop(tt)
@@ -441,8 +493,9 @@ func TestSortableListKeyboard(t *testing.T) {
 		}
 	})
 	t.Run("list shrinks under a dragged row", func(t *testing.T) {
+		uitest.Parallel(t)
 		items := []string{"a", "b", "c"}
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := uitest.Fast(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Light)
 			ui.Column(c).Fill().Padding(20).Children(func() {
 				SortableList(c, &items, func(s string) string { return s }, SortableListProps{Handle: "Drag"}, func(s string, handle func()) {
@@ -450,8 +503,7 @@ func TestSortableListKeyboard(t *testing.T) {
 					ui.Text(c, s)
 				})
 			})
-		}, 300, 300)
-		tt.Frame()
+		}, 300, 300, "")
 		var last ui.Rect
 		for _, e := range tt.AccessAll() {
 			if e.Name == "Drag" {
@@ -479,14 +531,14 @@ func TestSortableListKeyboard(t *testing.T) {
 // A Tooltip describes its anchor and shows, on its side, once the pointer
 // rests on it.
 func TestTooltipShowsAndDescribes(t *testing.T) {
-	tt := ui.NewTester(func(c *ui.Context) {
+	uitest.Parallel(t)
+	tt := uitest.Fast(func(c *ui.Context) {
 		theme.Apply(c, "", theme.Light)
 		ui.Column(c).Fill().Padding(80).Children(func() {
 			b := ui.ButtonBase(c.Key("b")).Label("Share").Size(40, 24)
 			Tooltip(c, b, "Share the session", TooltipProps{Placement: Bottom, Hotkey: "⌘S"})
 		})
-	}, 400, 300)
-	tt.Frame()
+	}, 400, 300, "")
 	b, ok := tt.Access("Share")
 	if !ok || b.Description != "Share the session" {
 		t.Fatalf("anchor %+v", b)
@@ -496,5 +548,70 @@ func TestTooltipShowsAndDescribes(t *testing.T) {
 	r, ok := tt.Find("Share the session")
 	if !ok || r.Y < b.Bounds.Y+b.Bounds.H || !tt.HasText("⌘S") {
 		t.Errorf("tip %v below %v, shows %v", r, b.Bounds, ok)
+	}
+}
+
+// A checked plain item is drawn in the selected fill, never with a check
+// mark, whichever side an older caller asks the check for: its label lines
+// up with the others' and the row is filled at rest.
+func TestMenuCheckedFill(t *testing.T) {
+	uitest.Parallel(t)
+	for name, o := range map[string]MenuOptions{"default": {}, "check right": {CheckRight: true}} {
+		t.Run(name, func(t *testing.T) {
+			uitest.Parallel(t)
+			var p *theme.Palette
+			tt := uitest.New(func(c *ui.Context) {
+				theme.Apply(c, "", theme.Light)
+				p = theme.Of(c)
+				ui.Column(c).Fill().Padding(20).Children(func() {
+					MenuButton(c, "checked", func(b ui.Element) {
+						GhostLook(c, b.Label("Open"), false).Children(func() { ui.Text(c, "Open") })
+					}, func(m *Menu) {
+						m.Item("Alpha").Checked(true).Chosen()
+						m.Item("Beta").Chosen()
+					}, o)
+				})
+			}, 400, 300, 1, "", ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
+			if err := tt.Click("Open"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(200 * time.Millisecond)
+			var alpha, beta ui.AccessInfo
+			for _, e := range tt.AccessAll() {
+				switch e.Name {
+				case "Alpha":
+					alpha = e
+				case "Beta":
+					beta = e
+				}
+			}
+			if !alpha.Checked || beta.Checked {
+				t.Fatalf("checked: Alpha %v, Beta %v", alpha.Checked, beta.Checked)
+			}
+			a, _ := tt.Find("Alpha")
+			b, _ := tt.Find("Beta")
+			if a.X != b.X {
+				t.Errorf("Alpha's label starts at %v, Beta's at %v: a check slot shows", a.X, b.X)
+			}
+			at := func(x, y float32) ui.Color {
+				c := tt.Image().RGBAAt(int(x), int(y))
+				return ui.RGBA(c.R, c.G, c.B, 1)
+			}
+			rest := at(beta.Bounds.X+3, beta.Bounds.Y+beta.Bounds.H/2)
+			got := at(alpha.Bounds.X+3, alpha.Bounds.Y+alpha.Bounds.H/2)
+			want := p.Selected()
+			a2 := float32(want.A) / 255
+			mix := func(o, u uint8) uint8 { return uint8(float32(o)*a2 + float32(u)*(1-a2) + 0.5) }
+			want = ui.RGBA(mix(want.R, rest.R), mix(want.G, rest.G), mix(want.B, rest.B), 1)
+			d := func(x, y uint8) bool { return int(x)-int(y) <= 3 && int(y)-int(x) <= 3 }
+			if !d(got.R, want.R) || !d(got.G, want.G) || !d(got.B, want.B) {
+				t.Errorf("the checked row is %v, want the selected fill %v", got, want)
+			}
+			// Nothing drawn after the label: the row's end is the fill alone.
+			end := at(alpha.Bounds.X+alpha.Bounds.W-12, alpha.Bounds.Y+alpha.Bounds.H/2)
+			if !d(end.R, want.R) || !d(end.G, want.G) || !d(end.B, want.B) {
+				t.Errorf("the checked row's end is %v, want the fill %v alone (no check)", end, want)
+			}
+		})
 	}
 }
