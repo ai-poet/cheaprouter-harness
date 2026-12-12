@@ -1229,6 +1229,16 @@ invalidate the account: Desktop first restores routing to the login origin
 and resyncs its account, catalog and keys before updating Node providers. A
 confirmed rejection there after renewal ends the session.
 
+Creative Studio keeps the selected operation in the Desktop draft. The shared
+image runner returns the gateway base alongside each result so Desktop and
+Node can resolve relative image locations. Inline images are decoded locally.
+Downloads use a separate HTTP client without the gateway key.
+
+Cancelling an accepted image task stops local polling. Desktop keeps the task
+and group IDs in its history. Continuing to wait reuses the already provisioned
+route key instead of minting a new one and polls that same task. An explicit
+retry submits a new job from the stored inputs.
+
 The account's Kit payment sheet uses `internal/cheapauth` to renew the session
 at the login endpoint and to call `/pay` at the selected API origin. The live
 controller keeps the order's separate status token out of presentation state.

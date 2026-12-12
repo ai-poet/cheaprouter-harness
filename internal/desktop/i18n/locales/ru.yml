@@ -2489,14 +2489,22 @@ image_studio_quality_hd: HD
 image_studio_count: Количество
 image_studio_count_n: '%{count} шт.'
 image_studio_prompt_placeholder: Опишите изображение, которое хотите создать…
+image_studio_operation: Режим
+image_studio_operation_generate_hint: Опишите новое изображение. Референсы отправляться не будут.
+image_studio_operation_edit_hint: Отредактируйте референсы ниже с помощью промпта.
+image_studio_operation_inpaint_hint: Нарисуйте маску на первом референсе. Будет перерисована только закрашенная область.
+image_studio_generate_needs_no_references: Чтобы создать новое изображение, уберите референсы или переключитесь в режим «Изменить».
 image_studio_generate: Создать
 image_studio_generating: Генерация…
 image_studio_cancel: Отмена
+image_studio_resume: Ждать дальше
+image_studio_resumed_toast: Ожидание изображения возобновлено
 image_studio_retry: Повторить
 image_studio_rerun: Создать ещё раз
 image_studio_copy_prompt: Копировать промпт
 image_studio_save_as: Сохранить как…
 image_studio_reveal: Показать в папке
+image_studio_copy_image: Копировать изображение
 image_studio_open_folder: Папка сохранения
 image_studio_remove: Удалить
 image_studio_open_settings: Настройки API изображений
@@ -2529,8 +2537,9 @@ image_studio_error_bad_request: Неподдерживаемый парамет�
 image_studio_error_network: Сетевая ошибка — проверьте подключение и URL
 image_studio_error_cancelled: Генерация отменена
 image_studio_error_other: Ошибка генерации изображения
-image_studio_edit: Edit image
-image_studio_inpaint: Inpaint
+image_studio_error_detail: 'Подробности: %{message}'
+image_studio_edit: Изменить
+image_studio_inpaint: Частичная перерисовка
 image_studio_add_reference: Add reference images
 image_studio_remove_reference: Remove reference image
 image_studio_reference_n: Reference image %{count}

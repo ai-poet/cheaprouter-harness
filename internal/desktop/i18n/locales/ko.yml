@@ -2489,14 +2489,22 @@ image_studio_quality_hd: HD
 image_studio_count: 수량
 image_studio_count_n: '%{count}장'
 image_studio_prompt_placeholder: 생성할 이미지를 설명하세요…
+image_studio_operation: 모드
+image_studio_operation_generate_hint: 새로 만들 이미지를 설명하세요. 참조 이미지는 전송되지 않습니다.
+image_studio_operation_edit_hint: 프롬프트로 아래 참조 이미지를 편집하세요.
+image_studio_operation_inpaint_hint: 첫 번째 참조 이미지에 마스크를 그리세요. 칠한 영역만 다시 그립니다.
+image_studio_generate_needs_no_references: 새 이미지를 생성하려면 참조 이미지를 제거하세요. 또는 ‘이미지 편집’으로 전환하세요.
 image_studio_generate: 이미지 생성
 image_studio_generating: 생성 중…
 image_studio_cancel: 취소
+image_studio_resume: 계속 기다리기
+image_studio_resumed_toast: 이미지 작업이 끝날 때까지 다시 기다립니다
 image_studio_retry: 재시도
 image_studio_rerun: 다시 생성
 image_studio_copy_prompt: 프롬프트 복사
 image_studio_save_as: 다른 이름으로 저장…
 image_studio_reveal: 폴더에서 보기
+image_studio_copy_image: 이미지 복사
 image_studio_open_folder: 저장 폴더 열기
 image_studio_remove: 삭제
 image_studio_open_settings: 이미지 API 설정
@@ -2529,8 +2537,9 @@ image_studio_error_bad_request: 지원하지 않는 매개변수이거나 잘못
 image_studio_error_network: 네트워크 오류입니다. 연결 및 엔드포인트 URL을 확인하세요
 image_studio_error_cancelled: 생성이 취소되었습니다
 image_studio_error_other: 이미지 생성에 실패했습니다
-image_studio_edit: Edit image
-image_studio_inpaint: Inpaint
+image_studio_error_detail: '세부 정보: %{message}'
+image_studio_edit: 이미지 편집
+image_studio_inpaint: 부분 수정
 image_studio_add_reference: Add reference images
 image_studio_remove_reference: Remove reference image
 image_studio_reference_n: Reference image %{count}

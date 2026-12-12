@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/cheapauth"
-	core "github.com/ai-poet/cheaprouter-harness/internal/imagestudio"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	core "github.com/ai-poet/cheaprouter-harness/internal/imagestudio"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -117,27 +117,34 @@ type MaskEditor struct {
 	dirty   bool
 }
 
+const (
+	OperationGenerate = "generate"
+	OperationEdit     = "edit"
+	OperationInpaint  = "inpaint"
+)
+
 // State is UI-thread presentation state for the Creative Studio page.
 // It never stores API keys or OAuth tokens.
 type State struct {
 	Loaded bool
 
 	// CheapRouter channel state mirrored from cheapauth.
-	CheapSignedIn      bool
-	CheapLoading       bool
-	CheapModels        []cheapauth.Model
-	CheapCatalog       []cheapauth.Model
+	CheapSignedIn bool
+	CheapLoading  bool
+	CheapModels   []cheapauth.Model
+	CheapCatalog  []cheapauth.Model
 
 	// Custom API channel summary (no secret).
 	Custom core.CustomSummary
 
 	// Active controls / composer draft.
-	Channel core.Channel
-	Model   string
-	Size    string
-	Quality string
-	Count   int
-	Prompt  string
+	Operation string
+	Channel   core.Channel
+	Model     string
+	Size      string
+	Quality   string
+	Count     int
+	Prompt    string
 	// References are the draft's stored reference images (ReferenceStore
 	// paths) and MaskStrokes its inpainting mask over the first.
 	References  []string
@@ -163,10 +170,11 @@ type State struct {
 	OpenMask         func()
 	// UseAsReference adds a generated picture to the draft's references;
 	// Inpaint makes it the only reference and opens the mask editor on it.
-	UseAsReference func(path string)
-	Inpaint        func(path string)
+	UseAsReference   func(path string)
+	Inpaint          func(path string)
 	Submit           func()
 	CancelJob        func(jobID string)
+	ResumeJob        func(jobID string)
 	RetryJob         func(jobID string)
 	RemoveJob        func(jobID string)
 	SaveImageAs      func(path string)
@@ -184,11 +192,12 @@ type State struct {
 // NewState initializes default Creative Studio UI state.
 func NewState() *State {
 	return &State{
-		Channel: core.ChannelCheapRouter,
-		Size:    "1024x1024",
-		Quality: "auto",
-		Count:   1,
-		Thumbs:  map[string]Thumb{},
+		Operation: OperationGenerate,
+		Channel:   core.ChannelCheapRouter,
+		Size:      "1024x1024",
+		Quality:   "auto",
+		Count:     1,
+		Thumbs:    map[string]Thumb{},
 	}
 }
 
@@ -276,8 +285,19 @@ func (s *State) ChannelReady() bool {
 
 // CanSubmit reports whether Generate is enabled.
 func (s *State) CanSubmit() bool {
-	return s != nil && s.ChannelReady() && strings.TrimSpace(s.Prompt) != "" &&
-		len(s.References) <= s.ReferenceLimit()
+	if s == nil || !s.ChannelReady() || strings.TrimSpace(s.Prompt) == "" || len(s.References) > s.ReferenceLimit() {
+		return false
+	}
+	switch s.Operation {
+	case OperationGenerate:
+		return len(s.References) == 0
+	case OperationEdit:
+		return len(s.References) > 0
+	case OperationInpaint:
+		return len(s.References) == 1 && s.HasMask()
+	default:
+		return false
+	}
 }
 
 // ReferenceLimit is how many reference images the active model accepts.
@@ -301,6 +321,7 @@ func (s *State) AddReferencePaths(paths []string) bool {
 			return true
 		}
 		s.References = append(s.References, path)
+		s.Operation = OperationEdit
 	}
 	return false
 }
@@ -314,6 +335,18 @@ func (s *State) RemoveReference(i int) {
 	s.References = slices.Delete(s.References, i, i+1)
 	if i == 0 {
 		s.MaskStrokes = nil
+	}
+	s.syncOperation()
+}
+
+func (s *State) syncOperation() {
+	switch {
+	case len(s.References) == 0:
+		s.Operation = OperationGenerate
+	case s.HasMask():
+		s.Operation = OperationInpaint
+	default:
+		s.Operation = OperationEdit
 	}
 }
 
@@ -352,6 +385,7 @@ func (s *State) ApplyJob(job core.Job) {
 	if len(s.References) > 0 {
 		s.MaskStrokes = slices.Clone(spec.MaskStrokes)
 	}
+	s.syncOperation()
 }
 
 // ClearInputs empties the draft's reference images and mask.
@@ -360,6 +394,7 @@ func (s *State) ClearInputs() {
 		return
 	}
 	s.References, s.MaskStrokes = nil, nil
+	s.Operation = OperationGenerate
 }
 
 // Visible returns the indices of the jobs the gallery shows: those of the

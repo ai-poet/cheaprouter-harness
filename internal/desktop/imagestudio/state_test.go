@@ -209,3 +209,49 @@ func TestMaskLoadFailure(t *testing.T) {
 		t.Fatal("painted over an image that failed to load")
 	}
 }
+
+func TestOperationValidationAndRestoration(t *testing.T) {
+	s := readyState("gpt-image-2")
+	s.Prompt = "a red boat"
+	check := func(operation string, canSubmit bool) {
+		t.Helper()
+		if s.Operation != operation || s.CanSubmit() != canSubmit {
+			t.Fatalf("operation = %q, CanSubmit = %v, want %q, %v", s.Operation, s.CanSubmit(), operation, canSubmit)
+		}
+	}
+	check("generate", true)
+	s.Operation = "edit"
+	check("edit", false)
+	s.Operation = "inpaint"
+	check("inpaint", false)
+	s.AddReferencePaths(refPaths(1))
+	check("edit", true)
+	s.Operation = "generate"
+	check("generate", false)
+	s.BeginMask()
+	check("inpaint", false)
+	s.CloseMask()
+	check("edit", true)
+	s.BeginMask()
+	s.Mask.Strokes = []core.MaskStroke{{Width: 20, Points: []core.MaskPoint{{X: 3, Y: 4}}}}
+	s.ApplyMask()
+	check("inpaint", true)
+	job := core.Job{Status: core.JobFailed, Spec: core.GenerateSpec{
+		Prompt: s.Prompt, ReferencePaths: refPaths(1), MaskStrokes: s.MaskStrokes,
+	}}
+	s.AddReferencePaths(refPaths(2))
+	check("edit", true)
+	s.Operation = "inpaint"
+	check("inpaint", false)
+	s.RemoveReference(1)
+	check("inpaint", true)
+	s.RemoveReference(0)
+	check("generate", true)
+	s.ApplyJob(job)
+	check("inpaint", true)
+	job.Spec.MaskStrokes = nil
+	s.ApplyJob(job)
+	check("edit", true)
+	s.ClearInputs()
+	check("generate", true)
+}

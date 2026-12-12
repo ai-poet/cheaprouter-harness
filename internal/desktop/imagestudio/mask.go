@@ -20,6 +20,7 @@ func (s *State) BeginMask() bool {
 	if s == nil || len(s.References) == 0 {
 		return false
 	}
+	s.Operation = OperationInpaint
 	width := s.Mask.Width
 	if width == 0 {
 		width = core.DefaultBrushWidth
@@ -74,6 +75,7 @@ func (s *State) CloseMask() {
 		return
 	}
 	s.Mask = MaskEditor{Width: s.Mask.Width}
+	s.syncOperation()
 }
 
 // Press starts a stroke at p, in the image's pixels.
