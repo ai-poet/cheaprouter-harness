@@ -99,7 +99,7 @@ func (c *Client) GenerateCheapRouter(
 			if onTaskID != nil {
 				onTaskID(taskID)
 			}
-			outputs, pollErr := c.pollCheapRouterTask(ctx, origin, apiKey, taskID)
+			outputs, pollErr := c.ResumeCheapRouterTask(ctx, origin, apiKey, taskID)
 			return outputs, false, pollErr
 		}
 		if err.Kind == ErrCancelled {
@@ -275,7 +275,8 @@ func (c *Client) submitCheapRouterAsync(ctx context.Context, origin, apiKey stri
 	return "", &ImageError{Kind: ErrOther, Message: "gateway returned no task id"}
 }
 
-func (c *Client) pollCheapRouterTask(ctx context.Context, origin, apiKey, taskID string) ([]ImageOutput, *ImageError) {
+// ResumeCheapRouterTask polls an existing task without submitting a new request.
+func (c *Client) ResumeCheapRouterTask(ctx context.Context, origin, apiKey, taskID string) ([]ImageOutput, *ImageError) {
 	endpoint, err := CheapRouterImageURL(origin, "images/tasks/"+url.PathEscape(strings.TrimSpace(taskID)))
 	if err != nil {
 		return nil, &ImageError{Kind: ErrBadRequest, Message: "invalid task endpoint", TaskID: taskID}
@@ -653,9 +654,62 @@ func (c *Client) execute(parentCtx, reqCtx context.Context, req *http.Request, s
 	return raw, resp.StatusCode, nil
 }
 
+func isDataURI(raw string) bool {
+	const prefix = "data:"
+	return len(raw) >= len(prefix) && strings.EqualFold(raw[:len(prefix)], prefix)
+}
+
+// ResolveImageURL resolves gateway-relative outputs while preserving absolute
+// HTTP(S) URLs and inline data URIs.
+func ResolveImageURL(raw, base string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", errors.New("image URL is empty")
+	}
+	if isDataURI(raw) {
+		return raw, nil
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid image URL: %w", err)
+	}
+	switch ref.Scheme {
+	case "http", "https":
+		if ref.Hostname() == "" {
+			return "", fmt.Errorf("image URL %q has no host", raw)
+		}
+		return raw, nil
+	case "":
+		// Relative references need the gateway that produced this output.
+	default:
+		return "", fmt.Errorf("unsupported image URL scheme %q (image URL %q)", ref.Scheme, raw)
+	}
+
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", fmt.Errorf("image URL %q is relative and no gateway base URL is configured", raw)
+	}
+	gateway, err := url.Parse(base)
+	if err != nil || (gateway.Scheme != "http" && gateway.Scheme != "https") || gateway.Hostname() == "" || gateway.User != nil {
+		return "", fmt.Errorf("image URL %q is relative and requires a valid HTTP or HTTPS gateway base URL", raw)
+	}
+	if strings.HasPrefix(raw, "//") {
+		if ref.Hostname() == "" {
+			return "", fmt.Errorf("relative image URL %q has no host", raw)
+		}
+		return gateway.Scheme + ":" + raw, nil
+	}
+	return gateway.ResolveReference(ref).String(), nil
+}
+
 // SaveOutputs writes every ImageOutput to <outputDir>/<stem>-<idx>.<ext>.
 // URL outputs are downloaded without sending any API key.
 func (c *Client) SaveOutputs(ctx context.Context, outputs []ImageOutput, outputDir, stem string) ([]string, *ImageError) {
+	return c.SaveOutputsAt(ctx, outputs, outputDir, stem, "")
+}
+
+// SaveOutputsAt resolves relative image URLs against baseURL before saving.
+func (c *Client) SaveOutputsAt(ctx context.Context, outputs []ImageOutput, outputDir, stem, baseURL string) ([]string, *ImageError) {
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return nil, &ImageError{Kind: ErrOther, Message: "failed to create output directory"}
 	}
@@ -665,7 +719,7 @@ func (c *Client) SaveOutputs(ctx context.Context, outputs []ImageOutput, outputD
 			return nil, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
 		}
 		base := filepath.Join(outputDir, fmt.Sprintf("%s-%d", stem, i+1))
-		saved, err := c.saveOne(ctx, output, base)
+		saved, err := c.saveOne(ctx, output, base, baseURL)
 		if err != nil {
 			return nil, err
 		}
@@ -677,14 +731,42 @@ func (c *Client) SaveOutputs(ctx context.Context, outputs []ImageOutput, outputD
 // DecodeOutput resolves one ImageOutput into raw bytes, downloading URL outputs
 // without sending any API key and enforcing MaxDownloadBytes.
 func (c *Client) DecodeOutput(ctx context.Context, output ImageOutput) (DecodedImage, *ImageError) {
+	return c.decodeOutputAt(ctx, output, "")
+}
+
+// DecodeOutputAt resolves relative image URLs against baseURL before decoding.
+func (c *Client) DecodeOutputAt(ctx context.Context, output ImageOutput, baseURL string) (DecodedImage, *ImageError) {
+	return c.decodeOutputAt(ctx, output, baseURL)
+}
+
+func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, baseURL string) (DecodedImage, *ImageError) {
 	var data []byte
-	if output.Source.Base64 != "" {
+	encoded := strings.TrimSpace(output.Source.Base64)
+	raw := strings.TrimSpace(output.Source.URL)
+	if encoded == "" && isDataURI(raw) {
+		encoded = raw
+	}
+	if encoded != "" {
+		if isDataURI(encoded) {
+			header, payload, ok := strings.Cut(encoded, ",")
+			if !ok || strings.TrimSpace(payload) == "" {
+				return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "image data URI is missing its payload"}
+			}
+			i := strings.LastIndexByte(header, ';')
+			if i < 0 || !strings.EqualFold(strings.TrimSpace(header[i+1:]), "base64") {
+				return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "image data URI must use base64 encoding"}
+			}
+			encoded = payload
+		}
 		cleaned := strings.Map(func(r rune) rune {
 			if unicode.IsSpace(r) {
 				return -1
 			}
 			return r
-		}, output.Source.Base64)
+		}, encoded)
+		if len(cleaned) > base64.StdEncoding.EncodedLen(MaxDownloadBytes) {
+			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "downloaded image exceeds size limit"}
+		}
 		decoded, err := base64.StdEncoding.DecodeString(cleaned)
 		if err != nil {
 			decoded, err = base64.RawStdEncoding.DecodeString(cleaned)
@@ -693,12 +775,12 @@ func (c *Client) DecodeOutput(ctx context.Context, output ImageOutput) (DecodedI
 			}
 		}
 		data = decoded
-	} else if output.Source.URL != "" {
-		parsed, err := url.Parse(output.Source.URL)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "invalid image download URL"}
+	} else {
+		resolved, err := ResolveImageURL(raw, baseURL)
+		if err != nil {
+			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: err.Error()}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, output.Source.URL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolved, nil)
 		if err != nil {
 			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "invalid image download request"}
 		}
@@ -720,12 +802,10 @@ func (c *Client) DecodeOutput(ctx context.Context, output ImageOutput) (DecodedI
 			}
 			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Message: "failed while reading downloaded image"}
 		}
-		if len(downloaded) > MaxDownloadBytes {
-			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "downloaded image exceeds size limit"}
-		}
 		data = downloaded
-	} else {
-		return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "empty image output"}
+	}
+	if len(data) > MaxDownloadBytes {
+		return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "downloaded image exceeds size limit"}
 	}
 	ext := SniffExtension(data)
 	return DecodedImage{
@@ -736,8 +816,8 @@ func (c *Client) DecodeOutput(ctx context.Context, output ImageOutput) (DecodedI
 	}, nil
 }
 
-func (c *Client) saveOne(ctx context.Context, output ImageOutput, stemPath string) (string, *ImageError) {
-	decoded, err := c.DecodeOutput(ctx, output)
+func (c *Client) saveOne(ctx context.Context, output ImageOutput, stemPath, baseURL string) (string, *ImageError) {
+	decoded, err := c.decodeOutputAt(ctx, output, baseURL)
 	if err != nil {
 		return "", err
 	}
@@ -804,12 +884,9 @@ func outputFromMap(m map[string]any) (ImageOutput, bool) {
 	if b64 := strField("b64_json"); b64 != "" {
 		src.Base64 = b64
 	} else if u := strField("url"); u != "" {
-		if strings.HasPrefix(u, "data:") {
-			if _, payload, ok := strings.Cut(u, ","); ok && strings.TrimSpace(payload) != "" {
-				src.Base64 = strings.TrimSpace(payload)
-			} else {
-				return ImageOutput{}, false
-			}
+		if isDataURI(u) {
+			// Keep the header so decoding can reject non-base64 data URIs.
+			src.Base64 = u
 		} else {
 			src.URL = u
 		}
@@ -850,9 +927,12 @@ func outputsFromSSE(body []byte, secret string) ([]ImageOutput, *ImageError) {
 				return classifyObject(0, v, secret)
 			}
 		}
-		if strings.HasSuffix(eventName, ".completed") || strings.HasSuffix(kind, ".completed") {
+		completed := strings.HasSuffix(eventName, ".completed") || strings.HasSuffix(kind, ".completed")
+		if completed || (eventName == "" && kind == "") {
 			if out, ok := outputFromMap(obj); ok {
 				outputs = append(outputs, out)
+			} else if batch, err := outputsFromMap(obj, secret); err == nil {
+				outputs = append(outputs, batch...)
 			}
 		}
 		return nil
