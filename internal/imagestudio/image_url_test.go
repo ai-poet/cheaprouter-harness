@@ -50,7 +50,7 @@ func TestSaveOutputsAt(t *testing.T) {
 		{Source: ImageSource{URL: "DATA:; BASE64 , " + b64[:4] + " \n" + b64[4:]}},
 		{Source: ImageSource{Base64: base64.RawStdEncoding.EncodeToString(png), URL: "file:///ignored"}},
 	}
-	paths, saveErr := NewClient().SaveOutputsAt(t.Context(), outputs, t.TempDir(), "image", srv.URL)
+	paths, saveErr := NewClient().SaveOutputsAt(t.Context(), outputs, t.TempDir(), "image", OutputSource{BaseURL: srv.URL})
 	if saveErr != nil || len(paths) != len(outputs) {
 		t.Fatalf("SaveOutputsAt returned %v, %v", paths, saveErr)
 	}
@@ -75,7 +75,7 @@ func TestImageURLErrors(t *testing.T) {
 		{"https:///a.png", "", "host"},
 	} {
 		out := ImageOutput{Source: ImageSource{URL: tc.raw}}
-		_, err := client.SaveOutputsAt(t.Context(), []ImageOutput{out}, t.TempDir(), "image", tc.base)
+		_, err := client.SaveOutputsAt(t.Context(), []ImageOutput{out}, t.TempDir(), "image", OutputSource{BaseURL: tc.base})
 		if err == nil || err.Kind != ErrOther || !strings.Contains(err.Message, tc.reason) || !strings.Contains(err.Message, tc.raw) {
 			t.Errorf("unexpected error for %q with base %q: %v", tc.raw, tc.base, err)
 		}
@@ -106,5 +106,44 @@ func TestCompletedEventImageBatch(t *testing.T) {
 		if err != nil || len(outputs) != 2 || outputs[0].Source.Base64 != "YQ==" || outputs[1].Source.URL != "/b.png" {
 			t.Fatalf("completed event outputs = %+v, error = %v", outputs, err)
 		}
+	}
+}
+
+// Gateway task outputs live behind the gateway's own API key check, so a
+// same-origin download must carry the key while a third-party URL must not.
+func TestGatewayOutputDownloadsCarryKeyOnlyToGateway(t *testing.T) {
+	t.Parallel()
+	png := testPNGBytes(t)
+	var gatewayAuth, thirdPartyAuth string
+	var gateway *httptest.Server
+	gateway = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gatewayAuth = r.Header.Get("Authorization")
+		if r.URL.Path != "/v1/images/tasks/imgtask/1/content" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(png)
+	}))
+	defer gateway.Close()
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		thirdPartyAuth = r.Header.Get("Authorization")
+		_, _ = w.Write(png)
+	}))
+	defer cdn.Close()
+
+	client := NewClient()
+	src := OutputSource{BaseURL: gateway.URL, APIKey: "sk-gateway-secret"}
+	paths, imgErr := client.SaveOutputsAt(t.Context(), []ImageOutput{
+		{Source: ImageSource{URL: "/v1/images/tasks/imgtask/1/content?k=a2V5"}},
+		{Source: ImageSource{URL: cdn.URL + "/a.png"}},
+	}, t.TempDir(), "out", src)
+	if imgErr != nil || len(paths) != 2 {
+		t.Fatalf("save = %v, %v", paths, imgErr)
+	}
+	if gatewayAuth != "Bearer sk-gateway-secret" {
+		t.Fatalf("gateway download auth = %q", gatewayAuth)
+	}
+	if thirdPartyAuth != "" {
+		t.Fatalf("third-party download leaked auth %q", thirdPartyAuth)
 	}
 }

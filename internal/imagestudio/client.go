@@ -702,14 +702,35 @@ func ResolveImageURL(raw, base string) (string, error) {
 	return gateway.ResolveReference(ref).String(), nil
 }
 
-// SaveOutputs writes every ImageOutput to <outputDir>/<stem>-<idx>.<ext>.
-// URL outputs are downloaded without sending any API key.
-func (c *Client) SaveOutputs(ctx context.Context, outputs []ImageOutput, outputDir, stem string) ([]string, *ImageError) {
-	return c.SaveOutputsAt(ctx, outputs, outputDir, stem, "")
+// OutputSource tells DecodeOutputAt and SaveOutputsAt where relative output
+// URLs belong and which credential may fetch them. APIKey is only ever sent to
+// BaseURL's own origin: gateway task outputs live there, remote CDNs do not.
+type OutputSource struct {
+	BaseURL string
+	APIKey  string
 }
 
-// SaveOutputsAt resolves relative image URLs against baseURL before saving.
-func (c *Client) SaveOutputsAt(ctx context.Context, outputs []ImageOutput, outputDir, stem, baseURL string) ([]string, *ImageError) {
+// sameOrigin reports whether raw lives on base's scheme and host (port
+// included), i.e. whether a gateway credential may be attached to it.
+func sameOrigin(raw, base string) bool {
+	target, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	origin, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || origin.Host == "" {
+		return false
+	}
+	return strings.EqualFold(target.Scheme, origin.Scheme) && strings.EqualFold(target.Host, origin.Host)
+}
+
+// SaveOutputs writes every ImageOutput to <outputDir>/<stem>-<idx>.<ext>.
+func (c *Client) SaveOutputs(ctx context.Context, outputs []ImageOutput, outputDir, stem string) ([]string, *ImageError) {
+	return c.SaveOutputsAt(ctx, outputs, outputDir, stem, OutputSource{})
+}
+
+// SaveOutputsAt resolves relative image URLs against src.BaseURL before saving.
+func (c *Client) SaveOutputsAt(ctx context.Context, outputs []ImageOutput, outputDir, stem string, src OutputSource) ([]string, *ImageError) {
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return nil, &ImageError{Kind: ErrOther, Message: "failed to create output directory"}
 	}
@@ -719,7 +740,7 @@ func (c *Client) SaveOutputsAt(ctx context.Context, outputs []ImageOutput, outpu
 			return nil, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
 		}
 		base := filepath.Join(outputDir, fmt.Sprintf("%s-%d", stem, i+1))
-		saved, err := c.saveOne(ctx, output, base, baseURL)
+		saved, err := c.saveOne(ctx, output, base, src)
 		if err != nil {
 			return nil, err
 		}
@@ -731,15 +752,15 @@ func (c *Client) SaveOutputsAt(ctx context.Context, outputs []ImageOutput, outpu
 // DecodeOutput resolves one ImageOutput into raw bytes, downloading URL outputs
 // without sending any API key and enforcing MaxDownloadBytes.
 func (c *Client) DecodeOutput(ctx context.Context, output ImageOutput) (DecodedImage, *ImageError) {
-	return c.decodeOutputAt(ctx, output, "")
+	return c.decodeOutputAt(ctx, output, OutputSource{})
 }
 
-// DecodeOutputAt resolves relative image URLs against baseURL before decoding.
-func (c *Client) DecodeOutputAt(ctx context.Context, output ImageOutput, baseURL string) (DecodedImage, *ImageError) {
-	return c.decodeOutputAt(ctx, output, baseURL)
+// DecodeOutputAt resolves relative image URLs against src.BaseURL before decoding.
+func (c *Client) DecodeOutputAt(ctx context.Context, output ImageOutput, src OutputSource) (DecodedImage, *ImageError) {
+	return c.decodeOutputAt(ctx, output, src)
 }
 
-func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, baseURL string) (DecodedImage, *ImageError) {
+func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, src OutputSource) (DecodedImage, *ImageError) {
 	var data []byte
 	encoded := strings.TrimSpace(output.Source.Base64)
 	raw := strings.TrimSpace(output.Source.URL)
@@ -776,13 +797,18 @@ func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, baseURL
 		}
 		data = decoded
 	} else {
-		resolved, err := ResolveImageURL(raw, baseURL)
+		resolved, err := ResolveImageURL(raw, src.BaseURL)
 		if err != nil {
 			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: err.Error()}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolved, nil)
 		if err != nil {
 			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "invalid image download request"}
+		}
+		// Gateway task outputs are authenticated: send the key only back to the
+		// origin that produced the output, never to a third-party CDN.
+		if key := strings.TrimSpace(src.APIKey); key != "" && sameOrigin(resolved, src.BaseURL) {
+			req.Header.Set("Authorization", "Bearer "+key)
 		}
 		resp, err := c.downloadClient.Do(req)
 		if err != nil {
@@ -816,8 +842,8 @@ func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, baseURL
 	}, nil
 }
 
-func (c *Client) saveOne(ctx context.Context, output ImageOutput, stemPath, baseURL string) (string, *ImageError) {
-	decoded, err := c.decodeOutputAt(ctx, output, baseURL)
+func (c *Client) saveOne(ctx context.Context, output ImageOutput, stemPath string, src OutputSource) (string, *ImageError) {
+	decoded, err := c.decodeOutputAt(ctx, output, src)
 	if err != nil {
 		return "", err
 	}

@@ -515,7 +515,7 @@ func (r *Runtime) startImageJob(job core.Job) {
 		}
 		var paths []string
 		if finalErr == nil {
-			paths, finalErr = studio.client.SaveOutputsAt(jobCtx, result.Outputs, outputDir, job.Stem, result.Origin)
+			paths, finalErr = studio.client.SaveOutputsAt(jobCtx, result.Outputs, outputDir, job.Stem, result.OutputSource())
 		}
 
 		r.enqueue(func(*ui.Context) {

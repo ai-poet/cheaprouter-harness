@@ -299,8 +299,10 @@ func TestGenerateImageStudioEndToEndAndEdits(t *testing.T) {
 			}
 			_, _ = fmt.Fprintf(w, `{"status":"completed","result":{"data":[{"b64_json":%q,"revised_prompt":"two sunset images"},{"url":"/files/sunset.png"}]}}`, b64)
 		case r.Method == http.MethodGet && r.URL.Path == "/files/sunset.png":
-			if r.Header.Get("Authorization") != "" {
-				t.Error("output download sent a gateway credential")
+			// The path resolved to the gateway's own origin, so the gateway key
+			// is expected; foreign origins never receive it.
+			if got := r.Header.Get("Authorization"); got != "Bearer sk-cheap-1" {
+				t.Errorf("same-origin output download auth = %q", got)
 			}
 			_, _ = w.Write(imgBytes)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/images/tasks/imgtask_cancel":

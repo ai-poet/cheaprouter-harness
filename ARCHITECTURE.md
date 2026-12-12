@@ -1232,7 +1232,8 @@ confirmed rejection there after renewal ends the session.
 Creative Studio keeps the selected operation in the Desktop draft. The shared
 image runner returns the gateway base alongside each result so Desktop and
 Node can resolve relative image locations. Inline images are decoded locally.
-Downloads use a separate HTTP client without the gateway key.
+Downloads use a separate HTTP client; the gateway key is attached only when
+the resolved URL stays on the gateway's own origin, never to a third party.
 
 Cancelling an accepted image task stops local polling. Desktop keeps the task
 and group IDs in its history. Continuing to wait reuses the already provisioned

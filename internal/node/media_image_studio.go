@@ -738,7 +738,7 @@ func (node *Node) generateImageViaStudio(
 	client := studio.runner.Client()
 	decoded := make([]imagestudio.DecodedImage, 0, len(runRes.Outputs))
 	for _, out := range runRes.Outputs {
-		img, decErr := client.DecodeOutputAt(ctx, out, runRes.Origin)
+		img, decErr := client.DecodeOutputAt(ctx, out, runRes.OutputSource())
 		if decErr != nil {
 			if runRes.TaskID != "" && decErr.TaskID == "" {
 				decErr.TaskID = runRes.TaskID

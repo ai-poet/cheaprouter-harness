@@ -41,6 +41,21 @@ type RunResult struct {
 	TaskID        string
 	NewDenials    []int64
 	AsyncDisabled bool
+
+	// outputAuth keeps the gateway key that may fetch this result's outputs.
+	// It stays unexported so no log or serialized view can leak it.
+	outputAuth imageOutputAuth
+}
+
+// imageOutputAuth is an opaque credential handle carried by RunResult.
+type imageOutputAuth struct {
+	apiKey string
+}
+
+// OutputSource describes where this result's relative output URLs live and
+// which credential may download them.
+func (r RunResult) OutputSource() OutputSource {
+	return OutputSource{BaseURL: r.Origin, APIKey: r.outputAuth.apiKey}
 }
 
 // Runner coordinates image generation and editing across CheapRouter
@@ -150,6 +165,7 @@ func (r *Runner) ResumeTask(ctx context.Context, taskID, model string, groupID i
 		return result, err
 	}
 	result.Origin, result.Endpoint = origin, DisplayHost(origin)
+	result.outputAuth = imageOutputAuth{apiKey: key}
 	result.Outputs, err = r.client.ResumeCheapRouterTask(ctx, origin, key, taskID)
 	return result, err
 }
@@ -263,6 +279,7 @@ func (r *Runner) runCheapRouter(ctx context.Context, spec GenerateSpec, opts Run
 			GroupName:     group.Name,
 			Endpoint:      DisplayHost(origin),
 			Origin:        origin,
+			outputAuth:    imageOutputAuth{apiKey: apiKey},
 			TaskID:        taskID,
 			NewDenials:    newDenials,
 			AsyncDisabled: asyncDisabled,
