@@ -3,6 +3,38 @@
 Release entries supply the corresponding GitHub Release notes. A version is
 released only after its entry is here.
 
+## [0.5.9](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.9) — 2026-12-12
+
+创作台与网页端画布对齐，补齐生成、编辑和局部重绘模式，统一异步任务提交、轮询与取图协议；取消后可继续等待同一任务，并新增复制图片操作。另修复相对图片地址、内联图片和网关受保护输出的下载，增强失败诊断。
+
+Aligns Creative Studio with the web canvas, adding generate, edit and inpaint modes and matching the asynchronous submission, polling and output protocol. Cancelled tasks can resume polling without submitting another job, and completed images can be copied. Also fixes relative and inline image locations, authenticated gateway output downloads and failure diagnostics.
+
+### 新增 / Added
+
+- 创作台提供生成、编辑和局部重绘模式及对应输入校验，完成卡片支持复制图片
+
+  Creative Studio provides generate, edit and inpaint modes with input validation, and completed images can be copied
+
+### 改进 / Improved
+
+- 异步生成请求、轮询退避与取图流程对齐网页端画布；瞬时轮询失败可暂停后续等，取消不会终止服务端任务
+
+  Asynchronous generation, polling backoff and output retrieval match the web canvas; interrupted polling can resume, and cancellation does not stop the server-side task
+
+- 下载错误显示目标主机、HTTP 状态和鉴权情况，便于定位网络或网关问题
+
+  Download failures identify the target host, HTTP status and authentication use to clarify network and gateway failures
+
+### 修复 / Fixed
+
+- 支持按网关基准解析相对图片地址并解码 `data:` 内联图片；优先通过网关内容端点取图，旧网关可回退到原地址
+
+  Resolves relative image locations against the gateway and decodes `data:` images; output retrieval prefers the gateway content endpoint with a legacy URL fallback
+
+- 网关同源输出下载携带密钥，第三方地址不携带鉴权，避免受保护图片下载失败或凭据外泄
+
+  Same-origin gateway downloads carry the gateway key while third-party locations receive no credentials, fixing protected downloads without leaking secrets
+
 ## [0.5.8](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.8) — 2026-12-11
 
 同步上游 0.4.6–0.4.19 的核心修复，并把桌面端 UI/UX 对齐到上游：主题与图标、Markdown 渲染、磨砂浮层、动态 Bot 头像、侧栏目录卡片、对话区工具流与上下文计量、输入区与模型选择器、设置页与通知未读态均为上游实现。另补全 MCP 诊断、存储清理、per-bot 技能、可配置市场源与任务权限语义链。
