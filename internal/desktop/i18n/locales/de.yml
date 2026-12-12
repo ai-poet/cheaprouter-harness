@@ -2489,14 +2489,22 @@ image_studio_quality_hd: HD
 image_studio_count: Anzahl
 image_studio_count_n: '%{count} Bild(er)'
 image_studio_prompt_placeholder: Beschreibe das Bild, das du erstellen möchtest…
+image_studio_operation: Modus
+image_studio_operation_generate_hint: Beschreibe ein neues Bild. Es werden keine Referenzbilder gesendet.
+image_studio_operation_edit_hint: Bearbeite die folgenden Referenzbilder mit deinem Prompt.
+image_studio_operation_inpaint_hint: Male eine Maske auf das erste Referenzbild. Nur der markierte Bereich wird neu gezeichnet.
+image_studio_generate_needs_no_references: Entferne die Referenzbilder, um ein neues Bild zu generieren, oder wechsle zu „Bearbeiten“.
 image_studio_generate: Generieren
 image_studio_generating: Wird generiert…
 image_studio_cancel: Abbrechen
+image_studio_resume: Weiter warten
+image_studio_resumed_toast: Warte wieder auf das Bild
 image_studio_retry: Wiederholen
 image_studio_rerun: Erneut generieren
 image_studio_copy_prompt: Prompt kopieren
 image_studio_save_as: Speichern unter…
 image_studio_reveal: Im Ordner anzeigen
+image_studio_copy_image: Bild kopieren
 image_studio_open_folder: Ausgabeordner
 image_studio_remove: Entfernen
 image_studio_open_settings: Bild-API-Einstellungen
@@ -2529,8 +2537,9 @@ image_studio_error_bad_request: Nicht unterstützter Parameter oder ungültige A
 image_studio_error_network: Netzwerkfehler — Verbindung und Endpunkt-URL prüfen
 image_studio_error_cancelled: Generierung abgebrochen
 image_studio_error_other: Bildgenerierung fehlgeschlagen
-image_studio_edit: Edit image
-image_studio_inpaint: Inpaint
+image_studio_error_detail: 'Details: %{message}'
+image_studio_edit: Bearbeiten
+image_studio_inpaint: Inpainting
 image_studio_add_reference: Add reference images
 image_studio_remove_reference: Remove reference image
 image_studio_reference_n: Reference image %{count}

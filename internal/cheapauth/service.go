@@ -1079,6 +1079,15 @@ func (s *Service) ImageRouteCandidates(catalog []Model, model string) []ImageGro
 	return ImageRouteCandidates(*s.credentials, catalog, model)
 }
 
+type readOnlyImageRoute struct{}
+
+// WithReadOnlyImageRoute restricts ImageRouteKey to already provisioned keys.
+// Resuming an accepted image task must poll it without minting a new key: a
+// fresh key would own none of the tasks the user already paid for.
+func WithReadOnlyImageRoute(ctx context.Context) context.Context {
+	return context.WithValue(ctx, readOnlyImageRoute{}, true)
+}
+
 // ImageRouteKey resolves the gateway origin and an active API key for groupID
 // (or the account default key when groupID is nil), minting one if necessary.
 // The returned key must only be used in background HTTP calls.
@@ -1090,6 +1099,16 @@ func (s *Service) ImageRouteKey(ctx context.Context, groupID *int64) (string, st
 	keys, err := client.Keys(ctx, credentials.AccessToken)
 	if err != nil {
 		return "", "", err
+	}
+	if ctx.Value(readOnlyImageRoute{}) != nil {
+		key := accountKey(keys, credentials.APIKey)
+		if groupID != nil && *groupID > 0 {
+			key = groupKey(keys, *groupID)
+		}
+		if key == "" {
+			return "", "", ErrUnauthorized
+		}
+		return client.Endpoint(), key, nil
 	}
 	var key string
 	if groupID != nil && *groupID > 0 {

@@ -125,6 +125,10 @@ type ImageSource struct {
 type ImageOutput struct {
 	Source        ImageSource
 	RevisedPrompt string
+	// TaskIndex is this output's position in an async task result data array,
+	// which addresses /v1/images/tasks/{id}/outputs/{index}/content. It is only
+	// meaningful together with OutputSource.TaskID.
+	TaskIndex int
 }
 
 // ErrorKind categorizes image generation failures for actionable UI copy.
@@ -155,7 +159,7 @@ type ImageError struct {
 	Status    int       `json:"status,omitempty"`
 	Message   string    `json:"message"`
 	TaskID    string    `json:"task_id,omitempty"`
-	TaskEnded bool      `json:"-"`
+	TaskEnded bool      `json:"task_ended,omitempty"`
 }
 
 func (e *ImageError) Error() string {
@@ -251,6 +255,14 @@ type Job struct {
 	Status      JobStatus    `json:"status"`
 	Outputs     []string     `json:"outputs,omitempty"`
 	Error       *ImageError  `json:"error,omitempty"`
+}
+
+// CanResume reports whether the studio can poll this task without resubmitting it.
+func (j Job) CanResume() bool {
+	if j.Spec.Channel == ChannelCustom || strings.TrimSpace(j.TaskID) == "" {
+		return false
+	}
+	return j.Status == JobCancelled || (j.Status == JobFailed && (j.Error == nil || !j.Error.TaskEnded))
 }
 
 // Prefs remembers the last selected studio parameters.

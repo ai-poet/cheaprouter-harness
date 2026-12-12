@@ -2489,14 +2489,22 @@ image_studio_quality_hd: HD
 image_studio_count: Count
 image_studio_count_n: '%{count} image(s)'
 image_studio_prompt_placeholder: Describe the image you want to create...
+image_studio_operation: Mode
+image_studio_operation_generate_hint: Describe a new image; no reference images are sent.
+image_studio_operation_edit_hint: Edit the reference images below with your prompt.
+image_studio_operation_inpaint_hint: Paint a mask on the first reference; only the painted area is redrawn.
+image_studio_generate_needs_no_references: Remove the reference images to generate a new image, or switch to Edit.
 image_studio_generate: Generate
 image_studio_generating: Generating...
 image_studio_cancel: Cancel
+image_studio_resume: Keep waiting
+image_studio_resumed_toast: Waiting for the image task again
 image_studio_retry: Retry
 image_studio_rerun: Generate again
 image_studio_copy_prompt: Copy prompt
 image_studio_save_as: Save as...
 image_studio_reveal: Show in folder
+image_studio_copy_image: Copy image
 image_studio_open_folder: Output folder
 image_studio_remove: Remove
 image_studio_open_settings: Image API settings
@@ -2529,6 +2537,7 @@ image_studio_error_bad_request: Unsupported parameter or invalid request
 image_studio_error_network: Network error — check connectivity and endpoint URL
 image_studio_error_cancelled: Generation cancelled
 image_studio_error_other: Image generation failed
+image_studio_error_detail: 'Details: %{message}'
 image_studio_edit: Edit image
 image_studio_inpaint: Inpaint
 image_studio_add_reference: Add reference images

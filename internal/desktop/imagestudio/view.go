@@ -280,6 +280,11 @@ func renderDoneCard(c *ui.Context, state *State, job *core.Job, outIdx int, path
 						state.RevealImage(path)
 					}
 				}
+				if !missing && state.CopyImage != nil {
+					if m.Item(t("image_studio_copy_image")).Icon(icons.Copy).Chosen() {
+						state.CopyImage(path)
+					}
+				}
 				if !missing && state.UseAsReference != nil {
 					if m.Item(t("image_studio_use_reference")).Icon(icons.ImagePlus).Chosen() {
 						state.UseAsReference(path)
@@ -325,19 +330,10 @@ func renderRunningCard(c *ui.Context, state *State, job *core.Job, elapsedSec in
 	detail := t("image_studio_running_direct")
 	if job.TaskID != "" {
 		detail = t("image_studio_running_task")
-	} else if job.GroupName != "" {
-		detail = job.GroupName
-	} else if job.Endpoint != "" {
-		detail = job.Endpoint
 	}
 
-	ui.Column(c.Key("running-"+job.ID)).Width(studioCardW).Gap(8).Children(func() {
+	ui.Column(c.Key("running-" + job.ID)).Width(studioCardW).Gap(8).Children(func() {
 		ui.Column(c.Key("box")).Size(studioCardW, studioCardW).Radius(p.RadiusLg).Border(1, p.Border).Background(p.Surface).Center().Padding(16).Gap(10).Children(func() {
-			if state.CancelJob != nil {
-				kit.IconButton(c.Key("cancel"), icons.Close, t("image_studio_cancel"), 24, false).
-					Absolute().Top(8).Right(8).
-					OnClick(func() { state.CancelJob(job.ID) })
-			}
 			kit.Loader(c, 22)
 			ui.Text(c, t("image_studio_drawing", "time", elapsed)).FontSize(13).FontWeight(500).TextColor(p.Foreground)
 			ui.Text(c, detail).FontSize(12).SingleLine().TextColor(p.MutedForeground)
@@ -356,18 +352,20 @@ func renderFailedCard(c *ui.Context, state *State, job *core.Job) {
 	t := func(k string, args ...any) string { return i18n.T(c, k, args...) }
 
 	cancelled := job.Status == core.JobCancelled || (job.Error != nil && job.Error.Kind == core.ErrCancelled)
-	title := t("image_studio_error_other")
+	title := t(job.Error.MessageKey())
 	detail := ""
 	needsSettings := false
-	if job.Error != nil {
-		title = t(job.Error.MessageKey())
-		detail = strings.TrimSpace(job.Error.Message)
+	if cancelled {
+		title = t("image_studio_error_cancelled")
+	} else if job.Error != nil {
 		switch job.Error.Kind {
+		case core.ErrOther:
+			if message := strings.TrimSpace(job.Error.Message); message != "" {
+				detail = t("image_studio_error_detail", "message", message)
+			}
 		case core.ErrUnauthorized, core.ErrNoImagePermission, core.ErrWrongPlatform, core.ErrModelUnavailable:
 			needsSettings = true
 		}
-	} else if cancelled {
-		title = t("image_studio_error_cancelled")
 	}
 
 	accent := p.Danger
@@ -377,19 +375,25 @@ func renderFailedCard(c *ui.Context, state *State, job *core.Job) {
 		icon = icons.CircleX
 	}
 
-	ui.Column(c.Key("failed-"+job.ID)).Width(studioCardW).Gap(8).Children(func() {
+	ui.Column(c.Key("failed-" + job.ID)).Width(studioCardW).Gap(8).Children(func() {
 		ui.Column(c.Key("box")).Size(studioCardW, studioCardW).Radius(p.RadiusLg).Border(1, accent.Alpha(0.35)).
 			Background(p.Background.Mix(accent, 0.05)).Padding(14).Gap(8).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, icon).FontSize(16).TextColor(accent).Shrink(0)
 				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(p.Foreground).Grow(1).Shrink(1).MinWidth(0)
 			})
-			if detail != "" && !cancelled {
+			if detail != "" {
 				ui.Text(c, detail).FontSize(12).TextColor(p.MutedForeground).Grow(1).Shrink(1).MinHeight(0)
 			} else {
 				ui.Spacer(c)
 			}
-			ui.Row(c.Key("actions")).Gap(6).Wrap().Children(func() {
+			ui.Row(c.Key("actions")).FillWidth().Gap(6).Wrap().Children(func() {
+				if state.ResumeJob != nil && job.CanResume() {
+					kit.Secondary(c.Key("resume"), t("image_studio_resume")).OnClick(func() {
+						state.ResumeJob(job.ID)
+						kit.Toast(c, kit.Done, t("image_studio_resumed_toast"))
+					})
+				}
 				if state.RetryJob != nil {
 					kit.Secondary(c.Key("retry"), t("image_studio_retry")).OnClick(func() {
 						state.RetryJob(job.ID)
@@ -419,7 +423,7 @@ func renderJobCaption(c *ui.Context, state *State, job *core.Job, trailing func(
 	var meta []string
 	if n := len(job.Spec.ReferencePaths); n > 0 {
 		if core.HasMask(job.Spec.MaskStrokes) {
-			meta = append(meta, t("image_studio_mode_inpaint"))
+			meta = append(meta, t("image_studio_inpaint"))
 		} else {
 			meta = append(meta, t("image_studio_mode_edit_n", "count", n))
 		}
@@ -473,6 +477,13 @@ func renderComposer(c *ui.Context, state *State, dragOver bool) {
 			}
 
 			ui.Row(c.Key("controls")).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+				operations := []string{OperationGenerate, OperationEdit, OperationInpaint}
+				labels := []string{t("image_studio_generate"), t("image_studio_edit"), t("image_studio_inpaint")}
+				selected := max(0, slices.Index(operations, state.Operation))
+				if kit.Segmented(c, "operation", &selected, labels, kit.SegmentedProps{Size: kit.SizeSmall}).
+					Label(t("image_studio_operation")).Changed() {
+					state.Operation = operations[selected]
+				}
 				if state.PickReferences != nil {
 					kit.IconButton(c.Key("add-reference"), icons.ImagePlus, t("image_studio_add_reference"), 32, false).
 						OnClick(state.PickReferences)
@@ -578,19 +589,27 @@ func renderComposer(c *ui.Context, state *State, dragOver bool) {
 					kit.Tag(c, "~"+formatUSD(est))
 				}
 
-				action := t("image_studio_generate")
-				switch {
-				case state.HasMask():
-					action = t("image_studio_inpaint")
-				case len(state.References) > 0:
-					action = t("image_studio_edit")
-				}
-				kit.Primary(c.Key("generate"), action, !state.CanSubmit()).OnClick(func() {
+				kit.Primary(c.Key("generate"), labels[selected], !state.CanSubmit()).OnClick(func() {
 					if state.Submit != nil {
 						state.Submit()
 					}
 				})
 			})
+
+			hint := t("image_studio_operation_generate_hint")
+			color := p.MutedForeground
+			switch state.Operation {
+			case OperationEdit:
+				hint = t("image_studio_operation_edit_hint")
+			case OperationInpaint:
+				hint = t("image_studio_operation_inpaint_hint")
+			case OperationGenerate:
+				if len(state.References) > 0 {
+					hint = t("image_studio_generate_needs_no_references")
+					color = p.Danger
+				}
+			}
+			ui.Text(c, hint).FillWidth().FontSize(12).TextColor(color)
 		})
 	})
 }
@@ -604,11 +623,14 @@ func renderReferences(c *ui.Context, state *State) {
 	p := theme.Of(c)
 	t := func(k string, args ...any) string { return i18n.T(c, k, args...) }
 	limit := state.ReferenceLimit()
+	if state.Operation == OperationInpaint {
+		limit = 1
+	}
 	ui.Row(c.Key("references")).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 		for i, path := range slices.Clone(state.References) {
 			src := resolveThumb(state, path)
 			missing := state.Thumbs[path].Status == ThumbMissing
-			ui.Column(c.Key("reference-"+path)).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Column(c.Key("reference-" + path)).Gap(4).AlignItems(ui.Center).Children(func() {
 				kit.Image(c.Key("img"), src, kit.ImageProps{
 					Size:    referenceThumb,
 					Loading: src == nil && !missing,
@@ -619,7 +641,7 @@ func renderReferences(c *ui.Context, state *State) {
 							OnClick(func() { state.RemoveReference(i) })
 					},
 				})
-				if i == 0 && state.HasMask() {
+				if i == 0 && state.Operation == OperationInpaint && state.HasMask() {
 					kit.Badge(c, t("image_studio_mask_badge"), kit.Negative)
 				}
 			})
@@ -635,7 +657,9 @@ func renderReferences(c *ui.Context, state *State) {
 		count := t("image_studio_reference_count", "count", len(state.References), "limit", limit)
 		color := p.MutedForeground
 		if len(state.References) > limit {
-			count = t("image_studio_reference_over_limit", "limit", limit)
+			if state.Operation != OperationInpaint {
+				count = t("image_studio_reference_over_limit", "limit", limit)
+			}
 			color = p.Danger
 		}
 		ui.Text(c, count).FontSize(12).TextColor(color)

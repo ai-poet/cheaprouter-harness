@@ -23,6 +23,12 @@ import (
 	"github.com/google/uuid"
 )
 
+// A resumed job keeps its ID. The attempt identifies which worker still owns
+// updates queued for that job on the UI thread.
+type imageStudioAttempt struct {
+	cancel context.CancelFunc
+}
+
 type imageStudioRuntime struct {
 	profileDir    string
 	customStore   *core.CustomStore
@@ -33,7 +39,7 @@ type imageStudioRuntime struct {
 	state         *imagestudioui.State
 	settingsState *imagestudioui.SettingsState
 	denials       []core.Denial
-	running       map[string]context.CancelFunc
+	running       map[string]*imageStudioAttempt
 
 	saveMu  sync.Mutex
 	saveSeq uint64
@@ -62,7 +68,7 @@ func (r *Runtime) initImageStudio() {
 		runner:        core.NewRunner(client, auth, customStore, indexStore),
 		state:         state,
 		settingsState: settingsState,
-		running:       map[string]context.CancelFunc{},
+		running:       map[string]*imageStudioAttempt{},
 	}
 	r.imageStudio = studio
 	r.App.ImageStudio = state
@@ -85,6 +91,7 @@ func (r *Runtime) initImageStudio() {
 	}
 	state.Submit = r.submitImageStudioJob
 	state.CancelJob = r.cancelImageStudioJob
+	state.ResumeJob = r.resumeImageStudioJob
 	state.RetryJob = r.retryImageStudioJob
 	state.RemoveJob = r.removeImageStudioJob
 	state.SaveImageAs = r.saveStudioImageAs
@@ -164,8 +171,8 @@ func (r *Runtime) closeImageStudio() {
 	if studio == nil {
 		return
 	}
-	for id, cancel := range studio.running {
-		cancel()
+	for id, attempt := range studio.running {
+		attempt.cancel()
 		delete(studio.running, id)
 	}
 }
@@ -326,7 +333,8 @@ func (r *Runtime) submitImageStudioJob() {
 	}
 	if len(s.References) > 0 {
 		spec.ReferencePaths = slices.Clone(s.References)
-		if s.HasMask() {
+		// A draft mask can be kept while switching back to an unmasked edit.
+		if s.Operation == imagestudioui.OperationInpaint && s.HasMask() {
 			spec.MaskStrokes = slices.Clone(s.MaskStrokes)
 		}
 	}
@@ -388,25 +396,48 @@ func (r *Runtime) pushImageJob(spec core.GenerateSpec, estimate *float64) {
 	r.startImageJob(job)
 }
 
+func (studio *imageStudioRuntime) job(id string) *core.Job {
+	for i := range studio.state.Jobs {
+		if studio.state.Jobs[i].ID == id {
+			return &studio.state.Jobs[i]
+		}
+	}
+	return nil
+}
+
 func (r *Runtime) cancelImageStudioJob(jobID string) {
 	studio := r.imageStudio
 	if studio == nil {
 		return
 	}
-	if cancel, ok := studio.running[jobID]; ok {
-		cancel()
-		delete(studio.running, jobID)
+	job := studio.job(jobID)
+	if job == nil || job.Status != core.JobRunning {
+		return
 	}
-	now := time.Now().Unix()
-	for i := range studio.state.Jobs {
-		if studio.state.Jobs[i].ID == jobID && studio.state.Jobs[i].Status == core.JobRunning {
-			studio.state.Jobs[i].Status = core.JobCancelled
-			studio.state.Jobs[i].FinishedAt = now
-			studio.state.Jobs[i].Error = &core.ImageError{Kind: core.ErrCancelled, Message: "cancelled"}
-			break
-		}
+	if attempt := studio.running[jobID]; attempt != nil {
+		attempt.cancel()
 	}
+	job.Status = core.JobCancelled
+	job.FinishedAt = time.Now().Unix()
+	job.Error = &core.ImageError{Kind: core.ErrCancelled, Message: "cancelled"}
 	r.persistImageStudioIndex()
+}
+
+func (r *Runtime) resumeImageStudioJob(jobID string) {
+	studio := r.imageStudio
+	if studio == nil || studio.runner == nil {
+		return
+	}
+	job := studio.job(jobID)
+	if job == nil || !job.CanResume() {
+		return
+	}
+	job.Status = core.JobRunning
+	job.StartedAt = time.Now().Unix()
+	job.FinishedAt = 0
+	job.Error = nil
+	r.persistImageStudioIndex()
+	r.startImageJob(*job)
 }
 
 func (r *Runtime) removeImageStudioJob(jobID string) {
@@ -414,8 +445,8 @@ func (r *Runtime) removeImageStudioJob(jobID string) {
 	if studio == nil {
 		return
 	}
-	if cancel, ok := studio.running[jobID]; ok {
-		cancel()
+	if attempt := studio.running[jobID]; attempt != nil {
+		attempt.cancel()
 		delete(studio.running, jobID)
 	}
 	kept := studio.state.Jobs[:0]
@@ -438,52 +469,59 @@ func (r *Runtime) startImageJob(job core.Job) {
 		return
 	}
 	jobCtx, cancel := context.WithCancel(r.ctx)
-	studio.running[job.ID] = cancel
-
+	attempt := &imageStudioAttempt{cancel: cancel}
+	studio.running[job.ID] = attempt
 	outputDir := filepath.Join(core.DefaultOutputDir(studio.profileDir), job.Folder)
-	catalogCopy := append([]cheapauth.Model(nil), studio.state.CheapCatalog...)
-	denialsCopy := append([]core.Denial(nil), studio.denials...)
-
+	opts := core.RunOptions{
+		Catalog: slices.Clone(studio.state.CheapCatalog),
+		Denials: slices.Clone(studio.denials),
+		OnGroup: func(groupID int64, groupName string) {
+			r.enqueue(func(*ui.Context) {
+				if studio.running[job.ID] != attempt {
+					return
+				}
+				current := studio.job(job.ID)
+				current.GroupID, current.GroupName = groupID, groupName
+				// A fallback group has not accepted a task yet.
+				if current.TaskID != "" {
+					current.TaskID = ""
+					r.persistImageStudioIndex()
+				}
+			})
+		},
+		OnTaskID: func(taskID string) {
+			r.enqueue(func(*ui.Context) {
+				// Acceptance can reach the UI just after cancellation.
+				if studio.running[job.ID] == attempt {
+					studio.job(job.ID).TaskID = taskID
+					r.persistImageStudioIndex()
+				}
+			})
+		},
+	}
 	r.async(func() {
 		defer cancel()
-		opts := core.RunOptions{
-			Catalog: catalogCopy,
-			Denials: denialsCopy,
-			OnGroup: func(groupID int64, groupName string) {
-				r.enqueue(func(*ui.Context) {
-					for i := range studio.state.Jobs {
-						if studio.state.Jobs[i].ID == job.ID && studio.state.Jobs[i].Status == core.JobRunning {
-							studio.state.Jobs[i].GroupID = groupID
-							studio.state.Jobs[i].GroupName = groupName
-							break
-						}
-					}
-				})
-			},
-			OnTaskID: func(taskID string) {
-				r.enqueue(func(*ui.Context) {
-					for i := range studio.state.Jobs {
-						if studio.state.Jobs[i].ID == job.ID && studio.state.Jobs[i].Status == core.JobRunning {
-							studio.state.Jobs[i].TaskID = taskID
-							break
-						}
-					}
-				})
-			},
-		}
-		// The job names its reference images and mask; their bytes are
-		// read here, for the first run and for a retry after a restart.
-		spec, finalErr := core.LoadInputs(job.Spec)
 		var result core.RunResult
-		if finalErr == nil {
-			result, finalErr = studio.runner.Run(jobCtx, spec, opts)
+		var finalErr *core.ImageError
+		if job.TaskID != "" {
+			result, finalErr = studio.runner.ResumeTask(jobCtx, job.TaskID, job.Spec.Model, job.GroupID)
+		} else {
+			// Only new submissions and explicit retries need the local inputs.
+			var spec core.GenerateSpec
+			spec, finalErr = core.LoadInputs(job.Spec)
+			if finalErr == nil {
+				result, finalErr = studio.runner.Run(jobCtx, spec, opts)
+			}
 		}
 		var paths []string
 		if finalErr == nil {
-			paths, finalErr = studio.client.SaveOutputs(jobCtx, result.Outputs, outputDir, job.Stem)
+			paths, finalErr = studio.client.SaveOutputsAt(jobCtx, result.Outputs, outputDir, job.Stem, result.OutputSource())
 		}
 
 		r.enqueue(func(*ui.Context) {
+			if studio.running[job.ID] != attempt {
+				return
+			}
 			delete(studio.running, job.ID)
 			now := time.Now().Unix()
 			if len(result.NewDenials) > 0 {
@@ -493,34 +531,23 @@ func (r *Runtime) startImageJob(job core.Job) {
 				}
 				studio.denials = idx.Denials
 			}
-			for i := range studio.state.Jobs {
-				if studio.state.Jobs[i].ID != job.ID {
-					continue
-				}
-				if studio.state.Jobs[i].Status != core.JobRunning {
-					break
-				}
-				studio.state.Jobs[i].FinishedAt = now
-				if result.GroupID > 0 {
-					studio.state.Jobs[i].GroupID = result.GroupID
-				}
-				if finalErr != nil {
-					if finalErr.Kind == core.ErrCancelled {
-						studio.state.Jobs[i].Status = core.JobCancelled
-					} else {
-						studio.state.Jobs[i].Status = core.JobFailed
-					}
-					studio.state.Jobs[i].Error = finalErr
-				} else {
-					studio.state.Jobs[i].Status = core.JobDone
-					studio.state.Jobs[i].Outputs = paths
-					studio.state.Jobs[i].Error = nil
+			current := studio.job(job.ID)
+			if current.Status == core.JobRunning {
+				current.FinishedAt = now
+				current.Error = finalErr
+				switch {
+				case finalErr == nil:
+					current.Status = core.JobDone
+					current.Outputs = paths
 					for _, path := range paths {
 						studio.state.Thumbs[path] = imagestudioui.Thumb{Status: imagestudioui.ThumbLoading}
 						r.loadStudioThumb(path)
 					}
+				case finalErr.Kind == core.ErrCancelled:
+					current.Status = core.JobCancelled
+				default:
+					current.Status = core.JobFailed
 				}
-				break
 			}
 			r.persistImageStudioIndex()
 		})

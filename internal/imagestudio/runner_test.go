@@ -124,10 +124,11 @@ func TestURLResolution(t *testing.T) {
 	}
 }
 
-func TestCheapRouterAsyncPollAndDownloadNoAuth(t *testing.T) {
+func TestCheapRouterAsyncPollAndDownloadThroughContentEndpoint(t *testing.T) {
 	pngData := testPNGBytes(t)
 	var polls atomic.Int32
-	var downloadSawAuth atomic.Bool
+	var contentAuth, contentAccept string
+	var recordURLHit atomic.Bool
 
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,13 +146,17 @@ func TestCheapRouterAsyncPollAndDownloadNoAuth(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":"processing"}`))
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"status":"completed","result":{"data":[{"url":%q,"revised_prompt":"bright harbor"}]}}`, srv.URL+"/files/out.png")
-		case r.Method == http.MethodGet && r.URL.Path == "/files/out.png":
-			if r.Header.Get("Authorization") != "" {
-				downloadSawAuth.Store(true)
-			}
+			// The record URL deliberately names a host the client must never
+			// contact: the web canvas serves task bytes through the gateway.
+			_, _ = fmt.Fprintf(w, `{"status":"completed","result":{"data":[{"url":%q,"revised_prompt":"bright harbor"}]}}`, "https://upstream-storage.invalid/out.png")
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/images/tasks/imgtask_42/outputs/0/content":
+			contentAuth = r.Header.Get("Authorization")
+			contentAccept = r.Header.Get("Accept")
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(pngData)
+		case r.Method == http.MethodGet && r.URL.Path == "/files/out.png":
+			recordURLHit.Store(true)
+			http.NotFound(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -183,20 +188,23 @@ func TestCheapRouterAsyncPollAndDownloadNoAuth(t *testing.T) {
 	if seenTaskID != "imgtask_42" || res.TaskID != "imgtask_42" || res.GroupID != 2 {
 		t.Fatalf("unexpected result metadata: %+v, seenTaskID=%q", res, seenTaskID)
 	}
-	if len(res.Outputs) != 1 || res.Outputs[0].RevisedPrompt != "bright harbor" {
+	if len(res.Outputs) != 1 || res.Outputs[0].RevisedPrompt != "bright harbor" || res.Outputs[0].TaskIndex != 0 {
 		t.Fatalf("unexpected outputs: %+v", res.Outputs)
 	}
 
 	outDir := t.TempDir()
-	paths, saveErr := client.SaveOutputs(t.Context(), res.Outputs, outDir, "harbor")
+	paths, saveErr := client.SaveOutputsAt(t.Context(), res.Outputs, outDir, "harbor", res.OutputSource())
 	if saveErr != nil {
-		t.Fatalf("SaveOutputs failed: %v", saveErr)
+		t.Fatalf("SaveOutputsAt failed: %v", saveErr)
 	}
 	if len(paths) != 1 || filepath.Base(paths[0]) != "harbor-1.png" {
 		t.Fatalf("saved paths = %v", paths)
 	}
-	if downloadSawAuth.Load() {
-		t.Fatal("download request leaked Authorization header")
+	if recordURLHit.Load() {
+		t.Fatal("downloaded the task's stored URL instead of the gateway content endpoint")
+	}
+	if contentAuth != "Bearer key-group-2" || contentAccept != "image/*" {
+		t.Fatalf("content request headers: auth=%q accept=%q", contentAuth, contentAccept)
 	}
 	got, err := os.ReadFile(paths[0])
 	if err != nil || !bytes.Equal(got, pngData) {

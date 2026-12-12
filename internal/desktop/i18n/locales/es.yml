@@ -2489,14 +2489,22 @@ image_studio_quality_hd: HD
 image_studio_count: Cantidad
 image_studio_count_n: '%{count} imagen(es)'
 image_studio_prompt_placeholder: Describe la imagen que quieres crear…
+image_studio_operation: Modo
+image_studio_operation_generate_hint: Describe una imagen nueva. No se enviarán imágenes de referencia.
+image_studio_operation_edit_hint: Edita las imágenes de referencia de abajo con tu prompt.
+image_studio_operation_inpaint_hint: Pinta una máscara sobre la primera imagen de referencia. Solo se volverá a dibujar la zona pintada.
+image_studio_generate_needs_no_references: Quita las imágenes de referencia para generar una imagen nueva o cambia al modo «Editar».
 image_studio_generate: Generar
 image_studio_generating: Generando…
 image_studio_cancel: Cancelar
+image_studio_resume: Seguir esperando
+image_studio_resumed_toast: Esperando de nuevo el resultado de la generación
 image_studio_retry: Reintentar
 image_studio_rerun: Generar de nuevo
 image_studio_copy_prompt: Copiar prompt
 image_studio_save_as: Guardar como…
 image_studio_reveal: Mostrar en carpeta
+image_studio_copy_image: Copiar imagen
 image_studio_open_folder: Carpeta de salida
 image_studio_remove: Eliminar
 image_studio_open_settings: Ajustes de API de imágenes
@@ -2529,8 +2537,9 @@ image_studio_error_bad_request: Parámetro no admitido o solicitud inválida
 image_studio_error_network: Error de red — comprueba la conexión y la URL
 image_studio_error_cancelled: Generación cancelada
 image_studio_error_other: Error al generar la imagen
-image_studio_edit: Edit image
-image_studio_inpaint: Inpaint
+image_studio_error_detail: 'Detalles: %{message}'
+image_studio_edit: Editar
+image_studio_inpaint: Retoque local
 image_studio_add_reference: Add reference images
 image_studio_remove_reference: Remove reference image
 image_studio_reference_n: Reference image %{count}

@@ -37,9 +37,26 @@ type RunResult struct {
 	GroupID       int64
 	GroupName     string
 	Endpoint      string
+	Origin        string
 	TaskID        string
 	NewDenials    []int64
 	AsyncDisabled bool
+
+	// outputAuth keeps the gateway key that may fetch this result's outputs.
+	// It stays unexported so no log or serialized view can leak it.
+	outputAuth imageOutputAuth
+}
+
+// imageOutputAuth is an opaque credential handle carried by RunResult.
+type imageOutputAuth struct {
+	apiKey string
+}
+
+// OutputSource describes where this result's output bytes live, which
+// credential may fetch them, and (for async tasks) which task to address
+// through the gateway content endpoint.
+func (r RunResult) OutputSource() OutputSource {
+	return OutputSource{BaseURL: r.Origin, APIKey: r.outputAuth.apiKey, TaskID: r.TaskID}
 }
 
 // Runner coordinates image generation and editing across CheapRouter
@@ -120,19 +137,56 @@ func (r *Runner) runCustom(ctx context.Context, spec GenerateSpec, opts RunOptio
 	}
 	spec.Model = model
 	outputs, genErr := r.client.GenerateCustom(ctx, cfg, spec)
-	if genErr != nil {
-		return RunResult{
-			Channel:  ChannelCustom,
-			Model:    model,
-			Endpoint: DisplayHost(cfg.BaseURL),
-		}, genErr
-	}
 	return RunResult{
 		Outputs:  outputs,
 		Channel:  ChannelCustom,
 		Model:    model,
 		Endpoint: DisplayHost(cfg.BaseURL),
-	}, nil
+		Origin:   strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/"),
+	}, genErr
+}
+
+// ResumeTask polls the accepted CheapRouter task on its original route. It
+// never probes other groups or falls back to submitting a new generation.
+func (r *Runner) ResumeTask(ctx context.Context, taskID, model string, groupID int64) (RunResult, *ImageError) {
+	taskID = strings.TrimSpace(taskID)
+	if r.auth == nil {
+		return RunResult{}, &ImageError{Kind: ErrBadRequest, Message: "custom image API tasks cannot be resumed"}
+	}
+	if taskID == "" {
+		return RunResult{}, &ImageError{Kind: ErrBadRequest, Message: "image task ID is required"}
+	}
+	result := RunResult{Channel: ChannelCheapRouter, Model: model, GroupID: groupID, TaskID: taskID}
+	if !r.auth.SignedIn() {
+		return result, &ImageError{Kind: ErrUnauthorized, Message: "not signed in to CheapRouter", TaskID: taskID}
+	}
+	origin, key, err := r.routeKey(cheapauth.WithReadOnlyImageRoute(ctx), groupID)
+	if err != nil {
+		err.TaskID = taskID
+		return result, err
+	}
+	result.Origin, result.Endpoint = origin, DisplayHost(origin)
+	result.outputAuth = imageOutputAuth{apiKey: key}
+	result.Outputs, err = r.client.ResumeCheapRouterTask(ctx, origin, key, taskID)
+	return result, err
+}
+
+func (r *Runner) routeKey(ctx context.Context, groupID int64) (string, string, *ImageError) {
+	var group *int64
+	if groupID > 0 {
+		group = &groupID
+	}
+	origin, key, err := r.auth.ImageRouteKey(ctx, group)
+	switch {
+	case err == nil:
+		return origin, key, nil
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "", "", ctxImageError(err)
+	case errors.Is(err, cheapauth.ErrRefresh), errors.Is(err, cheapauth.ErrUnauthorized):
+		return "", "", &ImageError{Kind: ErrUnauthorized, Message: "CheapRouter session expired"}
+	default:
+		return "", "", &ImageError{Kind: ErrNetwork, Message: "failed to resolve CheapRouter gateway key"}
+	}
 }
 
 func (r *Runner) runCheapRouter(ctx context.Context, spec GenerateSpec, opts RunOptions) (RunResult, *ImageError) {
@@ -192,46 +246,17 @@ func (r *Runner) runCheapRouter(ctx context.Context, spec GenerateSpec, opts Run
 				AsyncDisabled: asyncDisabled,
 			}, ctxImageError(ctx.Err())
 		}
-		var gidPtr *int64
-		if group.GroupID > 0 {
-			gid := group.GroupID
-			gidPtr = &gid
-		}
 		if opts.OnGroup != nil {
 			opts.OnGroup(group.GroupID, group.Name)
 		}
 
-		origin, apiKey, keyErr := r.auth.ImageRouteKey(ctx, gidPtr)
+		origin, apiKey, keyErr := r.routeKey(ctx, group.GroupID)
 		if keyErr != nil {
-			if errors.Is(keyErr, context.Canceled) {
-				recordDenials()
-				return RunResult{
-					Channel:       ChannelCheapRouter,
-					Model:         model,
-					NewDenials:    newDenials,
-					AsyncDisabled: asyncDisabled,
-				}, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
+			lastErr = keyErr
+			if keyErr.Kind == ErrNetwork {
+				continue
 			}
-			if errors.Is(keyErr, context.DeadlineExceeded) {
-				recordDenials()
-				return RunResult{
-					Channel:       ChannelCheapRouter,
-					Model:         model,
-					NewDenials:    newDenials,
-					AsyncDisabled: asyncDisabled,
-				}, &ImageError{Kind: ErrTimeout, Message: "request timed out"}
-			}
-			if errors.Is(keyErr, cheapauth.ErrRefresh) || errors.Is(keyErr, cheapauth.ErrUnauthorized) {
-				recordDenials()
-				return RunResult{
-					Channel:       ChannelCheapRouter,
-					Model:         model,
-					NewDenials:    newDenials,
-					AsyncDisabled: asyncDisabled,
-				}, &ImageError{Kind: ErrUnauthorized, Message: "CheapRouter session expired"}
-			}
-			lastErr = &ImageError{Kind: ErrNetwork, Message: "failed to resolve CheapRouter gateway key"}
-			continue
+			break
 		}
 
 		var taskID string
@@ -247,51 +272,34 @@ func (r *Runner) runCheapRouter(ctx context.Context, spec GenerateSpec, opts Run
 			asyncDisabled = true
 			r.SetAsyncUnavailable(true)
 		}
+		result := RunResult{
+			Outputs:       outputs,
+			Channel:       ChannelCheapRouter,
+			Model:         model,
+			GroupID:       group.GroupID,
+			GroupName:     group.Name,
+			Endpoint:      DisplayHost(origin),
+			Origin:        origin,
+			outputAuth:    imageOutputAuth{apiKey: apiKey},
+			TaskID:        taskID,
+			NewDenials:    newDenials,
+			AsyncDisabled: asyncDisabled,
+		}
 		if genErr == nil {
 			recordDenials()
 			if group.GroupID > 0 {
 				_ = r.auth.RememberImageGroup(context.WithoutCancel(ctx), model, group.GroupID)
 			}
-			return RunResult{
-				Outputs:       outputs,
-				Channel:       ChannelCheapRouter,
-				Model:         model,
-				GroupID:       group.GroupID,
-				GroupName:     group.Name,
-				Endpoint:      DisplayHost(origin),
-				TaskID:        taskID,
-				NewDenials:    newDenials,
-				AsyncDisabled: asyncDisabled,
-			}, nil
+			return result, nil
 		}
 		if taskID != "" && genErr.TaskID == "" {
 			genErr.TaskID = taskID
-		}
-		if genErr.Kind == ErrCancelled {
-			recordDenials()
-			return RunResult{
-				Channel:       ChannelCheapRouter,
-				Model:         model,
-				GroupID:       group.GroupID,
-				GroupName:     group.Name,
-				TaskID:        taskID,
-				NewDenials:    newDenials,
-				AsyncDisabled: asyncDisabled,
-			}, genErr
 		}
 		// Never retry another group if an async task was already accepted and
 		// its server-side outcome is uncertain.
 		if taskID != "" && !genErr.TaskEnded {
 			recordDenials()
-			return RunResult{
-				Channel:       ChannelCheapRouter,
-				Model:         model,
-				GroupID:       group.GroupID,
-				GroupName:     group.Name,
-				TaskID:        taskID,
-				NewDenials:    newDenials,
-				AsyncDisabled: asyncDisabled,
-			}, genErr
+			return result, genErr
 		}
 		if genErr.ShouldTryNextGroup() && group.GroupID > 0 {
 			newDenials = append(newDenials, group.GroupID)
@@ -299,15 +307,7 @@ func (r *Runner) runCheapRouter(ctx context.Context, spec GenerateSpec, opts Run
 			continue
 		}
 		recordDenials()
-		return RunResult{
-			Channel:       ChannelCheapRouter,
-			Model:         model,
-			GroupID:       group.GroupID,
-			GroupName:     group.Name,
-			TaskID:        taskID,
-			NewDenials:    newDenials,
-			AsyncDisabled: asyncDisabled,
-		}, genErr
+		return result, genErr
 	}
 
 	recordDenials()

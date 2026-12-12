@@ -272,15 +272,15 @@ func TestGenerateImageStudioEndToEndAndEdits(t *testing.T) {
 	b64 := base64.StdEncoding.EncodeToString(imgBytes)
 
 	var (
-		mu              sync.Mutex
-		sawEditFiles    [][]byte
-		sawEditPrompt   string
-		sawCustomEdits  int
-		asyncTaskPolls  atomic.Int32
-		blockPoll       = make(chan struct{})
-		pollStarted     = make(chan struct{}, 1)
-		slowMode        atomic.Bool
-		customNoEdits   atomic.Bool
+		mu             sync.Mutex
+		sawEditFiles   [][]byte
+		sawEditPrompt  string
+		sawCustomEdits int
+		asyncTaskPolls atomic.Int32
+		blockPoll      = make(chan struct{})
+		pollStarted    = make(chan struct{}, 1)
+		slowMode       atomic.Bool
+		customNoEdits  atomic.Bool
 	)
 
 	cheapSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +297,14 @@ func TestGenerateImageStudioEndToEndAndEdits(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":"processing"}`))
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"status":"completed","result":{"data":[{"b64_json":%q,"revised_prompt":"two sunset images"},{"b64_json":%q}]}}`, b64, b64)
+			_, _ = fmt.Fprintf(w, `{"status":"completed","result":{"data":[{"b64_json":%q,"revised_prompt":"two sunset images"},{"url":"/files/sunset.png"}]}}`, b64)
+		case r.Method == http.MethodGet && r.URL.Path == "/files/sunset.png":
+			// The path resolved to the gateway's own origin, so the gateway key
+			// is expected; foreign origins never receive it.
+			if got := r.Header.Get("Authorization"); got != "Bearer sk-cheap-1" {
+				t.Errorf("same-origin output download auth = %q", got)
+			}
+			_, _ = w.Write(imgBytes)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/images/tasks/imgtask_cancel":
 			select {
 			case pollStarted <- struct{}{}:
