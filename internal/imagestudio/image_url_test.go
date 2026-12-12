@@ -147,3 +147,22 @@ func TestGatewayOutputDownloadsCarryKeyOnlyToGateway(t *testing.T) {
 		t.Fatalf("third-party download leaked auth %q", thirdPartyAuth)
 	}
 }
+
+// A rejected download names the host it tried, so a gateway 403 is not
+// mistaken for a malformed URL.
+func TestDownloadFailureNamesHost(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	}))
+	defer srv.Close()
+	_, err := NewClient().SaveOutputsAt(t.Context(), []ImageOutput{
+		{Source: ImageSource{URL: "/v1/images/tasks/x/outputs/0/content"}},
+	}, t.TempDir(), "out", OutputSource{BaseURL: srv.URL, APIKey: "sk-test"})
+	if err == nil || err.Kind != ErrNetwork || err.Status != http.StatusForbidden {
+		t.Fatalf("error = %+v", err)
+	}
+	if host := strings.TrimPrefix(srv.URL, "http://"); !strings.Contains(err.Message, host) {
+		t.Fatalf("message %q does not name %q", err.Message, host)
+	}
+}

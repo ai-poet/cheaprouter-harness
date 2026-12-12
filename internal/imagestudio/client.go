@@ -659,6 +659,15 @@ func isDataURI(raw string) bool {
 	return len(raw) >= len(prefix) && strings.EqualFold(raw[:len(prefix)], prefix)
 }
 
+// downloadHost 只保留 scheme+host，便于把失败位置写进错误信息而不泄露路径/签名。
+func downloadHost(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return "unknown host"
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
 // ResolveImageURL resolves gateway-relative outputs while preserving absolute
 // HTTP(S) URLs and inline data URIs.
 func ResolveImageURL(raw, base string) (string, error) {
@@ -815,11 +824,11 @@ func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, src Out
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return DecodedImage{}, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
 			}
-			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Message: "failed to download generated image"}
+			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Message: fmt.Sprintf("failed to download generated image from %s: %s", downloadHost(resolved), sanitizeSecret(err.Error(), src.APIKey))}
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Status: resp.StatusCode, Message: fmt.Sprintf("image download returned HTTP %d", resp.StatusCode)}
+			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Status: resp.StatusCode, Message: fmt.Sprintf("image download from %s returned HTTP %d", downloadHost(resolved), resp.StatusCode)}
 		}
 		downloaded, err := io.ReadAll(io.LimitReader(resp.Body, MaxDownloadBytes+1))
 		if err != nil {
