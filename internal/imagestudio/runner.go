@@ -52,10 +52,11 @@ type imageOutputAuth struct {
 	apiKey string
 }
 
-// OutputSource describes where this result's relative output URLs live and
-// which credential may download them.
+// OutputSource describes where this result's output bytes live, which
+// credential may fetch them, and (for async tasks) which task to address
+// through the gateway content endpoint.
 func (r RunResult) OutputSource() OutputSource {
-	return OutputSource{BaseURL: r.Origin, APIKey: r.outputAuth.apiKey}
+	return OutputSource{BaseURL: r.Origin, APIKey: r.outputAuth.apiKey, TaskID: r.TaskID}
 }
 
 // Runner coordinates image generation and editing across CheapRouter

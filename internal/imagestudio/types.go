@@ -125,6 +125,10 @@ type ImageSource struct {
 type ImageOutput struct {
 	Source        ImageSource
 	RevisedPrompt string
+	// TaskIndex is this output's position in an async task result data array,
+	// which addresses /v1/images/tasks/{id}/outputs/{index}/content. It is only
+	// meaningful together with OutputSource.TaskID.
+	TaskIndex int
 }
 
 // ErrorKind categorizes image generation failures for actionable UI copy.

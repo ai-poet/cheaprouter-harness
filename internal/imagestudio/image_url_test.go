@@ -109,42 +109,68 @@ func TestCompletedEventImageBatch(t *testing.T) {
 	}
 }
 
-// Gateway task outputs live behind the gateway's own API key check, so a
-// same-origin download must carry the key while a third-party URL must not.
-func TestGatewayOutputDownloadsCarryKeyOnlyToGateway(t *testing.T) {
+// The web canvas never downloads a task output from the URL stored in the task
+// record: it asks the gateway for (task, index) with the submitting key. That
+// keeps working when the record names storage the client cannot reach.
+func TestTaskOutputDownloadsThroughGatewayContentEndpoint(t *testing.T) {
 	t.Parallel()
 	png := testPNGBytes(t)
-	var gatewayAuth, thirdPartyAuth string
-	var gateway *httptest.Server
-	gateway = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gatewayAuth = r.Header.Get("Authorization")
-		if r.URL.Path != "/v1/images/tasks/imgtask/1/content" {
+	var contentAuth, contentAccept string
+	var recordHits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/images/tasks/imgtask/outputs/0/content":
+			contentAuth = r.Header.Get("Authorization")
+			contentAccept = r.Header.Get("Accept")
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(png)
+		case "/files/0.png":
+			recordHits++
 			http.NotFound(w, r)
-			return
+		default:
+			http.NotFound(w, r)
 		}
-		_, _ = w.Write(png)
 	}))
-	defer gateway.Close()
-	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		thirdPartyAuth = r.Header.Get("Authorization")
-		_, _ = w.Write(png)
-	}))
-	defer cdn.Close()
+	defer srv.Close()
 
 	client := NewClient()
-	src := OutputSource{BaseURL: gateway.URL, APIKey: "sk-gateway-secret"}
 	paths, imgErr := client.SaveOutputsAt(t.Context(), []ImageOutput{
-		{Source: ImageSource{URL: "/v1/images/tasks/imgtask/1/content?k=a2V5"}},
-		{Source: ImageSource{URL: cdn.URL + "/a.png"}},
-	}, t.TempDir(), "out", src)
-	if imgErr != nil || len(paths) != 2 {
+		{Source: ImageSource{URL: srv.URL + "/files/0.png"}, TaskIndex: 0},
+	}, t.TempDir(), "out", OutputSource{BaseURL: srv.URL, APIKey: "sk-gateway-secret", TaskID: "imgtask"})
+	if imgErr != nil || len(paths) != 1 {
 		t.Fatalf("save = %v, %v", paths, imgErr)
 	}
-	if gatewayAuth != "Bearer sk-gateway-secret" {
-		t.Fatalf("gateway download auth = %q", gatewayAuth)
+	if contentAuth != "Bearer sk-gateway-secret" || contentAccept != "image/*" {
+		t.Fatalf("content request headers: auth=%q accept=%q", contentAuth, contentAccept)
 	}
-	if thirdPartyAuth != "" {
-		t.Fatalf("third-party download leaked auth %q", thirdPartyAuth)
+	if recordHits != 0 {
+		t.Fatalf("the record URL was fetched %d times", recordHits)
+	}
+	if got, err := os.ReadFile(paths[0]); err != nil || !bytes.Equal(got, png) {
+		t.Fatalf("saved bytes differ: %v", err)
+	}
+}
+
+// Without a task to address, the standalone helper downloads the URL directly
+// and never authenticates it, exactly like the web canvas.
+func TestStandaloneURLDownloadSendsNoAuth(t *testing.T) {
+	t.Parallel()
+	png := testPNGBytes(t)
+	var auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth = r.Header.Get("Authorization")
+		_, _ = w.Write(png)
+	}))
+	defer srv.Close()
+
+	paths, imgErr := NewClient().SaveOutputsAt(t.Context(), []ImageOutput{
+		{Source: ImageSource{URL: srv.URL + "/a.png"}},
+	}, t.TempDir(), "out", OutputSource{BaseURL: srv.URL, APIKey: "sk-gateway-secret"})
+	if imgErr != nil || len(paths) != 1 {
+		t.Fatalf("save = %v, %v", paths, imgErr)
+	}
+	if auth != "" {
+		t.Fatalf("standalone url download leaked auth %q", auth)
 	}
 }
 

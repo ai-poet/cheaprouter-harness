@@ -25,8 +25,18 @@ import (
 )
 
 const (
-	pollNetworkRetries = 5
-	maxSyncBodyBytes   = 64 << 20
+	maxSyncBodyBytes = 64 << 20
+
+	// pollRequestTimeout bounds one task poll, matching the web canvas's 15s
+	// per-poll request cap so a stalled gateway cannot pin a poll in flight.
+	pollRequestTimeout = 15 * time.Second
+	// pollTransientRetries is how many consecutive transient poll failures the
+	// web canvas tolerates before it pauses the run for a manual resume.
+	pollTransientRetries = 3
+	// pollBackoffMax caps the exponential backoff between failed polls.
+	pollBackoffMax = 30 * time.Second
+	// outputFetchTimeout bounds one output download, like the web canvas.
+	outputFetchTimeout = 60 * time.Second
 )
 
 // Client performs background HTTP image generation, editing, and output downloads.
@@ -165,7 +175,7 @@ func (c *Client) GenerateCustom(ctx context.Context, cfg CustomConfig, spec Gene
 		return nil, reqErr
 	}
 	if status < 200 || status >= 300 {
-		return nil, ClassifyError(status, body, cfg.APIKey)
+		return nil, statusError(status, body, cfg.APIKey, http.MethodPost, endpoint, requestAuthed(cfg.APIKey))
 	}
 	outputs, parseErr := ParseOutputs(body, cfg.APIKey)
 	if parseErr != nil {
@@ -190,7 +200,7 @@ func (c *Client) GenerateEdits(
 		return nil, &ImageError{Kind: ErrBadRequest, Message: "model is required"}
 	}
 	grok := cheapauth.IsGrokImageModel(spec.Model)
-	payload, contentType, err := buildMultipartPayload(spec, spec.NormalizedCount(), false, grok, extra, "image")
+	payload, contentType, err := buildMultipartPayload(spec, spec.NormalizedCount(), false, grok, extra, "image", true)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +209,7 @@ func (c *Client) GenerateEdits(
 		return nil, reqErr
 	}
 	if status < 200 || status >= 300 {
-		return nil, ClassifyError(status, body, apiKey)
+		return nil, statusError(status, body, apiKey, http.MethodPost, endpoint, requestAuthed(apiKey))
 	}
 	return ParseOutputs(body, apiKey)
 }
@@ -245,27 +255,32 @@ func (c *Client) submitCheapRouterAsync(ctx context.Context, origin, apiKey stri
 		reqErr *ImageError
 	)
 	if spec.IsEdit() {
-		payload, contentType, buildErr := buildMultipartPayload(spec, spec.NormalizedCount(), false, grok, nil, "image[]")
+		// The web canvas names one source image "image" and several "image[]";
+		// the gateway parser accepts both but only the web shape is proven.
+		imageField := "image[]"
+		if len(spec.References) == 1 {
+			imageField = "image"
+		}
+		payload, contentType, buildErr := buildMultipartPayload(spec, spec.NormalizedCount(), false, grok, nil, imageField, false)
 		if buildErr != nil {
 			return "", buildErr
 		}
 		body, status, reqErr = c.postMultipart(ctx, endpoint, apiKey, contentType, payload, 3*time.Minute)
 	} else {
-		payload := buildJSONPayload(spec.Model, spec.Prompt, spec.Size, spec.Quality, spec.ResponseFormat, spec.NormalizedCount(), false, grok, nil)
-		body, status, reqErr = c.postJSON(ctx, endpoint, apiKey, payload, 3*time.Minute)
+		body, status, reqErr = c.postJSON(ctx, endpoint, apiKey, buildAsyncJSONPayload(spec), 3*time.Minute)
 	}
 	if reqErr != nil {
 		return "", reqErr
 	}
 	if status < 200 || status >= 300 {
-		return "", ClassifyError(status, body, apiKey)
+		return "", statusError(status, body, apiKey, http.MethodPost, endpoint, requestAuthed(apiKey))
 	}
 	var obj map[string]any
 	if err := json.Unmarshal(body, &obj); err != nil {
-		return "", ClassifyError(status, body, apiKey)
+		return "", statusError(status, body, apiKey, http.MethodPost, endpoint, requestAuthed(apiKey))
 	}
 	if rawErr, exists := obj["error"]; exists && rawErr != nil {
-		return "", ClassifyError(status, body, apiKey)
+		return "", statusError(status, body, apiKey, http.MethodPost, endpoint, requestAuthed(apiKey))
 	}
 	for _, field := range []string{"id", "task_id"} {
 		if v, ok := obj[field].(string); ok && strings.TrimSpace(v) != "" {
@@ -275,9 +290,19 @@ func (c *Client) submitCheapRouterAsync(ctx context.Context, origin, apiKey stri
 	return "", &ImageError{Kind: ErrOther, Message: "gateway returned no task id"}
 }
 
-// ResumeCheapRouterTask polls an existing task without submitting a new request.
+// ResumeCheapRouterTask polls an existing task without submitting a new
+// request. It follows the web canvas exactly: the task is polled immediately,
+// then once per PollInterval; a transient failure (network, 5xx, 429, a poll
+// that overran pollRequestTimeout) backs off exponentially without ever
+// resubmitting, and three consecutive failures pause the run (ErrInterrupted)
+// instead of reporting an accepted, paid task as failed. Auth answers settle
+// the run, and a missing or gone task is reported as ErrTaskLost.
 func (c *Client) ResumeCheapRouterTask(ctx context.Context, origin, apiKey, taskID string) ([]ImageOutput, *ImageError) {
-	endpoint, err := CheapRouterImageURL(origin, "images/tasks/"+url.PathEscape(strings.TrimSpace(taskID)))
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return nil, &ImageError{Kind: ErrBadRequest, Message: "image task id is required"}
+	}
+	endpoint, err := CheapRouterImageURL(origin, "images/tasks/"+url.PathEscape(taskID))
 	if err != nil {
 		return nil, &ImageError{Kind: ErrBadRequest, Message: "invalid task endpoint", TaskID: taskID}
 	}
@@ -287,46 +312,53 @@ func (c *Client) ResumeCheapRouterTask(ctx context.Context, origin, apiKey, task
 		}
 		return ie
 	}
-	deadline := time.Now().Add(c.effectiveTaskTimeout())
-	networkFailures := 0
-	ticker := time.NewTicker(c.effectivePollInterval())
-	defer ticker.Stop()
+	timeout := c.effectiveTaskTimeout()
+	deadline := time.Now().Add(timeout)
+	interval := c.effectivePollInterval()
+	failures := 0
 
-	for {
-		select {
-		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return nil, &ImageError{Kind: ErrTimeout, Message: "image task timed out", TaskID: taskID}
+	for poll := 0; ; poll++ {
+		if poll > 0 {
+			if ctxErr := waitPoll(ctx, deadline, pollDelay(interval, failures)); ctxErr != nil {
+				return nil, withTask(ctxErr)
 			}
-			return nil, &ImageError{Kind: ErrCancelled, Message: "cancelled", TaskID: taskID}
-		case <-ticker.C:
+		}
+		if ctxErr := contextPollError(ctx); ctxErr != nil {
+			return nil, withTask(ctxErr)
 		}
 		if time.Now().After(deadline) {
-			return nil, &ImageError{Kind: ErrTimeout, Message: "image task timed out", TaskID: taskID}
+			return nil, withTask(&ImageError{Kind: ErrTimeout, Message: fmt.Sprintf("image task %s on %s timed out after %s", taskID, DisplayHost(endpoint), timeout)})
 		}
-		body, status, reqErr := c.getJSON(ctx, endpoint, apiKey, 30*time.Second)
+
+		body, status, reqErr := c.getJSON(ctx, endpoint, apiKey, pollRequestTimeout)
 		if reqErr != nil {
 			if reqErr.Kind == ErrCancelled {
 				return nil, withTask(reqErr)
 			}
-			if reqErr.Kind == ErrNetwork && networkFailures < pollNetworkRetries {
-				networkFailures++
-				if time.Now().After(deadline) {
-					return nil, &ImageError{Kind: ErrTimeout, Message: "image task timed out", TaskID: taskID}
-				}
-				continue
+			failures++
+			if failures >= pollTransientRetries {
+				return nil, withTask(pollPausedError(taskID, endpoint, failures, reqErr))
 			}
-			return nil, withTask(reqErr)
+			continue
 		}
-		if status == http.StatusNotFound {
-			classified := ClassifyError(status, body, apiKey)
-			classified.Kind = ErrTaskLost
-			return nil, withTask(classified)
+		switch {
+		case status == http.StatusUnauthorized || status == http.StatusForbidden:
+			return nil, withTask(statusError(status, body, apiKey, http.MethodGet, endpoint, requestAuthed(apiKey)))
+		case status == http.StatusGone || status == http.StatusNotFound:
+			lost := statusError(status, body, apiKey, http.MethodGet, endpoint, requestAuthed(apiKey))
+			lost.Kind = ErrTaskLost
+			lost.Message = fmt.Sprintf("image task %s is no longer available on %s: %s", taskID, DisplayHost(endpoint), lost.Message)
+			return nil, withTask(lost)
+		case status < 200 || status >= 300:
+			ie := statusError(status, body, apiKey, http.MethodGet, endpoint, requestAuthed(apiKey))
+			failures++
+			if failures >= pollTransientRetries {
+				return nil, withTask(pollPausedError(taskID, endpoint, failures, ie))
+			}
+			continue
 		}
-		if status < 200 || status >= 300 {
-			return nil, withTask(ClassifyError(status, body, apiKey))
-		}
-		networkFailures = 0
+
+		failures = 0
 		done, outputs, taskErr := parseTaskResponse(body, apiKey)
 		if taskErr != nil {
 			return nil, withTask(taskErr)
@@ -334,9 +366,64 @@ func (c *Client) ResumeCheapRouterTask(ctx context.Context, origin, apiKey, task
 		if done {
 			return outputs, nil
 		}
-		if time.Now().After(deadline) {
-			return nil, &ImageError{Kind: ErrTimeout, Message: "image task timed out", TaskID: taskID}
-		}
+	}
+}
+
+// pollDelay is the wait after failures consecutive failed polls: the base
+// interval doubled per failure, capped like the web canvas.
+func pollDelay(interval time.Duration, failures int) time.Duration {
+	delay := interval
+	for i := 0; i < failures && delay < pollBackoffMax; i++ {
+		delay *= 2
+	}
+	if delay > pollBackoffMax {
+		delay = pollBackoffMax
+	}
+	return delay
+}
+
+// waitPoll sleeps before the next poll, honouring cancellation and the task
+// deadline so a long backoff can neither outlive the run nor block a cancel.
+func waitPoll(ctx context.Context, deadline time.Time, delay time.Duration) *ImageError {
+	wake := time.Now().Add(delay)
+	if wake.After(deadline) {
+		wake = deadline
+	}
+	timer := time.NewTimer(time.Until(wake))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return contextPollError(ctx)
+	case <-timer.C:
+	}
+	if time.Now().After(deadline) {
+		return &ImageError{Kind: ErrTimeout, Message: "image task timed out"}
+	}
+	return nil
+}
+
+// contextPollError converts a finished context into the matching error kind.
+func contextPollError(ctx context.Context) *ImageError {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return &ImageError{Kind: ErrTimeout, Message: "image task timed out"}
+	case errors.Is(ctx.Err(), context.Canceled):
+		return &ImageError{Kind: ErrCancelled, Message: "cancelled"}
+	default:
+		return nil
+	}
+}
+
+// pollPausedError reports that polling stopped for now: the task was accepted
+// and may still be running, so the error stays resumable (TaskEnded is false).
+func pollPausedError(taskID, endpoint string, failures int, last *ImageError) *ImageError {
+	detail := "no response"
+	if last != nil && strings.TrimSpace(last.Message) != "" {
+		detail = last.Message
+	}
+	return &ImageError{
+		Kind:    ErrInterrupted,
+		Message: fmt.Sprintf("polling image task %s on %s failed %d times in a row; the task may still be running: %s", taskID, DisplayHost(endpoint), failures, detail),
 	}
 }
 
@@ -353,7 +440,7 @@ func (c *Client) generateCheapRouterSync(ctx context.Context, origin, apiKey str
 	count := spec.NormalizedCount()
 	sendOne := func(n int, stream bool) ([]byte, int, *ImageError) {
 		if spec.IsEdit() {
-			payload, contentType, buildErr := buildMultipartPayload(spec, n, stream, grok, nil, "image[]")
+			payload, contentType, buildErr := buildMultipartPayload(spec, n, stream, grok, nil, "image[]", true)
 			if buildErr != nil {
 				return nil, 0, buildErr
 			}
@@ -368,7 +455,7 @@ func (c *Client) generateCheapRouterSync(ctx context.Context, origin, apiKey str
 			return nil, reqErr
 		}
 		if status < 200 || status >= 300 {
-			return nil, ClassifyError(status, body, apiKey)
+			return nil, statusError(status, body, apiKey, http.MethodPost, endpoint, requestAuthed(apiKey))
 		}
 		return ParseOutputs(body, apiKey)
 	}
@@ -389,7 +476,7 @@ func (c *Client) generateCheapRouterSync(ctx context.Context, origin, apiKey str
 		}
 		if status < 200 || status >= 300 {
 			if len(outputs) == 0 {
-				return nil, ClassifyError(status, body, apiKey)
+				return nil, statusError(status, body, apiKey, http.MethodPost, endpoint, requestAuthed(apiKey))
 			}
 			break
 		}
@@ -406,6 +493,28 @@ func (c *Client) generateCheapRouterSync(ctx context.Context, origin, apiKey str
 		return nil, &ImageError{Kind: ErrOther, Message: "gateway returned no images"}
 	}
 	return outputs, nil
+}
+
+// buildAsyncJSONPayload mirrors the web canvas submit body exactly: the async
+// endpoint takes model/prompt/size/n and an optional quality. There is no
+// stream (the gateway rejects streaming for async tasks) and no
+// response_format; outputs are fetched through the gateway content endpoint.
+func buildAsyncJSONPayload(spec GenerateSpec) map[string]any {
+	grok := cheapauth.IsGrokImageModel(spec.Model)
+	body := map[string]any{
+		"model":  strings.TrimSpace(spec.Model),
+		"prompt": spec.Prompt,
+		"n":      spec.NormalizedCount(),
+	}
+	if s := strings.TrimSpace(spec.Size); s != "" && (!strings.EqualFold(s, "auto") || !grok) {
+		body["size"] = s
+	}
+	if !grok {
+		if q := strings.TrimSpace(spec.Quality); q != "" && !strings.EqualFold(q, "auto") {
+			body["quality"] = q
+		}
+	}
+	return body
 }
 
 func buildJSONPayload(model, prompt, size, quality, responseFormat string, count int, stream, grok bool, extra map[string]any) map[string]any {
@@ -447,6 +556,7 @@ func buildMultipartPayload(
 	stream, grok bool,
 	extra map[string]any,
 	imageField string,
+	includeResponseFormat bool,
 ) ([]byte, string, *ImageError) {
 	if count < 1 {
 		count = 1
@@ -488,11 +598,11 @@ func buildMultipartPayload(
 		if err := writeField("stream", "true"); err != nil {
 			return nil, "", &ImageError{Kind: ErrBadRequest, Message: "failed to encode multipart stream"}
 		}
-	} else if rf := strings.TrimSpace(spec.ResponseFormat); rf != "" {
+	} else if rf := strings.TrimSpace(spec.ResponseFormat); rf != "" && includeResponseFormat {
 		if err := writeField("response_format", rf); err != nil {
 			return nil, "", &ImageError{Kind: ErrBadRequest, Message: "failed to encode multipart response_format"}
 		}
-	} else if grok {
+	} else if grok && includeResponseFormat {
 		if _, set := extra["response_format"]; !set {
 			if err := writeField("response_format", "b64_json"); err != nil {
 				return nil, "", &ImageError{Kind: ErrBadRequest, Message: "failed to encode multipart response_format"}
@@ -634,7 +744,7 @@ func (c *Client) execute(parentCtx, reqCtx context.Context, req *http.Request, s
 		if errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return nil, 0, &ImageError{Kind: ErrTimeout, Message: "request timed out"}
 		}
-		return nil, 0, &ImageError{Kind: ErrNetwork, Message: sanitizeSecret(err.Error(), secret)}
+		return nil, 0, networkError(req.Method, req.URL.String(), secret, requestAuthed(req.Header.Get("Authorization")), err)
 	}
 	defer resp.Body.Close()
 	limit := int64(maxSyncBodyBytes)
@@ -649,9 +759,56 @@ func (c *Client) execute(parentCtx, reqCtx context.Context, req *http.Request, s
 		if errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
 			return nil, 0, &ImageError{Kind: ErrTimeout, Message: "request timed out"}
 		}
-		return nil, resp.StatusCode, &ImageError{Kind: ErrNetwork, Status: resp.StatusCode, Message: sanitizeSecret(readErr.Error(), secret)}
+		ie := networkError(req.Method, req.URL.String(), secret, requestAuthed(req.Header.Get("Authorization")), readErr)
+		ie.Status = resp.StatusCode
+		return nil, resp.StatusCode, ie
 	}
 	return raw, resp.StatusCode, nil
+}
+
+// requestAuthed reports whether a credential was attached to a request; error
+// messages carry it so a 401 with "auth: none" is never confused with a bad key.
+func requestAuthed(key string) bool {
+	return strings.TrimSpace(key) != ""
+}
+
+func authDescription(authed bool) string {
+	if authed {
+		return "auth: bearer"
+	}
+	return "auth: none"
+}
+
+// endpointPath keeps only the API path of an endpoint for error messages; the
+// host is reported separately and a query may carry a signed token.
+func endpointPath(endpoint string) string {
+	parsed, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || strings.TrimSpace(parsed.Path) == "" {
+		return strings.TrimSpace(endpoint)
+	}
+	return parsed.Path
+}
+
+// networkError names the request that never got an answer: method, path,
+// host, the transport failure and whether a credential was attached.
+func networkError(method, endpoint, secret string, authed bool, err error) *ImageError {
+	detail := "unknown transport error"
+	if err != nil {
+		detail = sanitizeSecret(err.Error(), secret)
+	}
+	return &ImageError{
+		Kind:    ErrNetwork,
+		Message: fmt.Sprintf("%s %s on %s failed (%s): %s", method, endpointPath(endpoint), downloadHost(endpoint), authDescription(authed), detail),
+	}
+}
+
+// statusError classifies one non-2xx response and prefixes the breakpoint:
+// method, path, host, HTTP status and whether a credential was attached.
+func statusError(status int, body []byte, secret, method, endpoint string, authed bool) *ImageError {
+	ie := ClassifyError(status, body, secret)
+	ie.Message = fmt.Sprintf("%s %s on %s returned HTTP %d (%s): %s",
+		method, endpointPath(endpoint), downloadHost(endpoint), status, authDescription(authed), ie.Message)
+	return ie
 }
 
 func isDataURI(raw string) bool {
@@ -712,25 +869,15 @@ func ResolveImageURL(raw, base string) (string, error) {
 }
 
 // OutputSource tells DecodeOutputAt and SaveOutputsAt where relative output
-// URLs belong and which credential may fetch them. APIKey is only ever sent to
-// BaseURL's own origin: gateway task outputs live there, remote CDNs do not.
+// URLs belong and which credential may fetch them. When TaskID is set the
+// bytes come from the gateway's own task content endpoint
+// (/v1/images/tasks/{id}/outputs/{index}/content) with BaseURL's key, exactly
+// like the web canvas: the URL stored in the task result is never contacted,
+// because it may name upstream storage the client cannot reach.
 type OutputSource struct {
 	BaseURL string
 	APIKey  string
-}
-
-// sameOrigin reports whether raw lives on base's scheme and host (port
-// included), i.e. whether a gateway credential may be attached to it.
-func sameOrigin(raw, base string) bool {
-	target, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil {
-		return false
-	}
-	origin, err := url.Parse(strings.TrimSpace(base))
-	if err != nil || origin.Host == "" {
-		return false
-	}
-	return strings.EqualFold(target.Scheme, origin.Scheme) && strings.EqualFold(target.Host, origin.Host)
+	TaskID  string
 }
 
 // SaveOutputs writes every ImageOutput to <outputDir>/<stem>-<idx>.<ext>.
@@ -805,37 +952,30 @@ func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, src Out
 			}
 		}
 		data = decoded
+	} else if strings.TrimSpace(src.TaskID) != "" {
+		// The web canvas never downloads a task output from the URL in the task
+		// record: it asks the gateway to serve the bytes of (task, index) with
+		// the submitting key. That is the only path that works when the record
+		// names upstream storage (or a proxy-internal host) the client cannot
+		// reach, which is exactly what used to surface as a network failure.
+		downloaded, fetchErr := c.fetchTaskOutput(ctx, src, output.TaskIndex)
+		if fetchErr == nil {
+			data = downloaded
+		} else if (fetchErr.Status == http.StatusNotFound || fetchErr.Status == http.StatusMethodNotAllowed) && raw != "" {
+			// Gateways predating the content endpoint still serve the stored
+			// URL; keep them working instead of losing an already paid image.
+			fallback, urlErr := c.downloadOutputURL(ctx, raw, src.BaseURL)
+			if urlErr != nil {
+				return DecodedImage{}, fetchErr
+			}
+			data = fallback
+		} else {
+			return DecodedImage{}, fetchErr
+		}
 	} else {
-		resolved, err := ResolveImageURL(raw, src.BaseURL)
+		downloaded, err := c.downloadOutputURL(ctx, raw, src.BaseURL)
 		if err != nil {
-			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: err.Error()}
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolved, nil)
-		if err != nil {
-			return DecodedImage{}, &ImageError{Kind: ErrOther, Message: "invalid image download request"}
-		}
-		// Gateway task outputs are authenticated: send the key only back to the
-		// origin that produced the output, never to a third-party CDN.
-		if key := strings.TrimSpace(src.APIKey); key != "" && sameOrigin(resolved, src.BaseURL) {
-			req.Header.Set("Authorization", "Bearer "+key)
-		}
-		resp, err := c.downloadClient.Do(req)
-		if err != nil {
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return DecodedImage{}, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
-			}
-			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Message: fmt.Sprintf("failed to download generated image from %s: %s", downloadHost(resolved), sanitizeSecret(err.Error(), src.APIKey))}
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Status: resp.StatusCode, Message: fmt.Sprintf("image download from %s returned HTTP %d", downloadHost(resolved), resp.StatusCode)}
-		}
-		downloaded, err := io.ReadAll(io.LimitReader(resp.Body, MaxDownloadBytes+1))
-		if err != nil {
-			if errors.Is(ctx.Err(), context.Canceled) {
-				return DecodedImage{}, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
-			}
-			return DecodedImage{}, &ImageError{Kind: ErrNetwork, Message: "failed while reading downloaded image"}
+			return DecodedImage{}, err
 		}
 		data = downloaded
 	}
@@ -849,6 +989,89 @@ func (c *Client) decodeOutputAt(ctx context.Context, output ImageOutput, src Out
 		MimeType:      MimeTypeForExt(ext),
 		RevisedPrompt: output.RevisedPrompt,
 	}, nil
+}
+
+// fetchTaskOutput downloads one task output through the gateway content
+// endpoint, the way the web canvas does: GET
+// /v1/images/tasks/{taskID}/outputs/{index}/content with the submitting key
+// and Accept: image/*. The URL stored in the task record is not used at all.
+func (c *Client) fetchTaskOutput(ctx context.Context, src OutputSource, index int) ([]byte, *ImageError) {
+	if index < 0 {
+		return nil, &ImageError{Kind: ErrOther, Message: "image task output index is invalid"}
+	}
+	endpoint, err := CheapRouterImageURL(src.BaseURL, fmt.Sprintf("images/tasks/%s/outputs/%d/content", url.PathEscape(strings.TrimSpace(src.TaskID)), index))
+	if err != nil {
+		return nil, &ImageError{Kind: ErrBadRequest, Message: "invalid image task output endpoint"}
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, outputFetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, &ImageError{Kind: ErrOther, Message: "invalid image download request"}
+	}
+	req.Header.Set("Accept", "image/*")
+	authed := requestAuthed(src.APIKey)
+	if authed {
+		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(src.APIKey))
+	}
+	resp, err := c.downloadClient.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
+		}
+		return nil, networkError(http.MethodGet, endpoint, src.APIKey, authed, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, MaxErrorBodyBytes))
+		ie := statusError(resp.StatusCode, body, src.APIKey, http.MethodGet, endpoint, authed)
+		ie.Kind = ErrNetwork
+		return nil, ie
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxDownloadBytes+1))
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
+		}
+		return nil, &ImageError{Kind: ErrNetwork, Message: fmt.Sprintf("failed while reading the image from %s", downloadHost(endpoint))}
+	}
+	if len(data) == 0 {
+		return nil, &ImageError{Kind: ErrNetwork, Status: resp.StatusCode, Message: fmt.Sprintf("GET %s on %s returned an empty image", endpointPath(endpoint), downloadHost(endpoint))}
+	}
+	return data, nil
+}
+
+// downloadOutputURL resolves a relative output URL against base and downloads
+// it directly, without any credential (the web canvas's standalone helper
+// never authenticates an external URL).
+func (c *Client) downloadOutputURL(ctx context.Context, raw, base string) ([]byte, *ImageError) {
+	resolved, err := ResolveImageURL(raw, base)
+	if err != nil {
+		return nil, &ImageError{Kind: ErrOther, Message: err.Error()}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolved, nil)
+	if err != nil {
+		return nil, &ImageError{Kind: ErrOther, Message: "invalid image download request"}
+	}
+	resp, err := c.downloadClient.Do(req)
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
+		}
+		return nil, &ImageError{Kind: ErrNetwork, Message: fmt.Sprintf("image download from %s failed (auth: none): %s", downloadHost(resolved), sanitizeSecret(err.Error(), ""))}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &ImageError{Kind: ErrNetwork, Status: resp.StatusCode, Message: fmt.Sprintf("image download from %s returned HTTP %d (auth: none)", downloadHost(resolved), resp.StatusCode)}
+	}
+	downloaded, err := io.ReadAll(io.LimitReader(resp.Body, MaxDownloadBytes+1))
+	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return nil, &ImageError{Kind: ErrCancelled, Message: "cancelled"}
+		}
+		return nil, &ImageError{Kind: ErrNetwork, Message: fmt.Sprintf("failed while reading the image from %s", downloadHost(resolved))}
+	}
+	return downloaded, nil
 }
 
 func (c *Client) saveOne(ctx context.Context, output ImageOutput, stemPath string, src OutputSource) (string, *ImageError) {
@@ -1010,8 +1233,6 @@ func parseTaskResponse(body []byte, secret string) (bool, []ImageOutput, *ImageE
 	status, _ := obj["status"].(string)
 	httpStatus := int(floatField(obj, "http_status"))
 	switch status {
-	case "processing", "queued", "running":
-		return false, nil, nil
 	case "failed":
 		var taskErr *ImageError
 		switch v := obj["error"].(type) {
@@ -1026,7 +1247,7 @@ func parseTaskResponse(body []byte, secret string) (bool, []ImageOutput, *ImageE
 		return false, nil, taskErr
 	case "completed":
 		if resultMap, ok := obj["result"].(map[string]any); ok {
-			outputs, err := outputsFromMap(resultMap, secret)
+			outputs, err := taskOutputsFromResult(resultMap, secret)
 			if err == nil {
 				return true, outputs, nil
 			}
@@ -1039,8 +1260,42 @@ func parseTaskResponse(body []byte, secret string) (bool, []ImageOutput, *ImageE
 		}
 		return false, nil, &ImageError{Kind: ErrOther, Message: "task completed without an image"}
 	default:
-		return false, nil, &ImageError{Kind: ErrOther, Message: "unknown image task status"}
+		// The web canvas keeps polling for any status other than the two
+		// terminal ones; the task deadline bounds the wait.
+		return false, nil, nil
 	}
+}
+
+// taskOutputsFromResult maps a task result body onto outputs while keeping each
+// entry's original data index, so downloads can address the gateway content
+// endpoint of exactly that index, like the web canvas.
+func taskOutputsFromResult(resultMap map[string]any, secret string) ([]ImageOutput, *ImageError) {
+	if rawErr, exists := resultMap["error"]; exists && rawErr != nil {
+		switch v := rawErr.(type) {
+		case string:
+			return nil, classifyFields(0, "", "", v, secret)
+		case map[string]any:
+			return nil, classifyObject(0, v, secret)
+		}
+	}
+	rawData, _ := resultMap["data"].([]any)
+	var outputs []ImageOutput
+	for index, entry := range rawData {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		out, ok := outputFromMap(m)
+		if !ok {
+			continue
+		}
+		out.TaskIndex = index
+		outputs = append(outputs, out)
+	}
+	if len(outputs) == 0 {
+		return nil, &ImageError{Kind: ErrOther, Message: "endpoint returned no images"}
+	}
+	return outputs, nil
 }
 
 // ClassifyError inspects an HTTP error body (OpenAI or CheapRouter shape) and
