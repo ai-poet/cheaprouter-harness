@@ -555,7 +555,7 @@ func (s *State) row(c *ui.Context, call Call) {
 		}
 		paths := pathList(call)
 		if call.Output != nil && (paths || !bare(call)) {
-			s.outputWithPaths(c, call.Output, paths)
+			s.renderOutputWithPaths(c, call.Output, paths, call.Name == "generate_image")
 		}
 		if card != nil {
 			card(c)
@@ -593,9 +593,19 @@ func (s *State) output(c *ui.Context, o *Output) {
 	s.outputWithPaths(c, o, false)
 }
 
+// renderOutput builds a call's result without expanding path links.
+func (s *State) renderOutput(c *ui.Context, o *Output, generated bool) {
+	s.renderOutputWithPaths(c, o, false, generated)
+}
+
 // outputWithPaths builds a call's result. A path list uses the file links in
 // place of the aggregate preview, while retaining other parts of the result.
 func (s *State) outputWithPaths(c *ui.Context, o *Output, paths bool) {
+	s.renderOutputWithPaths(c, o, paths, false)
+}
+
+// renderOutputWithPaths builds a call's result, optionally as generated media.
+func (s *State) renderOutputWithPaths(c *ui.Context, o *Output, paths, generated bool) {
 	p := theme.Of(c)
 	size := textSize(c)
 	box := ui.Column(c).Gap(4)
@@ -633,7 +643,7 @@ func (s *State) outputWithPaths(c *ui.Context, o *Output, paths bool) {
 			s.previewToggle(c, "text-more", full, len(lines), hidden)
 		}
 		if len(o.Images) > 0 {
-			s.thumbnails(c, "output-images", o.Images, false)
+			s.imageList(c, "output-images", o.Images, false, generated)
 		}
 		for _, n := range o.Notices {
 			s.notice(c, n, p.MutedForeground)
@@ -949,18 +959,54 @@ func (s *State) children(c *ui.Context, kids []Child, actions Actions) {
 	p := theme.Of(c)
 	size := textSize(c)
 	done, total := childCounts(kids)
-	running := slices.ContainsFunc(kids, func(k Child) bool { return !k.Unsynced && k.Status.Active() })
-	label := i18n.T(c, "subagent_count", "completed", done, "total", total)
+	running, queued, stopping, failed := 0, 0, 0, 0
+	for _, k := range kids {
+		if k.Status == ChildFailed {
+			failed++
+			continue
+		}
+		if k.Unsynced {
+			continue
+		}
+		switch k.Status {
+		case ChildRunning:
+			running++
+		case ChildQueued:
+			queued++
+		case ChildStopping:
+			stopping++
+		}
+	}
+	label := i18n.T(c, "subagent_count", "completed", done-failed, "total", total)
+	states := make([]string, 0, 4)
+	if failed > 0 {
+		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "turn_failed"), failed))
+	}
+	if running > 0 {
+		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "chat_running"), running))
+	}
+	if stopping > 0 {
+		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "chat_stopping"), stopping))
+	}
+	if queued > 0 {
+		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "turn_queued"), queued))
+	}
+	if len(states) > 0 {
+		label += ", " + strings.Join(states, ", ")
+	}
+	active := running+stopping > 0
 	s.disclosure(c, "children-"+cmp.Or(kids[0].Turn, kids[0].ID), func(hovered, open bool, sw *kit.Sweep) {
 		color := p.MutedForeground
 		childStack(c, kids, size)
 		// Laid out as the sweep draws it, running or not (summary).
 		span := ui.Span{Text: label, Size: size, Color: color}
-		t := levelSpan(c, ui.RichText(c, span).SingleLine(), span, size, false)
-		if running {
+		text := ui.RichText(c, span).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		t := levelSpan(c, text, span, size, false)
+		kit.Tooltip(c, t, label)
+		if active {
 			sw.Text(c, t, span)
 		}
-		ch := ui.Icon(c, map[bool]*ui.SVG{true: icons.ChevronDown, false: icons.ChevronRight}[open]).FontSize(caretSize(size)).TextColor(color)
+		ch := ui.Icon(c, map[bool]*ui.SVG{true: icons.ChevronDown, false: icons.ChevronRight}[open]).FontSize(caretSize(size)).TextColor(color).Shrink(0)
 		if !hovered {
 			ch.Opacity(0.5)
 		}
@@ -973,7 +1019,7 @@ func (s *State) children(c *ui.Context, kids []Child, actions Actions) {
 	})
 }
 
-// child is a subagent's card; a click opens its session.
+// child draws a compact activity row that opens the subagent's session.
 func child(c *ui.Context, k Child, actions Actions) {
 	p := theme.Of(c)
 	size := textSize(c)
@@ -981,31 +1027,6 @@ func child(c *ui.Context, k Child, actions Actions) {
 	if title == "" {
 		title = i18n.T(c, "chat_child")
 	}
-	b := ui.ButtonBase(c.Key("child-"+cmp.Or(k.Turn, k.ID))).Label(title).Height(36).PaddingX(10).Gap(8).
-		Radius(p.RadiusLg).Border(1, p.Border).Background(p.Surface).AlignSelf(ui.Start).Justify(ui.Start).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	hovered := b.Hovered()
-	if hovered || b.FocusVisible() {
-		b.Background(p.Hover).Border(1, p.Foreground.Alpha(0.16))
-	}
-	b.Children(func() {
-		if k.Status == ChildContinued {
-			ui.Icon(c, icons.ArrowRight).FontSize(rowIcon(size)).TextColor(p.MutedForeground).Shrink(0)
-		} else {
-			childAvatar(c, k, rowIcon(size))
-		}
-		if !k.Unsynced && k.Status.Active() {
-			levelSpan(c, kit.Shimmer(c, title, size, p.Foreground), ui.Span{Text: title, Size: size}, size, false)
-		} else {
-			level(c, ui.Text(c, title).FontSize(size).SingleLine().Ellipsis("…").TextColor(p.Foreground), size, false, title)
-		}
-		if k.Status == ChildFailed || k.Status == ChildInterrupted {
-			failedMark(c, size)
-		}
-		ch := ui.Icon(c, icons.ChevronRight).FontSize(caretSize(size)).TextColor(p.MutedForeground).Shrink(0)
-		if !hovered {
-			ch.Opacity(0.55)
-		}
-	}).OnClick(func() { actions.OpenChild(k.ID) })
 	keys := [...]string{ChildRunning: "chat_running", ChildCompleted: "turn_completed", ChildFailed: "turn_failed",
 		ChildInterrupted: "chat_interrupted", ChildCancelled: "turn_cancelled", ChildQueued: "turn_queued",
 		ChildStopping: "chat_stopping", ChildContinued: "turn_continued"}
@@ -1014,6 +1035,37 @@ func child(c *ui.Context, k Child, actions Actions) {
 		key = "chat_status_unsynced"
 	}
 	status := i18n.T(c, key)
+	accessibleLabel := title
+	if status != "" {
+		accessibleLabel += ", " + status
+	}
+	b := rowSize(ui.ButtonBase(c.Key("child-"+cmp.Or(k.Turn, k.ID))).Label(accessibleLabel), size, false).
+		Gap(8).AlignSelf(ui.Start).MaxWidthPercent(100).Justify(ui.Start).Cursor(ui.CursorPointer)
+	b.Children(func() {
+		if k.Status == ChildContinued {
+			ui.Icon(c, icons.ArrowRight).FontSize(rowIcon(size)).TextColor(p.MutedForeground).Shrink(0)
+		} else {
+			childAvatar(c, k, rowIcon(size))
+		}
+		if !k.Unsynced && (k.Status == ChildRunning || k.Status == ChildStopping) {
+			levelSpan(c, kit.Shimmer(c, title, size, p.Foreground).Grow(1).Shrink(1).MinWidth(0), ui.Span{Text: title, Size: size}, size, false)
+		} else {
+			level(c, ui.Text(c, title).FontSize(size).SingleLine().Ellipsis("…").Grow(1).Shrink(1).MinWidth(0).TextColor(p.Foreground), size, false, title)
+		}
+		statusColor := p.MutedForeground
+		switch k.Status {
+		case ChildCompleted:
+			statusColor = p.Success
+		case ChildFailed, ChildInterrupted:
+			statusColor = p.Danger
+		case ChildStopping:
+			statusColor = p.Warning
+		}
+		ui.Text(c.Key("status"), status).FontSize(size).SingleLine().TextColor(statusColor).Shrink(0)
+		if k.Status == ChildFailed || k.Status == ChildInterrupted {
+			failedMark(c, size)
+		}
+	}).OnClick(func() { actions.OpenChild(k.ID) })
 	// The model it runs on is the tooltip's, keeping the row to its task.
 	if model := strings.TrimSpace(k.Model + " " + k.Effort); model != "" {
 		status += "\n" + model

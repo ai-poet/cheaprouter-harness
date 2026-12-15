@@ -191,6 +191,10 @@ func (s *State) image(im Image) Image {
 // DIPs, wrapping, a Skeleton while one loads; one opens the image viewer
 // on the gallery of them all.
 func (s *State) thumbnails(c *ui.Context, key string, list []Image, end bool) {
+	s.imageList(c, key, list, end, false)
+}
+
+func (s *State) imageList(c *ui.Context, key string, list []Image, end, generated bool) {
 	// A picture that cannot show is a line of text, not an empty frame.
 	shown := make([]Image, 0, len(list))
 	missing := 0
@@ -202,19 +206,29 @@ func (s *State) thumbnails(c *ui.Context, key string, list []Image, end bool) {
 		}
 		shown = append(shown, im)
 	}
-	row := ui.Row(c.Key(key)).Wrap().Gap(8)
-	if end {
-		row.Justify(ui.End)
-	}
-	if len(shown) > 0 {
-		kit.ImageGroup(c, row, s.viewOf(s.renderSession), shown, func(_ int, im Image) (ui.ImageSource, kit.ImageProps) {
-			w, h := float32(im.Width), float32(im.Height)
-			if w <= 0 || h <= 0 {
-				w, h = thumbMax, thumbMax
-			}
-			k := min(1, thumbMax/max(w, h))
-			return im.Source, kit.ImageProps{Width: w * k, Height: h * k, Alt: im.Name}
+	if generated && len(shown) > 1 {
+		viewer := s.viewOf(s.renderSession)
+		kit.GeneratedMediaRow(c.Key(key), "image", len(shown), func(c *ui.Context, i int) {
+			im := shown[i]
+			w, h := thumbnailSize(im)
+			kit.Image(c, im.Source, kit.ImageProps{
+				Fill:   true,
+				Alt:    im.Name,
+				OnOpen: func() { viewer.Show(shown, i) },
+			}).FillWidth().MaxWidthPercent(100).AspectRatio(w / h)
 		})
+	} else {
+		row := ui.Row(c.Key(key)).Wrap().Gap(8)
+		if end {
+			row.Justify(ui.End)
+		}
+		if len(shown) > 0 {
+			kit.ImageGroup(c, row, s.viewOf(s.renderSession), shown, func(_ int, im Image) (ui.ImageSource, kit.ImageProps) {
+				w, h := thumbnailSize(im)
+				k := min(1, thumbMax/max(w, h))
+				return im.Source, kit.ImageProps{Width: w * k, Height: h * k, Alt: im.Name}
+			})
+		}
 	}
 	for i := range missing {
 		ui.Text(c.Key(struct {
@@ -222,6 +236,17 @@ func (s *State) thumbnails(c *ui.Context, key string, list []Image, end bool) {
 			Index int
 		}{key, i}), i18n.T(c, "chat_image_missing")).FontSize(textSize(c)).TextColor(theme.Of(c).MutedForeground)
 	}
+}
+
+func thumbnailSize(im Image) (w, h float32) {
+	w, h = float32(im.Width), float32(im.Height)
+	if (w <= 0 || h <= 0) && im.Source != nil {
+		w, h = ui.ImageSize(im.Source)
+	}
+	if w <= 0 || h <= 0 {
+		return thumbMax, thumbMax
+	}
+	return w, h
 }
 
 // visual is a VisualBlock: the chart or diagram of its Mermaid source in
