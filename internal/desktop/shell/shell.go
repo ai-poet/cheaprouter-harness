@@ -203,12 +203,12 @@ type App struct {
 	railHeldSince time.Time
 	railHints     [10]string
 	panelHint     string
-	search       search
-	activity     bool // the activity centre's popover
-	reading      *reading
-	shown        string // the conversation selected when a project page opened
-	before       Page   // the page Settings opened over, which its rail button goes back to
-	overview     *projectOverview
+	search        search
+	activity      bool // the activity centre's popover
+	reading       *reading
+	shown         string // the conversation selected when a project page opened
+	before        Page   // the page Settings opened over, which its rail button goes back to
+	overview      *projectOverview
 	// The panes that take the focus: the main column, where the
 	// conversation or a page shows, and the right panel (pane).
 	mainPane, panelPane ui.Handle
@@ -589,7 +589,7 @@ func (a *App) nav(c *ui.Context, f frame, panel ui.Color) {
 	a.Sidebar.ImageStudioActive = a.Page == ImageStudioPage
 	a.Sidebar.Preview = a.Preview || a.Demo()
 	p := theme.Of(c)
-	ui.Row(c.Key("nav")).Width(f.navWidth * f.nav).Shrink(0).ClipX().AlignItems(ui.Stretch).Children(func() {
+	paneSlot(c.Key("nav"), f.navWidth, f.nav).Children(func() {
 		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.navWidth).Shrink(0), p.Sidebar.Alpha(float32(panel.A)/255), a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).
 			BorderWidth(0, 1, 0, 0).BorderColor(a.shellBorder(c, p.SidebarBorder, min(a.Surfaces.Sidebar, a.Surfaces.Main)))
 		kit.Draws(col, kit.Backdrop(c, "background.sidebar")).Children(func() {
@@ -643,7 +643,7 @@ func (a *App) details(c *ui.Context, f frame, fill ui.Color) {
 			}
 		}
 	}
-	ui.Row(c.Key("details")).Width(f.panelW * f.details).Shrink(0).ClipX().Justify(ui.End).AlignItems(ui.Stretch).Children(func() {
+	paneSlot(c.Key("details"), f.panelW, f.details).Justify(ui.End).Children(func() {
 		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.panelW).Shrink(0), fill, a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).BorderWidth(0, 0, 0, 1).BorderColor(a.shellBorder(c, p.Border, a.Surfaces.Main))
 		a.pane(c, col, &a.panelPane, true, func() {
 			if a.extensionDetails() {
@@ -700,6 +700,16 @@ func (a *App) details(c *ui.Context, f frame, fill ui.Color) {
 			panel.View(c, a.Panel, a.project(), kit.KeyText)
 		})
 	})
+}
+
+// The pane itself clips its contents. Only clip the slot while the pane
+// slides, otherwise the horizontal part of its shadow is cut off.
+func paneSlot(c *ui.Context, width, open float32) ui.Element {
+	slot := ui.Row(c).Width(width * open).Shrink(0).AlignItems(ui.Stretch)
+	if open < 1 {
+		slot.ClipX()
+	}
+	return slot
 }
 
 // syncPanel gives the panel what the page shows beside it, before its tabs
