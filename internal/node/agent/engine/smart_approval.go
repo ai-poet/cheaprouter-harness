@@ -494,7 +494,7 @@ func (r *Runtime) reviewSmartApproval(x *execution, approval protocol.Conversati
 		}
 		return true
 	}
-	if err = model.Run(model.WithCooldown(ctx, r.cooldowns, model.CredentialCooldownKey(binding)), languageModel, modelCall, model.SummaryPurpose, r.clock, nil, collect, nil); err != nil {
+	if err = model.Run(r.requestContext(ctx, x, binding), languageModel, modelCall, model.SummaryPurpose, r.clock, nil, collect, nil); err != nil {
 		return x.ctx.Err() != nil
 	}
 	if invalidStream {

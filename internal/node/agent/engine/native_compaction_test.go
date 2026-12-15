@@ -202,6 +202,9 @@ func TestAnthropicNativeCompaction(t *testing.T) {
 			}
 			writeSSE(writer, anthropicText("Done"))
 		})
+		x.ctx = model.WithRequestObserver(x.ctx, func(result model.RequestObservation) {
+			t.Errorf("successful compaction reported %+v", result)
+		})
 		if err := compactNow(t, f, x, binding); err != nil {
 			t.Fatal(err)
 		}
@@ -319,6 +322,8 @@ func TestAnthropicNativeCompaction(t *testing.T) {
 			}
 			writeSSE(writer, anthropicText(nativeFixtureHandoff))
 		})
+		var diagnostics []model.RequestObservation
+		x.ctx = model.WithRequestObserver(x.ctx, func(result model.RequestObservation) { diagnostics = append(diagnostics, result) })
 		done := make(chan error, 1)
 		go func() { done <- compactNow(t, f, x, binding) }()
 		clock := f.r.clock.(*manualClock)
@@ -339,6 +344,27 @@ func TestAnthropicNativeCompaction(t *testing.T) {
 		}
 		if calls := len(provider.all(compacting)); calls != 2 {
 			t.Fatalf("native compaction was sent %d times, want one resend", calls)
+		}
+		if len(diagnostics) != 1 || diagnostics[0].Outcome != model.RequestRecovered || diagnostics[0].Attempts != 3 || diagnostics[0].Status != http.StatusBadGateway {
+			t.Fatalf("gateway fallback diagnostics = %+v", diagnostics)
+		}
+		advanceRetryWaits(t, f)
+		addExchange(t, f, "Second request")
+		if err := compactNow(t, f, x, binding); err != nil {
+			t.Fatal(err)
+		}
+		if calls := len(provider.all(compacting)); calls != 2 {
+			t.Fatalf("another summary retried the failing gateway during cooldown: %d calls", calls)
+		}
+		clock.mu.Lock()
+		clock.now = clock.now.Add(5 * time.Minute)
+		clock.mu.Unlock()
+		addExchange(t, f, "Third request")
+		if err := compactNow(t, f, x, binding); err != nil {
+			t.Fatal(err)
+		}
+		if calls := len(provider.all(compacting)); calls != 4 {
+			t.Fatalf("native compaction did not resume after cooldown: %d calls", calls)
 		}
 	})
 	for _, n := range []int{1, 3} {
@@ -581,4 +607,60 @@ func TestResponsesNativeCompaction(t *testing.T) {
 			t.Fatalf("the producing model did not keep its window: %s", next.raw)
 		}
 	})
+}
+
+func TestNativeCompactionGatewayCooldown(t *testing.T) {
+	var mu sync.Mutex
+	failNative := true
+	f, x, binding, provider := nativeFixture(t, protocol.ConversationModelApiResponses, func(writer http.ResponseWriter, request wireRequest) {
+		mu.Lock()
+		failing := failNative
+		mu.Unlock()
+		if compacting(request) {
+			if failing {
+				writeJSON(writer, http.StatusBadGateway, `{"error":{"message":"compact endpoint unavailable"}}`)
+				return
+			}
+			writeJSON(writer, http.StatusOK, compactedWindow)
+			return
+		}
+		writeSSE(writer, responsesText(nativeFixtureHandoff))
+	})
+	advanceRetryWaits(t, f)
+	if err := compactNow(t, f, x, binding); err != nil {
+		t.Fatalf("gateway error failed compaction instead of falling back: %v", err)
+	}
+	if calls := len(provider.all(compacting)); calls != 2 {
+		t.Fatalf("initial native compaction calls = %d, want 2", calls)
+	}
+	if _, throttled := f.r.cooldowns.Until(model.CredentialCooldownKey(binding), f.r.clock.Now()); throttled {
+		t.Fatal("native gateway cooldown throttled the shared credential cooldown key")
+	}
+	// Ordinary main requests and transcript summaries proceed immediately during native cooldown.
+	_ = sendMain(t, f, x, binding, provider)
+	addExchange(t, f, "During cooldown")
+	if err := compactNow(t, f, x, binding); err != nil {
+		t.Fatalf("compaction during native cooldown failed: %v", err)
+	}
+	if calls := len(provider.all(compacting)); calls != 2 {
+		t.Fatalf("native compaction called during 5m cooldown: %d calls", calls)
+	}
+	// Once the 5-minute native gateway cooldown expires, native compaction resumes.
+	clock := f.r.clock.(*manualClock)
+	clock.mu.Lock()
+	clock.now = clock.now.Add(nativeGatewayCooldown)
+	clock.mu.Unlock()
+	mu.Lock()
+	failNative = false
+	mu.Unlock()
+	addExchange(t, f, "After cooldown")
+	if err := compactNow(t, f, x, binding); err != nil {
+		t.Fatalf("compaction after cooldown expiry failed: %v", err)
+	}
+	if calls := len(provider.all(compacting)); calls != 3 {
+		t.Fatalf("native compaction calls after cooldown = %d, want 3", calls)
+	}
+	if _, checkpoint := latestCheckpoint(t, f); checkpoint.Native == nil {
+		t.Fatal("native compaction did not resume after cooldown expired")
+	}
 }

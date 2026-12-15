@@ -48,26 +48,51 @@ func (out *streamOutput) flush() {
 // credential resolves the captured account before each model call. The
 // controller owns renewal; an executor waits for its same-account replacement
 // after expiry without repeating completed tools. An API key is fixed.
-func (r *Runtime) credential(x *execution, binding model.Binding) (model.Binding, error) {
+func (r *Runtime) credential(ctx context.Context, inv *store.AgentInvocation, binding model.Binding) (model.Binding, error) {
 	if r.authorizeProvider == nil || binding.Provider.Authentication == protocol.AuthenticationApiKey {
 		return binding, nil
 	}
-	if err := r.authorizeProvider(x.ctx, x.inv); err != nil {
+	if err := r.authorizeProvider(ctx, inv); err != nil {
 		return binding, err
 	}
-	if x.inv.Secret != nil {
-		secret := protocol.NewSecret(x.inv.Secret.Expose())
+	if inv.Secret != nil {
+		secret := protocol.NewSecret(inv.Secret.Expose())
 		binding.Secret = &secret
 	}
-	if x.inv.EffectiveCredential != nil {
-		reference := *x.inv.EffectiveCredential
+	if inv.EffectiveCredential != nil {
+		reference := *inv.EffectiveCredential
 		binding.Config.Credential = &reference
 	}
 	return binding, nil
 }
 
+func (r *Runtime) requestContext(ctx context.Context, x *execution, binding model.Binding) context.Context {
+	return r.requestContextWithRefresh(ctx, x, binding, nil)
+}
+
+func (r *Runtime) requestContextWithRefresh(ctx context.Context, x *execution, binding model.Binding, refreshed func(model.Binding, fantasy.LanguageModel)) context.Context {
+	ctx = model.WithCooldown(ctx, r.cooldowns, model.CredentialCooldownKey(binding))
+	if x == nil || x.inv == nil || r.authorizeProvider == nil || binding.Provider.Authentication == protocol.AuthenticationApiKey {
+		return ctx
+	}
+	return model.WithAccountRefresh(ctx, binding, func(ctx context.Context) (model.Binding, error) {
+		// A parallel tool or reviewer may still be reading the invocation.
+		snapshot := *x.inv
+		return r.credential(ctx, &snapshot, binding)
+	}, func(ctx context.Context, updatedBinding model.Binding) (fantasy.LanguageModel, error) {
+		updatedModel, err := r.model(x.botModelContext(ctx), updatedBinding)
+		if err != nil {
+			return nil, err
+		}
+		if refreshed != nil {
+			refreshed(updatedBinding, updatedModel)
+		}
+		return updatedModel, nil
+	})
+}
+
 func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fantasy.LanguageModel, state store.AgentState, budget childBudget) error {
-	binding, err := r.credential(x, captured)
+	binding, err := r.credential(x.ctx, x.inv, captured)
 	if err != nil {
 		return err
 	}
@@ -186,231 +211,230 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		out.record.Metadata.Runtime = &canonical.Runtime{UserVisible: true, AgentVisible: true, Inference: &canonical.Inference{Provider: "sailry:" + binding.Provider.ID.String(), RequestedModel: binding.Config.Model, ReplayPrefix: model.ReplayPrefix(call)}}
 		return out
 	}
-	observeRequest := model.RequestObserver(x.ctx)
-	var diagnostic model.RequestObservation
-	var requestAttempts uint64
-	for emptyAttempt := 0; emptyAttempt <= 3; emptyAttempt++ {
-		out := newOutput()
-		var streamErr error
-		var speakerBlocks map[string]*speakerText
-		var speakerOrder []string
-		if x.inv.Run.Speaker != nil {
-			speakerBlocks = make(map[string]*speakerText)
+	canRetryEmpty := !finalHandoff && !successfulTool(state.Records)
+	out := newOutput()
+	var streamErr error
+	var speakerBlocks map[string]*speakerText
+	var speakerOrder []string
+	if x.inv.Run.Speaker != nil {
+		speakerBlocks = make(map[string]*speakerText)
+	}
+	receive := func(part fantasy.StreamPart) error {
+		if e := out.receive(part); e != nil {
+			return e
 		}
-		receive := func(part fantasy.StreamPart) error {
-			if e := out.receive(part); e != nil {
+		if (part.Type == fantasy.StreamPartTypeTextDelta || part.Type == fantasy.StreamPartTypeReasoningDelta) && part.Delta != "" {
+			kind := "text"
+			if part.Type == fantasy.StreamPartTypeReasoningDelta {
+				kind = "thinking"
+			}
+			return r.feed.Delta(x.inv.Session.ID, protocol.ConversationDraft{ID: out.record.ID, Turn: x.inv.Run.Turn, Author: "assistant", Parts: []protocol.ConversationPart{{Kind: kind, Data: part.Delta}}})
+		}
+		return nil
+	}
+	flushSpeaker := func(id string) error {
+		if filter := speakerBlocks[id]; filter != nil {
+			if tail := filter.flush(); tail != "" {
+				return receive(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: id, Delta: tail})
+			}
+		}
+		return nil
+	}
+	flushAllSpeakers := func() error {
+		for _, id := range speakerOrder {
+			if e := flushSpeaker(id); e != nil {
 				return e
 			}
-			if (part.Type == fantasy.StreamPartTypeTextDelta || part.Type == fantasy.StreamPartTypeReasoningDelta) && part.Delta != "" {
-				kind := "text"
-				if part.Type == fantasy.StreamPartTypeReasoningDelta {
-					kind = "thinking"
-				}
-				return r.feed.Delta(x.inv.Session.ID, protocol.ConversationDraft{ID: out.record.ID, Turn: x.inv.Run.Turn, Author: "assistant", Parts: []protocol.ConversationPart{{Kind: kind, Data: part.Delta}}})
-			}
-			return nil
 		}
-		flushSpeaker := func(id string) error {
-			if filter := speakerBlocks[id]; filter != nil {
-				if tail := filter.flush(); tail != "" {
-					return receive(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: id, Delta: tail})
-				}
-			}
-			return nil
+		return nil
+	}
+	var attempts []model.Attempt
+	metric := r.telemetry.Capture()
+	visibleRetryStart := false
+	streamCtx := r.requestContextWithRefresh(stepCtx, x, binding, func(updatedBinding model.Binding, updatedModel fantasy.LanguageModel) {
+		binding, languageModel = updatedBinding, updatedModel
+		if updatedBinding.Secret != nil {
+			x.renewedModel, x.renewedSecret = updatedModel, *updatedBinding.Secret
 		}
-		var attempts []model.Attempt
-		metric := r.telemetry.Capture()
-		visibleRetryStart := false
-		streamCtx := model.WithCooldown(stepCtx, r.cooldowns, model.CredentialCooldownKey(binding))
-		if observeRequest != nil {
-			// The outer empty-response policy retries the very same request. Delay
-			// delivery until it too has settled, counting both kinds of attempt.
-			streamCtx = model.WithRequestObserver(streamCtx, func(result model.RequestObservation) { diagnostic = result })
+	})
+	err = model.RunWithRecovery(streamCtx, languageModel, call, model.Main, r.clock, func(attempt model.Attempt) error {
+		r.observeModel(metric, binding, attempt)
+		x.timeline.attempt(attempt)
+		if attempt.RetryDelay != nil {
+			if attempt.Index == 0 && showFirstRetry(attempt) {
+				visibleRetryStart = true
+			}
+			record := r.retryRecord(x, binding, purpose, attempt, visibleRetryStart)
+			// Committing this draft's ID clears provisional text on every
+			// controller before the next attempt, without persisting failed
+			// tool calls or repeating an already completed model step.
+			record.ID = out.record.ID
+			return r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, record)
 		}
-		err = model.Run(streamCtx, languageModel, call, model.Main, r.clock, func(attempt model.Attempt) error {
-			requestAttempts++
-			r.observeModel(metric, binding, attempt)
-			x.timeline.attempt(attempt)
-			if attempt.RetryDelay != nil {
-				if attempt.Index == 0 && showFirstRetry(attempt) {
-					visibleRetryStart = true
+		attempts = append(attempts, attempt)
+		return nil
+	}, func(part fantasy.StreamPart) bool {
+		if x.ctx.Err() != nil {
+			return false
+		}
+		// Providers may emit calls without declarations. Do not record
+		// any part of such a call for later execution.
+		if finalHandoff {
+			switch part.Type {
+			case fantasy.StreamPartTypeToolInputStart, fantasy.StreamPartTypeToolInputDelta, fantasy.StreamPartTypeToolInputEnd, fantasy.StreamPartTypeToolCall:
+				return true
+			}
+		}
+		if speakerBlocks != nil {
+			switch part.Type {
+			case fantasy.StreamPartTypeTextDelta:
+				filter := speakerBlocks[part.ID]
+				if filter == nil {
+					filter = &speakerText{}
+					speakerBlocks[part.ID] = filter
+					speakerOrder = append(speakerOrder, part.ID)
 				}
-				record := r.retryRecord(x, binding, purpose, attempt, visibleRetryStart)
-				// Committing this draft's ID clears provisional text on every
-				// controller before the next attempt, without persisting failed
-				// tool calls or repeating an already completed model step.
-				record.ID = out.record.ID
-				return r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, record)
-			}
-			attempts = append(attempts, attempt)
-			return nil
-		}, func(part fantasy.StreamPart) bool {
-			if x.ctx.Err() != nil {
-				return false
-			}
-			// Providers may emit calls without declarations. Do not record
-			// any part of such a call for later execution.
-			if finalHandoff {
-				switch part.Type {
-				case fantasy.StreamPartTypeToolInputStart, fantasy.StreamPartTypeToolInputDelta, fantasy.StreamPartTypeToolInputEnd, fantasy.StreamPartTypeToolCall:
-					return true
+				part.Delta = filter.push(part.Delta)
+			case fantasy.StreamPartTypeTextEnd:
+				if streamErr = flushSpeaker(part.ID); streamErr != nil {
+					return false
 				}
-			}
-			if speakerBlocks != nil {
-				switch part.Type {
-				case fantasy.StreamPartTypeTextDelta:
-					filter := speakerBlocks[part.ID]
-					if filter == nil {
-						filter = &speakerText{}
-						speakerBlocks[part.ID] = filter
-						speakerOrder = append(speakerOrder, part.ID)
-					}
-					part.Delta = filter.push(part.Delta)
-				case fantasy.StreamPartTypeTextEnd:
-					if streamErr = flushSpeaker(part.ID); streamErr != nil {
-						return false
-					}
+			case fantasy.StreamPartTypeFinish:
+				if streamErr = flushAllSpeakers(); streamErr != nil {
+					return false
 				}
 			}
-			streamErr = receive(part)
-			return streamErr == nil
-		}, func() {
+		}
+		streamErr = receive(part)
+		return streamErr == nil
+	}, model.StreamRecovery{
+		Reset: func() {
 			out = newOutput()
+			streamErr = nil
 			clear(speakerBlocks)
 			speakerOrder = speakerOrder[:0]
-		})
-		for _, id := range speakerOrder {
-			if streamErr == nil {
-				streamErr = flushSpeaker(id)
+		},
+		Empty: func() bool {
+			if !canRetryEmpty {
+				return false
 			}
+			out.flush()
+			return out.empty()
+		},
+	})
+	if failure, ok := err.(*model.Failure); ok && failure.EmptyResponse {
+		// Preserve the explicit empty-reply notice once recovery is spent.
+		err = nil
+	}
+	if streamErr == nil {
+		streamErr = flushAllSpeakers()
+	}
+	if streamErr != nil {
+		err = streamErr
+	}
+	out.order()
+	x.names.restore(out.blocks)
+	if err == nil {
+		out.separateRepeatedCalls(state.Records)
+		x.redactBotMemoryCalls(out.blocks)
+	}
+	empty := out.empty()
+	var billing []canonical.Record
+	for _, attempt := range attempts {
+		record := r.observationRecord(x, binding, purpose, attempt)
+		if recording != nil {
+			// A final attempt with no output keeps only its observation.
+			// Anchor it to the same draft ID as an attempt with an answer.
+			record.ID = out.record.ID
 		}
-		if streamErr != nil {
-			err = streamErr
+		billing = append(billing, record)
+	}
+	finish := canonical.Completed
+	if x.ctx.Err() != nil {
+		finish = canonical.Interrupted
+	} else if err != nil {
+		finish = canonical.Failed
+	}
+	message := canonical.NewMessage(canonical.Assistant)
+	message.Sources = out.sources
+	message.PartCount = uint64(len(out.blocks))
+	for _, block := range out.blocks {
+		// A response whose stream failed never requested its tools: the
+		// source reader emits calls only after a completed stream.
+		if block.Data != nil && (err == nil || block.Kind != "tool_request") {
+			message.Content = append(message.Content, block)
 		}
-		out.order()
-		x.names.restore(out.blocks)
-		if err == nil {
-			out.separateRepeatedCalls(state.Records)
-			x.redactBotMemoryCalls(out.blocks)
+	}
+	message.Model = &binding.Config.Model
+	message.Finish = &finish
+	out.record.Metadata.Runtime.OutputLimitReached = out.limited
+	if !finalHandoff && empty && err == nil && x.ctx.Err() == nil && !out.limited {
+		if successfulTool(state.Records) {
+			out.record.Metadata.Runtime.UserVisible = false
+		} else {
+			message.Content = []canonical.Block{canonical.Text(0, "The model returned an empty response. Please resend your message to continue.")}
+			message.PartCount = 1
+			out.record.Metadata.Runtime.Notes = &canonical.OperationNotes{EmptyResponse: true}
 		}
-		empty := out.empty()
-		var billing []canonical.Record
-		for _, attempt := range attempts {
-			record := r.observationRecord(x, binding, purpose, attempt)
-			if recording != nil {
-				// A final attempt with no output keeps only its observation.
-				// Anchor it to the same draft ID as an attempt with an answer.
-				record.ID = out.record.ID
+	}
+	out.record.Data = &message
+	keepReply := len(message.Content) > 0 || out.finished || out.limited
+	if len(billing) > 0 && keepReply {
+		last := billing[len(billing)-1]
+		billing = billing[:len(billing)-1]
+		message.Usage = last.Message().Usage
+		out.record.Metadata.Execution = last.Metadata.Execution
+	}
+	if finalHandoff && err == nil && x.ctx.Err() == nil {
+		var messageID string
+		if keepReply {
+			if empty {
+				out.record.Metadata.Runtime.UserVisible, out.record.Metadata.Runtime.AgentVisible = false, false
 			}
-			billing = append(billing, record)
+			messageID = out.record.ID
+			billing = append(billing, out.record)
 		}
-		emptyResponse := !finalHandoff && empty && err == nil && !out.limited && !successfulTool(state.Records)
-		if emptyResponse {
-			diagnostic = model.RequestObservation{Failure: model.InvalidResponse}
+		// The reply and partial marker become durable together.
+		if e := r.save(x.ctx, x.inv.Session.ID, append(billing, r.childTurnLimitNote(x, messageID))...); e != nil {
+			return e
 		}
-		if x.ctx.Err() != nil || !emptyResponse || emptyAttempt == 3 {
-			if observeRequest != nil && diagnostic.Failure != "" && x.ctx.Err() == nil && (err == nil || model.Classify(err).RequestObserved()) {
-				diagnostic.Attempts = requestAttempts
-				diagnostic.Outcome = model.RequestRecovered
-				if emptyResponse || err != nil {
-					diagnostic.Outcome = model.RequestFailed
-				}
-				observeRequest(diagnostic)
-			}
-			finish := canonical.Completed
-			if x.ctx.Err() != nil {
-				finish = canonical.Interrupted
-			} else if err != nil {
-				finish = canonical.Failed
-			}
-			message := canonical.NewMessage(canonical.Assistant)
-			message.Sources = out.sources
-			message.PartCount = uint64(len(out.blocks))
-			for _, block := range out.blocks {
-				// A response whose stream failed never requested its tools: the
-				// source reader emits calls only after a completed stream.
-				if block.Data != nil && (err == nil || block.Kind != "tool_request") {
-					message.Content = append(message.Content, block)
-				}
-			}
-			message.Model = &binding.Config.Model
-			message.Finish = &finish
-			out.record.Metadata.Runtime.OutputLimitReached = out.limited
-			if !finalHandoff && empty && err == nil && x.ctx.Err() == nil && !out.limited {
-				if successfulTool(state.Records) {
-					out.record.Metadata.Runtime.UserVisible = false
-				} else {
-					message.Content = []canonical.Block{canonical.Text(0, "The model returned an empty response. Please resend your message to continue.")}
-					message.PartCount = 1
-					out.record.Metadata.Runtime.Notes = &canonical.OperationNotes{EmptyResponse: true}
-				}
-			}
-			out.record.Data = &message
-			keepReply := len(message.Content) > 0 || out.finished || out.limited
-			if len(billing) > 0 && keepReply {
-				last := billing[len(billing)-1]
-				billing = billing[:len(billing)-1]
-				message.Usage = last.Message().Usage
-				out.record.Metadata.Execution = last.Metadata.Execution
-			}
-			if finalHandoff && err == nil && x.ctx.Err() == nil {
-				var messageID string
-				if keepReply {
-					if empty {
-						out.record.Metadata.Runtime.UserVisible, out.record.Metadata.Runtime.AgentVisible = false, false
-					}
-					messageID = out.record.ID
-					billing = append(billing, out.record)
-				}
-				// The reply and partial marker become durable together.
-				if e := r.save(x.ctx, x.inv.Session.ID, append(billing, r.childTurnLimitNote(x, messageID))...); e != nil {
-					return e
-				}
-				return errChildHandedOff
-			}
-			if len(billing) > 0 {
-				if e := r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, billing...); e != nil {
-					return e
-				}
-			}
-			if keepReply {
-				if e := r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, out.record); e != nil {
-					return e
-				}
-			}
-			if x.ctx.Err() != nil {
-				return x.ctx.Err()
-			}
-			if err != nil {
-				failure := model.Classify(err)
-				code := string(failure.Kind)
-				failed := canonical.NewMessage(canonical.Assistant)
-				failed.Error = &canonical.ResponseError{Code: &code, Message: failure.Message, RetryExhausted: failure.Exhausted, RetryWaitExhausted: failure.WaitExhausted}
-				failed.Finish = &finish
-				record := canonical.NewRecord(x.inv.Run.Turn, "message", failed, r.clock.Now())
-				record.Provenance.Author = "assistant"
-				runtime := canonical.DefaultRuntime()
-				runtime.AgentVisible = false
-				record.Metadata.Runtime = &runtime
-				x.failedInferenceRecord, x.inferenceCause = record.ID, err
-				return r.save(x.ctx, x.inv.Session.ID, record)
-			}
-			if r.approvalAdvice != nil && x.inv.User.Local && !x.sessionRoute && !model.PluginBound(binding.Provider) {
-				x.approvalReviewer = approvalReviewer{binding, languageModel}
-			}
-			if r.followUps && !x.sessionRoute && x.inv.Session.Delegation == nil && x.inv.Assistant == nil &&
-				!x.inv.Run.Notice && !x.inv.Run.Silent && x.inv.Run.Module == "" && x.inv.Run.Continuation == nil {
-				x.suggestion = suggestionCandidate{}
-				if !empty && keepReply && out.record.Metadata.Runtime.UserVisible {
-					x.suggestion = suggestionCandidate{reply: suggestionReply(message), binding: binding, transport: languageModel}
-				}
-			}
-			return nil
+		return errChildHandedOff
+	}
+	if len(billing) > 0 {
+		if e := r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, billing...); e != nil {
+			return e
 		}
-		if len(billing) > 0 {
-			if e := r.save(x.ctx, x.inv.Session.ID, billing...); e != nil {
-				return e
-			}
+	}
+	if keepReply {
+		if e := r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, out.record); e != nil {
+			return e
+		}
+	}
+	if x.ctx.Err() != nil {
+		return x.ctx.Err()
+	}
+	if err != nil {
+		failure := model.Classify(err)
+		code := string(failure.Kind)
+		failed := canonical.NewMessage(canonical.Assistant)
+		failed.Error = &canonical.ResponseError{Code: &code, Message: failure.Message, RetryExhausted: failure.Exhausted, RetryWaitExhausted: failure.WaitExhausted}
+		failed.Finish = &finish
+		record := canonical.NewRecord(x.inv.Run.Turn, "message", failed, r.clock.Now())
+		record.Provenance.Author = "assistant"
+		runtime := canonical.DefaultRuntime()
+		runtime.AgentVisible = false
+		record.Metadata.Runtime = &runtime
+		x.failedInferenceRecord, x.inferenceCause = record.ID, err
+		return r.save(x.ctx, x.inv.Session.ID, record)
+	}
+	if r.approvalAdvice != nil && x.inv.User.Local && !x.sessionRoute && !model.PluginBound(binding.Provider) {
+		x.approvalReviewer = approvalReviewer{binding, languageModel}
+	}
+	if r.followUps && !x.sessionRoute && x.inv.Session.Delegation == nil && x.inv.Assistant == nil &&
+		!x.inv.Run.Notice && !x.inv.Run.Silent && x.inv.Run.Module == "" && x.inv.Run.Continuation == nil {
+		x.suggestion = suggestionCandidate{}
+		if !empty && keepReply && out.record.Metadata.Runtime.UserVisible {
+			x.suggestion = suggestionCandidate{reply: suggestionReply(message), binding: binding, transport: languageModel}
 		}
 	}
 	return nil

@@ -105,6 +105,9 @@ func TestMalformedResponseDoesNotUseEmptyResponseRetry(t *testing.T) {
 			f := newFixture(t, m)
 			f.start()
 			turn := f.submit("Task")
+			if row.first != nil && row.calls > 1 {
+				f.advanceRetries(row.calls - 1)
+			}
 			run := f.waitRun(turn, row.status)
 			if m.count() != row.calls {
 				t.Fatalf("model called %d times, want %d", m.count(), row.calls)
@@ -114,6 +117,72 @@ func TestMalformedResponseDoesNotUseEmptyResponseRetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStreamRecoveryUnifiesEmptyResponseDiagnostics(t *testing.T) {
+	t.Parallel()
+	t.Run("recovers within single request diagnostic", func(t *testing.T) {
+		m := &scriptedModel{scripts: []script{
+			response(finish()),
+			response(text("Recovered answer"), finish()),
+		}}
+		f := newFixture(t, m)
+		var diagnostics []model.RequestObservation
+		f.r.ctx = model.WithRequestObserver(f.r.ctx, func(obs model.RequestObservation) {
+			diagnostics = append(diagnostics, obs)
+		})
+		f.start()
+		turn := f.submit("Task")
+		f.advanceRetries(1)
+		f.waitRun(turn, protocol.ConversationStatusCompleted)
+		if m.count() != 2 {
+			t.Fatalf("calls = %d, want 2", m.count())
+		}
+		mustHaveText(t, f.state().Records, "Recovered answer")
+		if len(diagnostics) != 1 || diagnostics[0].Outcome != model.RequestRecovered || diagnostics[0].Attempts != 2 || diagnostics[0].Failure != model.InvalidResponse {
+			t.Fatalf("diagnostics = %+v", diagnostics)
+		}
+	})
+	t.Run("exhausted empty responses report once and keep user notice", func(t *testing.T) {
+		m := &scriptedModel{scripts: []script{
+			response(finish()),
+			response(finish()),
+			response(finish()),
+			response(finish()),
+		}}
+		f := newFixture(t, m)
+		var diagnostics []model.RequestObservation
+		f.r.ctx = model.WithRequestObserver(f.r.ctx, func(obs model.RequestObservation) {
+			diagnostics = append(diagnostics, obs)
+		})
+		f.start()
+		turn := f.submit("Task")
+		f.advanceRetries(3)
+		f.waitRun(turn, protocol.ConversationStatusCompleted)
+		if m.count() != 4 {
+			t.Fatalf("calls = %d, want 4", m.count())
+		}
+		mustHaveText(t, f.state().Records, "The model returned an empty response. Please resend your message to continue.")
+		if len(diagnostics) != 1 || diagnostics[0].Outcome != model.RequestFailed || diagnostics[0].Attempts != 4 || diagnostics[0].Failure != model.InvalidResponse {
+			t.Fatalf("diagnostics = %+v", diagnostics)
+		}
+	})
+	t.Run("reasoning counts as non-empty", func(t *testing.T) {
+		m := &scriptedModel{scripts: []script{
+			response(fantasy.StreamPart{Type: fantasy.StreamPartTypeReasoningDelta, ID: "r1", Delta: "Thinking step"}, finish()),
+		}}
+		f := newFixture(t, m)
+		var diagnostics []model.RequestObservation
+		f.r.ctx = model.WithRequestObserver(f.r.ctx, func(obs model.RequestObservation) {
+			diagnostics = append(diagnostics, obs)
+		})
+		f.start()
+		turn := f.submit("Task")
+		f.waitRun(turn, protocol.ConversationStatusCompleted)
+		if m.count() != 1 || len(diagnostics) != 0 {
+			t.Fatalf("calls = %d, diagnostics = %+v", m.count(), diagnostics)
+		}
+	})
 }
 
 func TestRetryExhaustionKeepsProviderCause(t *testing.T) {
