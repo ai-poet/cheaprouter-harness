@@ -318,12 +318,12 @@ func CompactSession(ctx context.Context, languageModel fantasy.LanguageModel, ca
 		case <-wake:
 			stall.Reset(model.capture.stall)
 		case <-ctx.Done():
-			keep = acpCancel(agent, session, done, wake, drain)
+			keep = acpCancel(agent, session, model.capture.settle, done, wake, drain)
 			return ctx.Err()
 		case <-stall.C:
 			// Only this prompt is ended; a program that ignores the cancel is
 			// retired.
-			keep = acpCancel(agent, session, done, wake, drain)
+			keep = acpCancel(agent, session, model.capture.settle, done, wake, drain)
 			return &Failure{Kind: Network, Message: fmt.Sprintf("%s did not finish /compact in %d seconds", model.capture.Program.Command, int(model.capture.stall.Seconds()))}
 		}
 	}

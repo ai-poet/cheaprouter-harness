@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"lukechampine.com/blake3"
 )
@@ -222,4 +225,420 @@ func TestWorkspaceSessionCleanupRechecksSessionReferencesAfterTakingPathLock(t *
 		}
 	}
 	t.Fatal("newly assigned worktree missing from catalog")
+}
+
+func setupManagedWorktreeFixture(t *testing.T, profile string) (*Node, protocol.Project, string, string, func(branch string) protocol.Worktree) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git executable is required")
+	}
+	node, err := startFixtureNode(context.Background(), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", args[0], err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Initial commit")
+	commit := runGit("rev-parse", "HEAD")
+
+	project := commandFixture(t, node, protocol.Command{Kind: "create_project", Data: protocol.ProjectsDraft{
+		Name: "Worktree cleanup fixture", Path: root, Source: protocol.ProjectsSource{Kind: "local"}, Appearance: protocol.DefaultProjectsAppearance(),
+	}}).Data.(protocol.Project)
+	var main protocol.WorktreeID
+	for _, tree := range snapshotFixture(t, node).Worktrees {
+		if tree.Project != nil && *tree.Project == project.ID && tree.Path == root {
+			main = tree.ID
+			break
+		}
+	}
+	createManaged := func(branch string) protocol.Worktree {
+		t.Helper()
+		index, err := os.ReadFile(filepath.Join(root, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return commandFixture(t, node, protocol.Command{Kind: "create_managed_worktree", Data: protocol.CommandCreateManagedWorktreePayload{
+			Project: project.ID, Source: main, Branch: branch, ExpectedHead: commit, ExpectedIndex: fmt.Sprintf("%x", blake3.Sum256(index)),
+		}}).Data.(protocol.Worktree)
+	}
+	return node, project, root, commit, createManaged
+}
+
+func testTerminalLaunch(worktree protocol.WorktreeID) protocol.TerminalLaunch {
+	return protocol.TerminalLaunch{
+		Worktree:   worktree,
+		Access:     protocol.ProcessAccessUnrestricted,
+		Viewport:   protocol.TerminalViewport{Columns: 80, Rows: 24},
+		Appearance: protocol.TerminalAppearance{ColorScheme: protocol.TerminalColorSchemeLight},
+	}
+}
+
+func worktreeRegisteredInSnapshot(t *testing.T, node *Node, id protocol.WorktreeID) bool {
+	t.Helper()
+	for _, tree := range snapshotFixture(t, node).Worktrees {
+		if tree.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func countWorktreeRemovedEvents(t *testing.T, node *Node, id protocol.WorktreeID) int {
+	t.Helper()
+	var count int
+	err := node.profile.Store.Node.Read(context.Background(), func(db *sql.Conn) error {
+		return db.QueryRowContext(context.Background(),
+			"SELECT count(*) FROM events WHERE json_extract(body,'$.kind')='worktree_removed' AND json_extract(body,'$.data.id')=?1",
+			id.String()).Scan(&count)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func hasPendingWorktreeMarker(t *testing.T, node *Node, id protocol.WorktreeID) bool {
+	t.Helper()
+	var pending []protocol.Worktree
+	err := node.profile.Store.Node.Read(context.Background(), func(db *sql.Conn) error {
+		var err error
+		pending, err = store.ReadPendingManagedWorktreeRemovals(context.Background(), db)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range pending {
+		if item.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func TestWorkspaceSessionCleanupTwoPhaseFailureAndCommitRecovery(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile")
+	node, project, _, _, createManaged := setupManagedWorktreeFixture(t, profile)
+	t.Cleanup(func() { _ = node.Stop(context.Background()) })
+
+	// 1. Git removal failure releases the exclusive marker so the worktree stays
+	// registered and becomes eligible for retry once cleaned.
+	dirty := createManaged("dirty-retry")
+	dirtyFile := filepath.Join(dirty.Path, "uncommitted.txt")
+	if err := os.WriteFile(dirtyFile, []byte("draft\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if removed := node.sweepUnusedManagedWorktrees(node.ctx); removed != 0 {
+		t.Fatalf("dirty worktree was removed: %d", removed)
+	}
+	if !worktreeRegisteredInSnapshot(t, node, dirty.ID) || hasPendingWorktreeMarker(t, node, dirty.ID) {
+		t.Fatal("failed Git removal left exclusive removal marker behind")
+	}
+	if _, err := os.Stat(dirtyFile); err != nil {
+		t.Fatalf("dirty file lost: %v", err)
+	}
+	if err := os.Remove(dirtyFile); err != nil {
+		t.Fatal(err)
+	}
+	node.keptWorktrees.mu.Lock()
+	delete(node.keptWorktrees.until, dirty.ID)
+	node.keptWorktrees.mu.Unlock()
+	if removed := node.sweepUnusedManagedWorktrees(node.ctx); removed != 1 {
+		t.Fatalf("cleaned worktree retry removed = %d, want 1", removed)
+	}
+	if _, err := os.Lstat(dirty.Path); !os.IsNotExist(err) {
+		t.Fatalf("cleaned worktree path still exists: %v", err)
+	}
+	if worktreeRegisteredInSnapshot(t, node, dirty.ID) || countWorktreeRemovedEvents(t, node, dirty.ID) != 1 {
+		t.Fatal("cleaned worktree removal was not finalized")
+	}
+
+	// 2. Final DB commit failure after disk removal retains exclusive marker,
+	// blocks new session/terminal bindings, does not report false success, and
+	// recovers on the next sweep.
+	commitFail := createManaged("commit-fail")
+	node.keptWorktrees.setBeforeComplete(func(id protocol.WorktreeID) error {
+		if id == commitFail.ID {
+			return errors.New("simulated completion write failure")
+		}
+		return nil
+	})
+	if ok := node.removeUnusedWorktree(commitFail); ok {
+		t.Fatal("removeUnusedWorktree reported true when final DB transaction failed")
+	}
+	if _, err := os.Lstat(commitFail.Path); !os.IsNotExist(err) {
+		t.Fatalf("expected disk checkout to be gone before final commit failed: %v", err)
+	}
+	if !hasPendingWorktreeMarker(t, node, commitFail.ID) || worktreeRegisteredInSnapshot(t, node, commitFail.ID) {
+		t.Fatal("pending marker must remain active and hide the deleted worktree after commit rollback")
+	}
+	if countWorktreeRemovedEvents(t, node, commitFail.ID) != 0 {
+		t.Fatal("rolled-back completion emitted worktree_removed prematurely")
+	}
+
+	// Neither create_session nor create_terminal may bind the half-removed checkout.
+	cfg := protocol.DefaultSessionConfig()
+	cfg.Provider = protocol.NewProviderID()
+	cfg.Model = "fixture"
+	cfg.Mode = protocol.WorkModeCode
+	cfg.Permission = protocol.PermissionProject
+	sessionResp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{
+		Kind: "create_session",
+		Data: protocol.CommandCreateSessionPayload{Project: &project.ID, Worktree: &commitFail.ID, Config: &cfg},
+	}))
+	if sessionResp.Fault == nil || sessionResp.Fault.Code != protocol.ErrorCodeNotFound {
+		t.Fatalf("create_session fault = %+v, want not_found", sessionResp.Fault)
+	}
+	termResp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{
+		Kind: "create_terminal",
+		Data: testTerminalLaunch(commitFail.ID),
+	}))
+	if termResp.Fault == nil || termResp.Fault.Code != protocol.ErrorCodeNotFound {
+		t.Fatalf("create_terminal fault = %+v, want not_found", termResp.Fault)
+	}
+
+	node.keptWorktrees.setBeforeComplete(nil)
+	if removed := node.sweepUnusedManagedWorktrees(node.ctx); removed != 1 {
+		t.Fatalf("recovery sweep removed = %d, want 1", removed)
+	}
+	if hasPendingWorktreeMarker(t, node, commitFail.ID) || countWorktreeRemovedEvents(t, node, commitFail.ID) != 1 {
+		t.Fatal("recovery sweep did not finalize pending removal and publish event")
+	}
+
+	// 3. Context cancellation during final DB commit leaves pending marker and recovers cleanly.
+	cancelTarget := createManaged("cancel-commit")
+	sweepCtx, cancelSweep := context.WithCancel(node.ctx)
+	defer cancelSweep()
+	node.keptWorktrees.setBeforeComplete(func(id protocol.WorktreeID) error {
+		if id == cancelTarget.ID {
+			cancelSweep()
+		}
+		return nil
+	})
+	if removed := node.sweepUnusedManagedWorktrees(sweepCtx); removed != 0 {
+		t.Fatalf("cancelled completion sweep reported removed = %d, want 0", removed)
+	}
+	node.keptWorktrees.setBeforeComplete(nil)
+	if !hasPendingWorktreeMarker(t, node, cancelTarget.ID) {
+		t.Fatal("cancelled completion did not retain pending marker")
+	}
+	if removed := node.sweepUnusedManagedWorktrees(node.ctx); removed != 1 {
+		t.Fatalf("post-cancel recovery sweep removed = %d, want 1", removed)
+	}
+	if hasPendingWorktreeMarker(t, node, cancelTarget.ID) || countWorktreeRemovedEvents(t, node, cancelTarget.ID) != 1 {
+		t.Fatal("post-cancel recovery sweep did not record worktree_removed")
+	}
+}
+
+func TestWorkspaceSessionCleanupStartupRecoveryPendingMarkers(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile")
+	node, project, root, commit, createManaged := setupManagedWorktreeFixture(t, profile)
+	stopped := false
+	t.Cleanup(func() {
+		if !stopped {
+			_ = node.Stop(context.Background())
+		}
+	})
+
+	existingClean := createManaged("startup-clean")
+	existingDirty := createManaged("startup-dirty")
+	alreadyGone := createManaged("startup-gone")
+
+	// Also register a non-managed worktree outside core.Worktrees(root) to prove
+	// startup recovery checks expected managed path confinement before touching disk.
+	unmanagedPath := filepath.Join(filepath.Dir(root), "external-worktree")
+	unmanaged := commandFixture(t, node, protocol.Command{Kind: "create_worktree", Data: protocol.CommandCreateWorktreePayload{
+		Project: project.ID, Path: unmanagedPath, Branch: "startup-unmanaged", Commit: commit,
+	}}).Data.(protocol.Worktree)
+
+	dirtyFile := filepath.Join(existingDirty.Path, "keep.txt")
+	if err := os.WriteFile(dirtyFile, []byte("dirty\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Remove alreadyGone on disk via Git, then preset pending markers for all four
+	// before stopping the Node to simulate a crash mid-cleanup.
+	status, err := node.git.Status(context.Background(), alreadyGone.Path)
+	if err != nil || status.Head == nil || status.Branch == nil {
+		t.Fatalf("git status alreadyGone: %v", err)
+	}
+	if err := node.git.RemoveWorktree(context.Background(), alreadyGone.Path, *status.Head, *status.Branch); err != nil {
+		t.Fatalf("git remove alreadyGone: %v", err)
+	}
+	if err := node.profile.Store.Node.Write(context.Background(), func(db *sql.Conn) error {
+		for _, target := range []protocol.Worktree{existingClean, existingDirty, alreadyGone, unmanaged} {
+			marked, err := store.BeginManagedWorktreeRemoval(context.Background(), db, target)
+			if err != nil {
+				return err
+			}
+			if !marked {
+				return fmt.Errorf("failed to mark %s", target.ID)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	stopped = true
+	if err := node.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, err := startFixtureNode(context.Background(), profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Stop(context.Background()) })
+
+	deadline := time.Now().Add(testBudget() / 2)
+	for {
+		doneClean := !hasPendingWorktreeMarker(t, restarted, existingClean.ID)
+		doneDirty := !hasPendingWorktreeMarker(t, restarted, existingDirty.ID)
+		doneGone := !hasPendingWorktreeMarker(t, restarted, alreadyGone.ID)
+		doneUnmanaged := !hasPendingWorktreeMarker(t, restarted, unmanaged.ID)
+		if doneClean && doneDirty && doneGone && doneUnmanaged {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("startup sweep did not process all pending markers (clean=%t dirty=%t gone=%t unmanaged=%t)",
+				doneClean, doneDirty, doneGone, doneUnmanaged)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if _, err := os.Lstat(existingClean.Path); !os.IsNotExist(err) {
+		t.Fatalf("existingClean directory remained after startup recovery: %v", err)
+	}
+	if worktreeRegisteredInSnapshot(t, restarted, existingClean.ID) || countWorktreeRemovedEvents(t, restarted, existingClean.ID) != 1 {
+		t.Fatal("existingClean was not finalized with worktree_removed event")
+	}
+
+	if worktreeRegisteredInSnapshot(t, restarted, alreadyGone.ID) || countWorktreeRemovedEvents(t, restarted, alreadyGone.ID) != 1 {
+		t.Fatal("alreadyGone was not finalized with worktree_removed event")
+	}
+
+	if body, err := os.ReadFile(dirtyFile); err != nil || string(body) != "dirty\n" {
+		t.Fatalf("existingDirty file not preserved: %q, %v", body, err)
+	}
+	if !worktreeRegisteredInSnapshot(t, restarted, existingDirty.ID) || countWorktreeRemovedEvents(t, restarted, existingDirty.ID) != 0 {
+		t.Fatal("existingDirty should release marker, stay registered, and emit no removal event")
+	}
+
+	if _, err := os.Stat(unmanaged.Path); err != nil {
+		t.Fatalf("unmanaged worktree directory was deleted by managed recovery: %v", err)
+	}
+	if !worktreeRegisteredInSnapshot(t, restarted, unmanaged.ID) || countWorktreeRemovedEvents(t, restarted, unmanaged.ID) != 0 {
+		t.Fatal("unmanaged worktree should release marker and remain registered")
+	}
+}
+
+func TestWorkspaceSessionCleanupTerminalReferenceAndLaunchRace(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile")
+	node, _, _, _, createManaged := setupManagedWorktreeFixture(t, profile)
+	t.Cleanup(func() { _ = node.Stop(context.Background()) })
+
+	withTerminal := createManaged("with-terminal")
+	term := commandFixture(t, node, protocol.Command{Kind: "create_terminal", Data: testTerminalLaunch(withTerminal.ID)}).Data.(protocol.TerminalInfo)
+
+	var unused bool
+	if err := node.profile.Store.Node.Read(context.Background(), func(db *sql.Conn) error {
+		var err error
+		unused, err = store.ManagedWorktreeUnused(context.Background(), db, withTerminal)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if unused {
+		t.Fatal("ManagedWorktreeUnused reported true while a terminal referenced the worktree")
+	}
+	if removed := node.sweepUnusedManagedWorktrees(node.ctx); removed != 0 {
+		t.Fatalf("sweep removed worktree with active terminal: %d", removed)
+	}
+	if _, err := os.Stat(withTerminal.Path); err != nil {
+		t.Fatalf("worktree with active terminal was deleted: %v", err)
+	}
+
+	// Closing the terminal releases the reference so cleanup can collect the worktree.
+	commandFixture(t, node, protocol.Command{Kind: "close_terminal", Data: protocol.CommandCloseTerminalPayload{
+		Worktree: withTerminal.ID, Terminal: term.ID,
+	}})
+	if removed := node.sweepUnusedManagedWorktrees(node.ctx); removed != 1 {
+		t.Fatalf("sweep after closing terminal removed = %d, want 1", removed)
+	}
+
+	// Concurrent terminal launch while removal holds the path lock waits and
+	// then refuses to spawn a PTY in the removed checkout.
+	racing := createManaged("terminal-race")
+	enteredCommit := make(chan struct{})
+	allowCommit := make(chan struct{})
+	var once sync.Once
+	node.keptWorktrees.setBeforeComplete(func(id protocol.WorktreeID) error {
+		if id == racing.ID {
+			once.Do(func() { close(enteredCommit) })
+			<-allowCommit
+		}
+		return nil
+	})
+	defer node.keptWorktrees.setBeforeComplete(nil)
+
+	sweepDone := make(chan uint32, 1)
+	go func() {
+		sweepDone <- node.sweepUnusedManagedWorktrees(node.ctx)
+	}()
+
+	select {
+	case <-enteredCommit:
+	case <-time.After(5 * time.Second):
+		close(allowCommit)
+		t.Fatal("cleanup did not enter completion phase")
+	}
+
+	termResult := make(chan *protocol.Fault, 1)
+	go func() {
+		resp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{
+			Kind: "create_terminal", Data: testTerminalLaunch(racing.ID),
+		}))
+		termResult <- resp.Fault
+	}()
+
+	// Give create_terminal a moment to reach the root lock while cleanup holds it.
+	time.Sleep(25 * time.Millisecond)
+	close(allowCommit)
+
+	select {
+	case removed := <-sweepDone:
+		if removed != 1 {
+			t.Fatalf("racing sweep removed = %d, want 1", removed)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("racing sweep blocked")
+	}
+
+	select {
+	case fault := <-termResult:
+		if fault == nil || fault.Code != protocol.ErrorCodeNotFound {
+			t.Fatalf("concurrent create_terminal fault = %+v, want not_found", fault)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("concurrent create_terminal blocked")
+	}
 }

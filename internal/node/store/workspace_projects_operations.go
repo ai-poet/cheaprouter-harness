@@ -48,6 +48,9 @@ func RegisterCreatedWorktree(ctx context.Context, db *sql.Conn, value protocol.W
 		if _, err := db.ExecContext(ctx, "DELETE FROM removed_worktrees WHERE worktree=?1", id); err != nil {
 			return value, nil, err
 		}
+		if _, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(value.ID)); err != nil {
+			return value, nil, err
+		}
 		value.Main = false
 		return value, []protocol.Event{{Kind: "worktree_registered", Data: value}}, nil
 	}
@@ -60,6 +63,9 @@ func RegisterCreatedWorktree(ctx context.Context, db *sql.Conn, value protocol.W
 	return value, []protocol.Event{{Kind: "worktree_registered", Data: value}}, nil
 }
 func FinishRemovedWorktree(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) ([]protocol.Event, error) {
+	if _, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(id)); err != nil {
+		return nil, err
+	}
 	var referenced bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE worktree=?1) OR EXISTS(SELECT 1 FROM session_revisions WHERE worktree=?1) OR EXISTS(SELECT 1 FROM agent_approval_rules WHERE worktree=?1)", id.String()).Scan(&referenced); err != nil {
 		return nil, err

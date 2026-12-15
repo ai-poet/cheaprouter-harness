@@ -884,11 +884,11 @@ func (r *Runtime) command(command protocol.Command, conflict string, done func(p
 
 func commandFault(err error) *protocol.Fault {
 	var fault *link.FaultError
-	if errors.As(err, &fault) {
+	if errors.As(err, &fault) && fault != nil {
 		return &fault.Fault
 	}
 	var pointer *protocol.Fault
-	if errors.As(err, &pointer) {
+	if errors.As(err, &pointer) && pointer != nil {
 		return pointer
 	}
 	var direct protocol.Fault

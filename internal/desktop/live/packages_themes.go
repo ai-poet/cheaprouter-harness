@@ -254,9 +254,8 @@ func (r *Runtime) themeReport(c *ui.Context, err error, succeeded, failed, unkno
 	}
 	original := err
 	stage := theme.InstallStage(err)
-	var existing *protocol.Fault
 	switch {
-	case errors.As(err, &existing) || errors.Is(err, context.Canceled):
+	case commandFault(err) != nil || errors.Is(err, context.Canceled):
 	case stage == "download":
 		err = fileActionFault(protocol.ErrorCodeUnavailable, "theme download failed")
 	case errors.Is(err, theme.ErrConflict):
@@ -272,7 +271,7 @@ func (r *Runtime) themeReport(c *ui.Context, err error, succeeded, failed, unkno
 	case stage != "":
 		err = fileActionFault(protocol.ErrorCodeInternal, "theme installation failed")
 	default:
-		err = fileActionFault(protocol.ErrorCodeInvalidRequest, err.Error())
+		err = fileActionFault(protocol.ErrorCodeInternal, "theme operation failed")
 	}
 	if stage == "" || errors.Is(original, context.Canceled) {
 		r.reportKeys(c, err, failed, failed, unknown)

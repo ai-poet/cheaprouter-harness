@@ -79,7 +79,7 @@ func (node *Node) terminalIO(ctx context.Context, caller protocol.NodeID, reques
 		}
 		return protocol.Output{}, nil
 	case *protocol.TerminalLaunch:
-		if info, err = node.startTerminal(ctx, terminal.Launch{ID: protocol.TerminalID(request.ID), Caller: caller, Worktree: input.Worktree, Access: input.Access, Viewport: input.Viewport, Appearance: input.Appearance}); err != nil {
+		if info, err = node.startTerminal(ctx, terminal.Launch{ID: protocol.TerminalID(request.ID), Caller: caller, Worktree: input.Worktree, Access: input.Access, Viewport: input.Viewport, Appearance: input.Appearance}, effect); err != nil {
 			return protocol.Output{}, err
 		}
 	case *protocol.CommandListTerminalToolsPayload:
@@ -107,7 +107,7 @@ func (node *Node) terminalIO(ctx context.Context, caller protocol.NodeID, reques
 		})
 		return protocol.Output{Kind: "terminals", Data: values}, err
 	case *protocol.CommandOpenToolTerminalPayload:
-		if info, err = node.startTerminal(ctx, terminal.Launch{ID: protocol.TerminalID(request.ID), Caller: caller, Worktree: input.Launch.Worktree, Tool: &input.Tool, Access: input.Launch.Access, Viewport: input.Launch.Viewport, Appearance: input.Launch.Appearance}); err != nil {
+		if info, err = node.startTerminal(ctx, terminal.Launch{ID: protocol.TerminalID(request.ID), Caller: caller, Worktree: input.Launch.Worktree, Tool: &input.Tool, Access: input.Launch.Access, Viewport: input.Launch.Viewport, Appearance: input.Launch.Appearance}, effect); err != nil {
 			return protocol.Output{}, err
 		}
 	case *protocol.CommandOpenTerminalPayload:
@@ -156,17 +156,41 @@ func (node *Node) terminalSettings(ctx context.Context) (protocol.TerminalSettin
 }
 
 // startTerminal starts a local terminal in its worktree with the Node's
-// terminal environment and the saved shell and variables.
-func (node *Node) startTerminal(ctx context.Context, launch terminal.Launch) (protocol.TerminalInfo, error) {
+// terminal environment and the saved shell and variables. Holding the worktree
+// root effect lock through durable SaveTerminal publication prevents automatic
+// or manual worktree removal from deleting the directory during launch.
+func (node *Node) startTerminal(ctx context.Context, launch terminal.Launch, effect *workspaceCompletion) (protocol.TerminalInfo, error) {
 	root, err := node.workspaceRoot(ctx, launch.Worktree, false)
 	if err != nil {
 		return protocol.TerminalInfo{}, err
+	}
+	release := node.locks.effect(root)
+	keepRelease := false
+	defer func() {
+		if !keepRelease {
+			release()
+		}
+	}()
+	current, err := node.workspaceRoot(ctx, launch.Worktree, false)
+	if err != nil {
+		return protocol.TerminalInfo{}, err
+	}
+	if current != root {
+		return protocol.TerminalInfo{}, &protocol.Fault{Code: protocol.ErrorCodeConflict, Message: "worktree changed while the operation waited; retry"}
 	}
 	if launch.Settings, err = node.terminalSettings(ctx); err != nil {
 		return protocol.TerminalInfo{}, err
 	}
 	launch.Root, launch.Environment, launch.Sandbox = root, node.environment.TerminalValues(), node.processes.SandboxTerminal
-	return node.terminals.Start(ctx, launch)
+	info, err := node.terminals.Start(ctx, launch)
+	if err != nil {
+		return protocol.TerminalInfo{}, err
+	}
+	if effect != nil {
+		effect.release = release
+		keepRelease = true
+	}
+	return info, nil
 }
 
 func (node *Node) subscribeTerminal(topic protocol.Topic) (link.Subscription, error) {

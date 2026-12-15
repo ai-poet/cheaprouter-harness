@@ -42,6 +42,8 @@ type ACPCapture struct {
 	Sessions string
 	// stall replaces the silence limit in tests.
 	stall time.Duration
+	// settle replaces the cancellation grace limit in tests.
+	settle time.Duration
 }
 
 // ACPBound reports whether the adapter uses an agent program.
@@ -71,6 +73,9 @@ func NewACP(binding Binding, capture ACPCapture) (fantasy.LanguageModel, error) 
 	}
 	if capture.stall == 0 {
 		capture.stall = acpStallTimeout
+	}
+	if capture.settle == 0 {
+		capture.settle = acpSettle
 	}
 	return &acpModel{binding: binding, capture: capture}, nil
 }
@@ -428,7 +433,22 @@ func (agent *acpAgent) handle(_ context.Context, method string, params json.RawM
 func acpCall[T any](ctx context.Context, agent *acpAgent, method string, params any) (T, error) {
 	bounded, cancel := context.WithTimeout(ctx, acpStart)
 	defer cancel()
-	return acp.SendRequest[T](agent.conn, bounded, method, params)
+	type outcome struct {
+		value T
+		err   error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		value, err := acp.SendRequest[T](agent.conn, bounded, method, params)
+		done <- outcome{value, err}
+	}()
+	select {
+	case result := <-done:
+		return result.value, result.err
+	case <-bounded.Done():
+		var zero T
+		return zero, context.Cause(bounded)
+	}
 }
 
 func (model *acpModel) fill(value, selected string) string {
@@ -815,19 +835,46 @@ func (model *acpModel) discard(ctx context.Context, agent *acpAgent, session str
 
 // acpCancel asks the agent to end the prompt in flight in session and waits
 // for its answer, handing updates that arrive meanwhile to drain. It reports
-// false when the agent did not answer in time; its program is then retired.
-func acpCancel[T any](agent *acpAgent, session string, done <-chan T, wake <-chan struct{}, drain func()) bool {
-	_ = agent.conn.SendNotification(context.Background(), acp.AgentMethodSessionCancel, map[string]any{"sessionId": session})
-	settle := time.NewTimer(acpSettle)
+// false when the agent did not answer in time; its program is then killed and
+// retired so a blocked pipe write cannot hold the pool or concurrency slot.
+func acpCancel[T any](agent *acpAgent, session string, timeout time.Duration, done <-chan T, wake <-chan struct{}, drain func()) bool {
+	if timeout <= 0 {
+		timeout = acpSettle
+	}
+	cancelCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		if agent != nil && agent.conn != nil {
+			_ = agent.conn.SendNotification(cancelCtx, acp.AgentMethodSessionCancel, map[string]any{"sessionId": session})
+		}
+	}()
+	settle := time.NewTimer(timeout)
 	defer settle.Stop()
+	finishTimeout := func() bool {
+		stop()
+		if agent != nil && agent.process != nil {
+			agent.process.Kill()
+			<-sent
+		}
+		return false
+	}
 	for {
 		select {
-		case <-wake:
-			drain()
 		case <-done:
 			return true
 		case <-settle.C:
-			return false
+			return finishTimeout()
+		case <-wake:
+			drain()
+			select {
+			case <-done:
+				return true
+			case <-settle.C:
+				return finishTimeout()
+			default:
+			}
 		}
 	}
 }
@@ -880,10 +927,14 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 		// release it. A failure leaves only an unused session behind.
 		model.discard(ctx, agent, previous, true)
 	}
-	keep = true
 	if err := model.choose(ctx, agent, slot, request.Reasoning.Effort.Kind); err != nil {
+		var failure *Failure
+		if errors.As(err, &failure) && failure.Kind == NotConfigured {
+			keep = true
+		}
 		return err
 	}
+	keep = true
 	text, images, err := acpPrompt(request.Messages[sent:], sent == 0)
 	if err != nil {
 		return err
@@ -958,7 +1009,7 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 	send(blocks)
 	// abandon asks the agent to stop and kills it when it does not.
 	abandon := func() {
-		if !acpCancel(agent, session, done, wake, func() { drain() }) {
+		if !acpCancel(agent, session, model.capture.settle, done, wake, func() { drain() }) {
 			keep = false
 		}
 	}

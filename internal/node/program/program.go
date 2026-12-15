@@ -209,7 +209,6 @@ func (process *Process) Diagnostic() string {
 // Kill ends the program's whole process group and waits for it.
 func (process *Process) Kill() {
 	process.once.Do(func() {
-		_ = process.Stdin.Close()
 		select {
 		case <-process.done:
 			// The program was reaped and its group killed when it exited:
@@ -217,6 +216,7 @@ func (process *Process) Kill() {
 		default:
 			process.kill()
 		}
+		_ = process.Stdin.Close()
 	})
 	<-process.done
 }

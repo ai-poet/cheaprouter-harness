@@ -457,6 +457,9 @@ func registerWorktree(ctx context.Context, db *sql.Conn, input protocol.CommandR
 		if _, err := db.ExecContext(ctx, "DELETE FROM removed_worktrees WHERE worktree=?1", value.ID.String()); err != nil {
 			return protocol.Output{}, nil, err
 		}
+		if _, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(value.ID)); err != nil {
+			return protocol.Output{}, nil, err
+		}
 		value.Main = false
 	} else {
 		if !errors.Is(err, sql.ErrNoRows) {
