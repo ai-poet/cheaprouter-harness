@@ -45,3 +45,27 @@ func TestIncidentTailHonorsCutoffForContext(t *testing.T) {
 		t.Fatalf("unexpected incident context %s, %v", tail, err)
 	}
 }
+
+func TestIncidentTailKeepsRecordAtWindowBoundary(t *testing.T) {
+	t.Parallel()
+	const ref = "e11525db-c4b2-45ff-9b82-ff23c41f1b15"
+	prefix := "2026-11-11T07:09:09Z INFO host area=command phase=completed\n"
+	head := "2026-11-11T07:09:10Z ERROR host area=command phase=failed report_ref=" + ref + " detail="
+	pad := tailWindow - len(head) - 3
+	target := head + `"` + strings.Repeat("a", pad) + `"` + "\n"
+	if len(target) != tailWindow {
+		t.Fatalf("target length = %d, want %d", len(target), tailWindow)
+	}
+	path := filepath.Join(t.TempDir(), "host.log")
+	if err := os.WriteFile(path, []byte(prefix+target), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tail, err := IncidentTail(path, ref, time.Time{})
+	if err != nil {
+		t.Fatalf("IncidentTail at window boundary: %v", err)
+	}
+	text := string(tail)
+	if strings.Count(text, "\n") != 1 || strings.Contains(text, "07:09:09") || !strings.Contains(text, `"timestamp":"2026-11-11T07:09:10Z"`) {
+		t.Fatalf("unexpected boundary tail: %s", text)
+	}
+}

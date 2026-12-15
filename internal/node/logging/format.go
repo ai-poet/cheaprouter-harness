@@ -334,16 +334,26 @@ func tail(path, ref string, since time.Time) ([]byte, error) {
 		return nil, err
 	}
 	start := max(info.Size()-tailWindow, 0)
-	if _, err = file.Seek(start, io.SeekStart); err != nil {
+	readStart := start
+	if start > 0 {
+		// Read one byte before the window so a record beginning exactly at
+		// start stays complete; only a partial leading record is discarded.
+		readStart--
+	}
+	if _, err = file.Seek(readStart, io.SeekStart); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, tailWindow))
+	data, err := io.ReadAll(io.LimitReader(file, tailWindow+(start-readStart)))
 	if err != nil {
 		return nil, err
 	}
 	text := strings.ToValidUTF8(string(data), "\uFFFD")
 	if start > 0 {
-		_, text, _ = strings.Cut(text, "\n")
+		if len(data) > 0 && data[0] == '\n' {
+			text = strings.TrimPrefix(text, "\n")
+		} else {
+			_, text, _ = strings.Cut(text, "\n")
+		}
 	}
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	if ref != "" {

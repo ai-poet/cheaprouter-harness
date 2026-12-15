@@ -106,6 +106,8 @@ func (c *Client) loadOlderConversation(ctx context.Context, session protocol.Ses
 	}
 	w.state.LoadingOlder = true
 	w.state.OlderErr = nil
+	w.paging++
+	paging := w.paging
 	w.projection.pagingChildren = make(map[protocol.TurnID]childFrame)
 	generation = w.projection.generation
 	snapshot := w.projection.snapshot
@@ -157,8 +159,10 @@ func (c *Client) loadOlderConversation(ctx context.Context, session protocol.Ses
 		}
 	} else {
 		c.conversationMu.Lock()
-		w.state.LoadingOlder = false
-		w.projection.pagingChildren = nil
+		if w.paging == paging {
+			w.state.LoadingOlder = false
+			w.projection.pagingChildren = nil
+		}
 		c.conversationMu.Unlock()
 		c.conversationChanged(w)
 		return nil
@@ -207,8 +211,10 @@ func (c *Client) loadOlderConversation(ctx context.Context, session protocol.Ses
 			w.rememberExtent()
 		}
 	}
-	w.state.LoadingOlder = false
-	w.projection.pagingChildren = nil
+	if w.paging == paging {
+		w.state.LoadingOlder = false
+		w.projection.pagingChildren = nil
+	}
 	if currentRead && generationCtx.Err() == nil {
 		w.state.OlderErr = err
 	}
