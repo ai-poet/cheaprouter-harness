@@ -484,6 +484,28 @@ func (s *State) Sync(pr *Project) {
 	}
 }
 
+// MoveTab places the dragged tab before or after the target tab, keeping
+// the active tab and the strip's order until the next drag.
+func (s *State) MoveTab(source, target Tab, after bool) {
+	if source == target {
+		return
+	}
+	from, to := slices.Index(s.Tabs, source), slices.Index(s.Tabs, target)
+	if from < 0 || to < 0 {
+		return
+	}
+	tabs := slices.Clone(s.Tabs)
+	tabs = slices.Delete(tabs, from, from+1)
+	to = slices.Index(tabs, target)
+	if to < 0 {
+		return
+	}
+	if after {
+		to++
+	}
+	s.Tabs = slices.Insert(tabs, to, source)
+}
+
 // owns reports whether the panel owns the scrolling of t's resource,
 // which a page of the same project showing it takes over.
 func (s *State) owns(t Tab) bool {
