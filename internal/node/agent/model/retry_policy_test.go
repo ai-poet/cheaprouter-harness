@@ -1,12 +1,21 @@
 package model
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/ai-poet/cheaprouter-harness/internal/cheapauth"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/clock"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/providers"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
 func TestRetryWaitBudgetIsSharedAcrossFailures(t *testing.T) {
@@ -109,4 +118,222 @@ func TestNativeCompactionRetryBudget(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEmptyAndTransportFailuresShareRecovery(t *testing.T) {
+	t.Parallel()
+	busy := func(seconds int) []fantasy.StreamPart {
+		return []fantasy.StreamPart{{Type: fantasy.StreamPartTypeError, Error: &fantasy.ProviderError{
+			StatusCode: http.StatusBadGateway, ResponseHeaders: map[string]string{"Retry-After": fmt.Sprint(seconds)},
+		}}}
+	}
+	empty := []fantasy.StreamPart{textPart(" "), finishPart()}
+	filtered := finishPart()
+	filtered.FinishReason = fantasy.FinishReasonContentFilter
+	limit := finishPart()
+	limit.FinishReason = fantasy.FinishReasonLength
+	attempts := make([][]fantasy.StreamPart, MainRetries+1)
+	for i := range attempts {
+		attempts[i] = []fantasy.StreamPart{errorPart(Network)}
+	}
+	attempts[2], attempts[8], attempts[MainRetries] = empty, empty, empty
+	for _, test := range []struct {
+		name                             string
+		parts                            [][]fantasy.StreamPart
+		failed, attemptsSpent, waitSpent bool
+	}{
+		{"shared attempts", attempts, true, true, false},
+		{"shared wait", [][]fantasy.StreamPart{busy(300), empty, busy(300)}, true, false, true},
+		{"empty ceiling", [][]fantasy.StreamPart{empty, busy(1), empty, empty, empty}, true, true, false},
+		{"filtered", [][]fantasy.StreamPart{{filtered}}, true, false, false},
+		{"length", [][]fantasy.StreamPart{{limit}}, false, false, false},
+		{"recovered", [][]fantasy.StreamPart{busy(1), empty, {textPart("Ready"), finishPart()}}, false, false, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fake := &policyModel{responses: test.parts}
+			var resets int
+			var text, id string
+			var seen []RequestObservation
+			ctx := WithRequestObserver(t.Context(), func(r RequestObservation) { seen = append(seen, r) })
+			err := RunWithRecovery(ctx, fake, fantasy.Call{}, Main, &policyClock{}, func(a Attempt) error {
+				if id == "" {
+					id = a.RequestID
+				}
+				if id == "" || id != a.RequestID || a.Index != uint64(resets) {
+					t.Fatalf("lost request identity: %+v", a)
+				}
+				return nil
+			}, func(part fantasy.StreamPart) bool { text += part.Delta; return true }, StreamRecovery{
+				Reset: func() { text = ""; resets++ },
+				Empty: func() bool { return text == "" || text == " " },
+			})
+			failure := Classify(err)
+			if (failure != nil) != test.failed || failure != nil && (failure.Exhausted != test.attemptsSpent || failure.WaitExhausted != test.waitSpent) ||
+				fake.calls != len(test.parts) || resets != fake.calls-1 {
+				t.Fatalf("calls=%d resets=%d failure=%+v", fake.calls, resets, failure)
+			}
+			if test.failed || resets > 0 {
+				if len(seen) != 1 || seen[0].Attempts != uint64(fake.calls) || (seen[0].Outcome == RequestFailed) != test.failed {
+					t.Fatalf("unexpected observations: %+v", seen)
+				}
+			} else if len(seen) > 0 {
+				t.Fatalf("length stop incorrectly retried: %+v", seen)
+			}
+		})
+	}
+}
+
+func TestRefreshAccountAfterCooldown(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"renewed", "cancelled", "unchanged", "API key", "expired origin"} {
+		t.Run(name, func(t *testing.T) {
+			timer, slots := &policyClock{}, NewCooldowns()
+			ctx, cancel := context.WithCancel(WithCooldown(t.Context(), slots, "test"))
+			defer cancel()
+			key, next := protocol.NewSecret("original"), protocol.NewSecret("renewed")
+			binding := Binding{Secret: &key}
+			binding.Provider.Authentication = protocol.AuthenticationCopilot
+			binding.Provider.Endpoint = "https://example.test"
+			if name == "API key" {
+				binding.Provider.Authentication = protocol.AuthenticationApiKey
+			}
+			success := []fantasy.StreamPart{textPart("ready"), finishPart()}
+			original := &policyModel{responses: [][]fantasy.StreamPart{success}}
+			fresh := &policyModel{responses: [][]fantasy.StreamPart{success}}
+			if name == "expired origin" {
+				original.responses[0] = []fantasy.StreamPart{{Type: fantasy.StreamPartTypeError, Error: &fantasy.ProviderError{StatusCode: statusOriginTimeout}}}
+			} else {
+				slots.Observe("test", timer.Now().Add(time.Second), timer.Now())
+			}
+			refreshes, builds := 0, 0
+			ctx = WithAccountRefresh(ctx, binding, func(context.Context) (Binding, error) {
+				refreshes++
+				if slots.InFlight("test") != 0 || len(timer.delays) == 0 {
+					t.Fatal("account lookup ran inside the slot or before backoff")
+				}
+				if name == "cancelled" {
+					cancel()
+					return Binding{}, context.Canceled
+				}
+				if name == "expired origin" {
+					timer.now = timer.now.Add(retryWaitBudget)
+				}
+				if name == "unchanged" {
+					return binding, nil
+				}
+				return Binding{Secret: &next}, nil
+			}, func(_ context.Context, b Binding) (fantasy.LanguageModel, error) {
+				builds++
+				if b.Provider.Endpoint != binding.Provider.Endpoint || b.Secret != &next {
+					t.Fatal("lost captured provider or renewed secret")
+				}
+				return fresh, nil
+			})
+			err := Run(ctx, original, fantasy.Call{}, Main, timer, nil, nil, nil)
+			if slots.InFlight("test") != 0 {
+				t.Fatal("leaked concurrency slot")
+			}
+			switch name {
+			case "expired origin":
+				if err == nil || !Classify(err).WaitExhausted || fresh.calls != 0 || original.calls != 1 {
+					t.Fatalf("late request dispatched: err=%v calls=%d/%d", err, original.calls, fresh.calls)
+				}
+			case "cancelled":
+				if err == nil || Classify(err).Kind != Cancelled || fresh.calls+original.calls+builds != 0 {
+					t.Fatalf("unexpected calls after cancellation: %v", err)
+				}
+			case "renewed":
+				if err != nil || original.calls != 0 || fresh.calls != 1 || refreshes != 1 || builds != 1 {
+					t.Fatalf("renewal failed: err=%v calls=%d/%d refresh=%d builds=%d", err, original.calls, fresh.calls, refreshes, builds)
+				}
+			default:
+				if err != nil || original.calls != 1 || builds != 0 || (refreshes == 0) != (name == "API key") {
+					t.Fatalf("unexpected transport change: err=%v refresh=%d builds=%d", err, refreshes, builds)
+				}
+			}
+		})
+	}
+}
+
+func TestStreamIdleAndCheapRouterRecovery(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		gateway := cheapauth.Gateway{
+			BaseURL:  "https://cheaprouter.test/v1/",
+			LaneKeys: map[string]string{cheapauth.LaneCodex: "lane-secret"},
+			Lanes: []cheapauth.GatewayLane{{
+				Lane:   cheapauth.LaneCodex,
+				Group:  cheapauth.Group{ID: 1, Platform: "openai"},
+				Models: []cheapauth.Model{{ID: "gpt-test", ContextWindow: 128000}},
+			}},
+		}
+		routes, err := providers.CheapRouterProviders(gateway)
+		if err != nil || len(routes) != 1 {
+			t.Fatalf("routes=%d err=%v", len(routes), err)
+		}
+		config := protocol.DefaultSessionConfig()
+		config.Provider, config.Model = routes[0].Provider.ID, "gpt-test"
+		config.Mode, config.Permission = protocol.WorkModeCode, protocol.PermissionAsk
+		binding, err := Capture(routes[0].Provider, config, routes[0].Secret, protocol.NewSessionID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		lm, err := New(t.Context(), binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		lm.(*sdkModel).client.Transport = responseTransport{stall: stallTimeout, base: pluginRoundTripper(func(req *http.Request) (*http.Response, error) {
+			calls++
+			switch calls {
+			case 1:
+				// Mid-stream stall: emit one delta then hang past WithStreamIdle.
+				reader, writer := io.Pipe()
+				context.AfterFunc(req.Context(), func() { _ = writer.CloseWithError(req.Context().Err()) })
+				go func() {
+					_, _ = writer.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"item_id\":\"m1\",\"delta\":\"partial\"}\n\n"))
+				}()
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: reader}, nil
+			case 2:
+				// Completed empty response triggers empty recovery without refresh.
+				empty := "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"id\":\"r2\",\"output\":[]}}\n\n"
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(empty))}, nil
+			default:
+				ok := "data: {\"type\":\"response.output_text.delta\",\"item_id\":\"m3\",\"delta\":\"recovered\"}\n\n" +
+					"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"id\":\"r3\",\"output\":[{\"type\":\"message\",\"id\":\"m3\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"recovered\"}]}]}}\n\n"
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(ok))}, nil
+			}
+		})}
+		refreshed := false
+		ctx := WithStreamIdle(t.Context(), 2*time.Second)
+		ctx = WithAccountRefresh(ctx, binding, func(context.Context) (Binding, error) {
+			refreshed = true
+			return binding, nil
+		}, New)
+		msg := canonical.NewRecord(protocol.NewTurnID(), "message", canonical.NewMessage(canonical.User, canonical.Text(0, "Hello")), time.Time{})
+		call, err := BuildCall(binding, Request{Records: []canonical.Record{msg}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text string
+		var attempts []Attempt
+		err = RunWithRecovery(ctx, lm, call, Main, clock.System{}, func(a Attempt) error {
+			attempts = append(attempts, a)
+			return nil
+		}, func(part fantasy.StreamPart) bool {
+			if part.Type == fantasy.StreamPartTypeTextDelta {
+				text += part.Delta
+			}
+			return true
+		}, StreamRecovery{
+			Reset: func() { text = "" },
+			Empty: func() bool { return text == "" },
+		})
+		if err != nil || refreshed || calls != 3 || text != "recovered" || len(attempts) != 3 {
+			t.Fatalf("err=%v refreshed=%v calls=%d text=%q attempts=%d", err, refreshed, calls, text, len(attempts))
+		}
+		if !attempts[0].Failure.StreamStalled() || !attempts[1].Failure.EmptyResponse {
+			t.Fatalf("unexpected failure sequence: %+v / %+v", attempts[0].Failure, attempts[1].Failure)
+		}
+	})
 }

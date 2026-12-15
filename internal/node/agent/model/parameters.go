@@ -15,11 +15,13 @@ import (
 const parametersKey = "sailry.parameters"
 
 type callParameters struct {
-	Body      map[string]any
-	Raw       map[string]json.RawMessage
-	Order     []string
-	Remove    []string
-	Developer bool
+	Body       map[string]any
+	Raw        map[string]json.RawMessage
+	Order      []string
+	Remove     []string
+	Developer  bool
+	Persistent *persistentRequest `json:"-"`
+	managed    *persistentFallback
 }
 
 func (*callParameters) Options() {}
@@ -42,8 +44,11 @@ func requestParameters(binding Binding, call *fantasy.Call) *callParameters {
 	}
 	enabled := reasoning == nil || *reasoning
 	// Requests without a session share no conversation, so they get no cache key.
-	cacheKey := provider.Authentication == protocol.AuthenticationApiKey && binding.Session != (protocol.SessionID{}) &&
-		(provider.Api == protocol.ConversationModelApiResponses || provider.Api == protocol.ConversationModelApiChatCompletions)
+	cacheKey := binding.Session != (protocol.SessionID{}) &&
+		(provider.Authentication == protocol.AuthenticationApiKey &&
+			(provider.Api == protocol.ConversationModelApiResponses || provider.Api == protocol.ConversationModelApiChatCompletions) ||
+			(provider.Authentication == protocol.AuthenticationChatGpt || provider.Authentication == protocol.AuthenticationChatGptOAuth) &&
+				provider.Api == protocol.ConversationModelApiResponses)
 	if cacheKey {
 		params.Body["prompt_cache_key"] = binding.Session.String()
 	}

@@ -15,6 +15,7 @@ import (
 
 func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, error) {
 	body := map[string]any{"model": config.Model, "stream": true}
+	var persistentInput []any
 	switch config.Kind {
 	case "anthropic":
 		messages, system := []any{}, []any{}
@@ -131,7 +132,12 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 		}
 	case "responses":
 		input := []any{}
-		for _, message := range call.Prompt {
+		persistent := persistentOptions(call)
+		if persistent != nil {
+			persistentInput = make([]any, 0, len(call.Prompt))
+		}
+		for index, message := range call.Prompt {
+			start := len(input)
 			for _, part := range message.Content {
 				if items, ok := nativeItems(part); ok {
 					// A compacted window is the next context as returned.
@@ -187,6 +193,9 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 					}
 					input = append(input, map[string]any{"type": "function_call_output", "call_id": value.ToolCallID, "output": output})
 				}
+			}
+			if persistentInput != nil {
+				persistentInput = persistent.appendMessage(persistentInput, index, input[start:])
 			}
 		}
 		body["input"], body["store"] = input, false
@@ -438,6 +447,9 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 	}
 	for _, key := range config.Remove {
 		delete(body, key)
+	}
+	if persistentInput != nil {
+		persistentOptions(call).apply(body, persistentInput)
 	}
 	if config.Kind == "google" {
 		boundGoogleOutput(config, body)

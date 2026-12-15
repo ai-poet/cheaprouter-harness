@@ -16,15 +16,37 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
-// BuildProjectedCall consumes request records already filtered by output.Cache.Project.
-// The engine may subsequently materialize attachments and rename tool calls.
+type requestProjection uint8
+
+const (
+	rawHistory requestProjection = iota
+	audienceProjected
+	visibleProjected
+)
+
+// BuildProjectedCall consumes records filtered by output.Cache.Project and
+// still selects which records are agent-visible.
 func BuildProjectedCall(binding Binding, request Request) (fantasy.Call, error) {
-	request.audienceProjected = true
+	request.projection = audienceProjected
 	return BuildCall(binding, request)
 }
 
+// BuildVisibleProjectedCall consumes records selected and paired by
+// VisibleAnsweredRecords and audience-filtered by output.Cache.Project.
+func BuildVisibleProjectedCall(binding Binding, request Request) (fantasy.Call, error) {
+	request.projection = visibleProjected
+	return BuildCall(binding, request)
+}
+
+func (request Request) visibleRecords() []canonical.Record {
+	if request.projection == visibleProjected {
+		return request.Records
+	}
+	return VisibleRecords(request.Records)
+}
+
 func (request Request) audienceRecord(record canonical.Record) canonical.Record {
-	if request.audienceProjected {
+	if request.projection != rawHistory {
 		return record
 	}
 	return output.Audience(record)
@@ -41,15 +63,18 @@ func BuildCall(binding Binding, request Request) (fantasy.Call, error) {
 		}
 	}
 	SetToolSchemas(&call, request.ToolSchemas)
+	for _, tool := range request.Tools {
+		call.Tools = append(call.Tools, tool)
+	}
 	params := requestParameters(binding, &call)
+	if !request.Delegated && request.Persistent != "" && request.Persistent == PersistentModeFor(binding) {
+		params.configurePersistent(binding, &call, request.Persistent)
+	}
 	call.ProviderOptions[parametersKey] = params
 	if request.System != "" {
 		call.Prompt = append(call.Prompt, fantasy.Message{Role: fantasy.MessageRoleSystem, Content: []fantasy.MessagePart{fantasy.TextPart{Text: request.System, ProviderOptions: cacheOptions(binding)}}})
 	}
-	for _, tool := range request.Tools {
-		call.Tools = append(call.Tools, tool)
-	}
-	records := VisibleRecords(request.Records)
+	records := request.visibleRecords()
 	origins := map[int]string{}
 	appendBackground := func(text string) {
 		if text != "" {
@@ -58,6 +83,17 @@ func BuildCall(binding Binding, request Request) (fantasy.Call, error) {
 	}
 	for _, record := range records {
 		record = request.audienceRecord(record)
+		if record.Turn == binding.Turn {
+			if params.managed != nil {
+				if m := record.Message(); record.Checkpoint() != nil || m != nil && m.Role == canonical.Assistant {
+					params.managed = nil
+				}
+			}
+			if params.Persistent != nil && !params.Persistent.accept(record, len(call.Prompt)) {
+				// A handoff or unavailable replay cannot start another deadline.
+				params.Persistent = nil
+			}
+		}
 		if native, ok := nativeMessage(binding, record); ok {
 			call.Prompt = append(call.Prompt, native)
 			continue
@@ -125,6 +161,9 @@ func BuildCall(binding Binding, request Request) (fantasy.Call, error) {
 				var value canonical.TextContent
 				if err := decodeBlock(block.Data, &value); err != nil {
 					return call, err
+				}
+				if !request.Delegated && longTaskDirective(&binding, &record, message, value.Text) {
+					current.Role = "developer"
 				}
 				current.Content = append(current.Content, fantasy.TextPart{Text: value.Text})
 			case "thinking":
@@ -478,6 +517,11 @@ func agentVisible(record canonical.Record, changes map[string]bool) bool {
 func keepReasoning(binding Binding, record canonical.Record) bool {
 	if runtime := record.Metadata.Runtime; runtime != nil && runtime.Inference != nil {
 		inference := runtime.Inference
+		if inference.Persistent != nil {
+			// Encrypted reasoning from a persistent response is replayed only
+			// as part of the complete original output on its bound turn.
+			return false
+		}
 		return inference.Provider == "sailry:"+binding.Provider.ID.String() && (inference.RequestedModel == binding.Config.Model || inference.ResolvedModel != nil && *inference.ResolvedModel == binding.Config.Model)
 	}
 	if execution := record.Metadata.Execution; execution != nil && execution.Source != nil {
