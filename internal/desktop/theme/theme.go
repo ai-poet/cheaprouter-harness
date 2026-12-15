@@ -540,6 +540,12 @@ func (p *Palette) Separator() ui.Color {
 	return p.Border.Alpha(0.5)
 }
 
+// WorkspaceBorder keeps card outlines, tree guides and section dividers
+// at the same low contrast against the shared sidebar fill.
+func (p *Palette) WorkspaceBorder() ui.Color {
+	return p.Sidebar.Mix(p.Border.Over(p.Sidebar), 0.45)
+}
+
 // build maps the palette onto MyGo's widget tokens, so built-in controls
 // (inputs, menus, popovers, switches, segmented controls, scroll bars)
 // follow the same theme.
