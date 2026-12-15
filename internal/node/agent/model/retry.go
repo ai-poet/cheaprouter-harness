@@ -109,6 +109,10 @@ func WithAccountRefresh(ctx context.Context, binding Binding, authorize func(con
 	return context.WithValue(ctx, accountRefreshKey{}, accountRefresh{binding, authorize, build})
 }
 
+func sameCredentialRef(a, b *protocol.CredentialRef) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
 // MainRetries bounds resends of one main or summary request. Both also share
 // the request's cumulative wait budget, regardless of the transient cause.
 const MainRetries = 10
@@ -158,6 +162,9 @@ func RunWithRecovery(ctx context.Context, languageModel fantasy.LanguageModel, c
 	}
 	var refresh func() error
 	if account, ok := ctx.Value(accountRefreshKey{}).(accountRefresh); ok {
+		// A key derived from this account follows a renewal to another
+		// credential; any other scope, such as a caller's own key, is kept.
+		followsCredential := cooldownKey != "" && cooldownKey == CredentialCooldownKey(account.binding)
 		refresh = func() error {
 			fresh, err := account.authorize(ctx)
 			if ctx.Err() != nil {
@@ -169,7 +176,8 @@ func RunWithRecovery(ctx context.Context, languageModel fantasy.LanguageModel, c
 			if fresh.Secret == nil {
 				return &Failure{Kind: Authentication, Message: "The provider account requires sign-in"}
 			}
-			if account.binding.Secret != nil && *account.binding.Secret == *fresh.Secret {
+			sameSecret := account.binding.Secret != nil && *account.binding.Secret == *fresh.Secret
+			if sameSecret && sameCredentialRef(account.binding.Config.Credential, fresh.Config.Credential) {
 				return nil
 			}
 			account.binding.Secret, account.binding.Config.Credential = fresh.Secret, fresh.Config.Credential
@@ -180,12 +188,15 @@ func RunWithRecovery(ctx context.Context, languageModel fantasy.LanguageModel, c
 			languageModel = updated
 			sdk, _ = updated.(*sdkModel)
 			origin = sdk.origin()
+			if followsCredential {
+				cooldownKey = CredentialCooldownKey(account.binding)
+			}
 			return nil
 		}
 	}
 	var failureSequence []string
 	for index := uint64(0); ; index++ {
-		releaseSlot, waitErr := schedule.waitAttemptSlot(ctx, timer, cooldowns, cooldownKey, index > 0, refresh)
+		releaseSlot, waitErr := schedule.waitAttemptSlot(ctx, timer, cooldowns, func() string { return cooldownKey }, index > 0, refresh)
 		if waitErr != nil {
 			failure := Classify(waitErr)
 			if failure.WaitExhausted {

@@ -102,7 +102,10 @@ func (eyes *mediaEyes) Stream(_ context.Context, call fantasy.Call) (fantasy.Str
 	eyes.mu.Unlock()
 	return func(yield func(fantasy.StreamPart) bool) {
 		if first {
-			yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: "seen", Delta: "Partial answer"})
+			// The interrupted attempt already reported its usage.
+			input, output := int64(5), int64(2)
+			yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: "seen", Delta: "Partial answer",
+				ProviderMetadata: fantasy.ProviderMetadata{model.UsageMetadataKey: &model.UsageMetadata{Reported: true, Input: &input, Output: &output}}})
 			return
 		}
 		if yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, ID: "seen", Delta: "A red square"}) {
@@ -554,7 +557,8 @@ func TestMediaTools(t *testing.T) {
 				usage[item.Model] = *item.Tokens
 			}
 		}
-		if usage["painter"].Input != 7 || usage["painter"].Output != 5 || usage["eyes"].Input != 11 || usage["eyes"].Output != 3 {
+		// The vision request counts both billed attempts once.
+		if usage["painter"].Input != 7 || usage["painter"].Output != 5 || usage["eyes"].Input != 5+11 || usage["eyes"].Output != 2+3 {
 			t.Fatalf("media usage = %+v", report.Requests.Items)
 		}
 	})

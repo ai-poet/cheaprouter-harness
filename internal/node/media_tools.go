@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"path"
 	"strings"
 	"sync"
@@ -514,10 +515,10 @@ func (node *Node) inspectMedia(ctx context.Context, inv *store.AgentInvocation, 
 	operation := model.WithCooldown(ctx, node.cooldowns, model.CredentialCooldownKey(binding))
 	operation = model.WithStreamIdle(operation, mediaInspectIdle)
 	var text strings.Builder
-	var usage canonical.Usage
+	var usage mediaUsage
 	tooLarge := false
 	err = model.RunWithRecovery(operation, languageModel, call, model.Main, clock.System{}, func(attempt model.Attempt) error {
-		usage = attempt.Usage
+		usage.add(attempt.Usage)
 		return nil
 	}, func(part fantasy.StreamPart) bool {
 		if ctx.Err() != nil {
@@ -535,13 +536,23 @@ func (node *Node) inspectMedia(ctx context.Context, inv *store.AgentInvocation, 
 		Reset: text.Reset,
 		Empty: func() bool { return strings.TrimSpace(text.String()) == "" },
 	})
+	// Every attempt that reported usage was billed, including those replaced
+	// by a retry. A failure keeps its own error over a recording error.
+	recordFailed := func() {
+		if usage.attempts > 0 {
+			_ = node.recordMediaUsage(ctx, inv, binding, protocol.MediaKindVision, usage.total)
+		}
+	}
 	if ctx.Err() != nil {
+		recordFailed()
 		return engine.ToolResult{}, mediaFault(protocol.ErrorCodeCancelled, "media request was cancelled")
 	}
 	if tooLarge {
+		recordFailed()
 		return engine.ToolResult{}, mediaFault(protocol.ErrorCodeUnavailable, "vision model response exceeds the size limit")
 	}
 	if err != nil {
+		recordFailed()
 		failure := model.Classify(err)
 		if failure.EmptyResponse {
 			failure.Message = "vision model returned no text"
@@ -551,12 +562,57 @@ func (node *Node) inspectMedia(ctx context.Context, inv *store.AgentInvocation, 
 		return engine.ToolResult{Failure: model.Fault(failure)}.WithModelFailure(failure), nil
 	}
 	if strings.TrimSpace(text.String()) == "" {
+		recordFailed()
 		return engine.ToolResult{}, mediaFault(protocol.ErrorCodeUnavailable, "vision model returned no text")
 	}
-	if err := node.recordMediaUsage(ctx, inv, binding, protocol.MediaKindVision, usage); err != nil {
+	if err := node.recordMediaUsage(ctx, inv, binding, protocol.MediaKindVision, usage.total); err != nil {
 		return engine.ToolResult{}, err
 	}
 	return engine.ToolResult{Value: map[string]any{"text": text.String(), "provider": binding.Provider.Name, "model": binding.Config.Model}}, nil
+}
+
+// mediaUsage totals the usage that the attempts of one media request
+// reported. An attempt without reported usage adds nothing.
+type mediaUsage struct {
+	total    canonical.Usage
+	attempts int
+}
+
+func (u *mediaUsage) add(reported canonical.Usage) {
+	if reported.Input == nil && reported.Output == nil && reported.Total == nil && reported.CacheRead == nil &&
+		reported.CacheWrite == nil && reported.Reasoning == nil && reported.Cost == nil && len(reported.Provider) == 0 {
+		return
+	}
+	u.attempts++
+	if u.attempts == 1 {
+		u.total = reported
+		return
+	}
+	for _, pair := range []struct {
+		from *uint64
+		to   **uint64
+	}{{reported.Input, &u.total.Input}, {reported.Output, &u.total.Output}, {reported.Total, &u.total.Total}, {reported.CacheRead, &u.total.CacheRead}, {reported.CacheWrite, &u.total.CacheWrite}, {reported.Reasoning, &u.total.Reasoning}} {
+		if pair.from == nil {
+			continue
+		}
+		sum := *pair.from
+		if *pair.to != nil {
+			sum = **pair.to + sum
+			if sum < **pair.to {
+				sum = math.MaxUint64
+			}
+		}
+		*pair.to = &sum
+	}
+	// A cost known for only some attempts is not the request's cost.
+	if u.total.Cost != nil && reported.Cost != nil {
+		cost := *u.total.Cost + *reported.Cost
+		u.total.Cost = &cost
+	} else {
+		u.total.Cost = nil
+	}
+	// Provider extensions describe a single response, not the sum.
+	u.total.Provider = nil
 }
 
 // recordMediaUsage counts the call under the provider and model that ran it.

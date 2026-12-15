@@ -165,7 +165,7 @@ func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
 	defer mu.Unlock()
 	// Each logical request produces one sanitized diagnostic, even when the
 	// tool handles the failure and the main conversation continues.
-	diagnostic := func(outcome model.RequestOutcome, kind model.FailureKind, attempts, status uint64) logging.Fields {
+	diagnostic := func(outcome model.RequestOutcome, kind model.FailureKind, attempts, status uint64, class model.UpstreamErrorClass) logging.Fields {
 		phase := logging.Completed
 		if outcome == model.RequestFailed {
 			phase = logging.Failed
@@ -173,19 +173,22 @@ func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
 		fields := logging.Fields{"area": "agent", "operation": "model_request", "phase": phase, "code": "unavailable",
 			"retry_outcome": string(outcome), "reason_code": "model_" + string(kind), "attempts": attempts}
 		if status != 0 {
-			fields["http_status"] = status
+			fields["http_status"], fields["response_format"] = status, "empty"
+		}
+		if class != "" {
+			fields["upstream_error_class"] = string(class)
 		}
 		return fields
 	}
 	expected := []logging.Fields{
-		diagnostic(model.RequestRecovered, model.Unavailable, 2, http.StatusBadGateway),
-		diagnostic(model.RequestRecovered, model.RateLimited, 2, http.StatusTooManyRequests),
-		diagnostic(model.RequestRecovered, model.InvalidResponse, 2, 0),
-		diagnostic(model.RequestRecovered, model.Network, 2, 0),
-		diagnostic(model.RequestRecovered, model.InvalidResponse, 2, 0),
-		diagnostic(model.RequestFailed, model.InvalidResponse, 4, 0),
-		diagnostic(model.RequestFailed, model.InvalidRequest, 2, http.StatusBadRequest),
-		diagnostic(model.RequestFailed, model.InvalidResponse, model.MainRetries+1, 0),
+		diagnostic(model.RequestRecovered, model.Unavailable, 2, http.StatusBadGateway, ""),
+		diagnostic(model.RequestRecovered, model.RateLimited, 2, http.StatusTooManyRequests, model.UpstreamErrorRateLimit),
+		diagnostic(model.RequestRecovered, model.InvalidResponse, 2, 0, model.UpstreamErrorTruncated),
+		diagnostic(model.RequestRecovered, model.Network, 2, 0, model.UpstreamErrorStreamStalled),
+		diagnostic(model.RequestRecovered, model.InvalidResponse, 2, 0, ""),
+		diagnostic(model.RequestFailed, model.InvalidResponse, 4, 0, ""),
+		diagnostic(model.RequestFailed, model.InvalidRequest, 2, http.StatusBadRequest, ""),
+		diagnostic(model.RequestFailed, model.InvalidResponse, model.MainRetries+1, 0, model.UpstreamErrorTruncated),
 	}
 	for _, fields := range observed {
 		index := slices.IndexFunc(expected, func(want logging.Fields) bool { return maps.Equal(fields, want) })
@@ -196,6 +199,19 @@ func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
 	}
 	if len(expected) != 0 {
 		t.Fatalf("missing vision diagnostics: %v", expected)
+	}
+	// Usage reported by discarded empty responses is recorded once per
+	// request, whether a retry recovered it or the request failed.
+	query := protocol.DefaultUsageQuery()
+	query.StartMs, query.EndMs, query.Dimension = time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(time.Hour).UnixMilli(), protocol.UsageDimensionModel
+	totals := map[[2]uint64]int{}
+	for _, item := range diagnosticCommand(t, node, protocol.Command{Kind: "read_usage", Data: query}).Data.(protocol.UsageReport).Requests.Items {
+		if item.Session == session.ID && item.Tokens != nil && item.Tokens.Input > 0 {
+			totals[[2]uint64{item.Tokens.Input, item.Tokens.Output}]++
+		}
+	}
+	if want := map[[2]uint64]int{{4 * 1000, 4 * 1}: 1, {300, 3}: 1}; !maps.Equal(totals, want) {
+		t.Fatalf("vision usage records = %v, want %v", totals, want)
 	}
 }
 
@@ -269,8 +285,14 @@ func (m *inspectMediaDiagnosticModel) Stream(ctx context.Context, call fantasy.C
 				yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, Delta: strings.Repeat("x", mediaAnswerBytes+1)})
 			}, nil
 		case "empty", "empty_recovered":
+			// Each empty response was billed and reports its usage.
+			input, output := int64(1000), int64(1)
+			if prompt == "empty_recovered" {
+				input, output = 300, 3
+			}
 			return func(yield func(fantasy.StreamPart) bool) {
-				yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop})
+				yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonStop,
+					ProviderMetadata: fantasy.ProviderMetadata{model.UsageMetadataKey: &model.UsageMetadata{Reported: true, Input: &input, Output: &output}}})
 			}, nil
 		case "rejected":
 			return nil, &fantasy.ProviderError{StatusCode: http.StatusBadRequest, Message: "private invalid input"}

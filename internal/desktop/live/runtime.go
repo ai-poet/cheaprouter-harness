@@ -78,7 +78,7 @@ type Runtime struct {
 	permissions              permissionState
 	knowledgeWanted          string // the citation the knowledge viewer was last asked for
 	// Previously observed directory sessions provide scope for stale links and notices.
-	directorySessions   map[directorySessionKey]viewmodel.DirectoryContact
+	directorySessions     map[directorySessionKey]viewmodel.DirectoryContact
 	pendingSession        string
 	pendingNode           string
 	pendingSelected       string // the draft pendingSession waits behind

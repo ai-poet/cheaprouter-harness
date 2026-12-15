@@ -132,6 +132,9 @@ func openBackend(ctx context.Context, options startupOptions) (*desktopBackend, 
 		Network:        startupScope(options.Relays, backend.Preferences.Data.IrohRelays),
 	})
 	if err != nil {
+		// The crash capture opened beside the log must not outlive a
+		// failed start.
+		backend.reports.close()
 		backend.closeLogs()
 		return nil, err
 	}

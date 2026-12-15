@@ -165,12 +165,15 @@ func (policy *retryPolicy) wait(ctx context.Context, timer clock.Clock, attempt 
 
 // waitAttemptSlot checks Retry-After on both sides of the slot wait. A sibling
 // can publish a cooldown while the request is queued; in that case, give back
-// the slot before waiting out the new window.
-func (policy *retryPolicy) waitAttemptSlot(ctx context.Context, timer clock.Clock, cooldowns *Cooldowns, key string, retry bool, refresh func() error) (func(), error) {
+// the slot before waiting out the new window. key reports the current
+// credential scope, which an account refresh may move to another credential.
+func (policy *retryPolicy) waitAttemptSlot(ctx context.Context, timer clock.Clock, cooldowns *Cooldowns, currentKey func() string, retry bool, refresh func() error) (func(), error) {
+	refreshedAt := time.Duration(-1)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		key := currentKey()
 		ready, err := policy.waitCooldown(ctx, timer, cooldowns, key)
 		if err != nil {
 			return nil, err
@@ -180,12 +183,19 @@ func (policy *retryPolicy) waitAttemptSlot(ctx context.Context, timer clock.Cloc
 		}
 		// A login can block until the controller renews it. Do not hold an
 		// in-flight slot while waiting for that renewal.
-		if refresh != nil && (retry || policy.waited > 0) {
+		// Recheck only after time has passed since the last lookup.
+		if refresh != nil && (retry || policy.waited > 0) && policy.waited != refreshedAt {
 			if err := refresh(); err != nil {
 				return nil, err
 			}
+			refreshedAt = policy.waited
 			if err := ctx.Err(); err != nil {
 				return nil, err
+			}
+			if currentKey() != key {
+				// The renewed account uses another credential. Wait out its
+				// window, within the same budget, before taking its slot.
+				continue
 			}
 		}
 		release, ready, err := policy.waitConcurrencySlot(ctx, timer, cooldowns, key)

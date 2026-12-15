@@ -255,6 +255,85 @@ func TestRefreshAccountAfterCooldown(t *testing.T) {
 	}
 }
 
+func TestCredentialCooldownFollowsRenewedAccount(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"same secret", "new secret"} {
+		t.Run(name, func(t *testing.T) {
+			timer, slots := &policyClock{}, NewCooldowns()
+			node := protocol.NodeID{1}
+			refA := protocol.CredentialRef{Node: node, ID: protocol.NewCredentialID()}
+			refB := protocol.CredentialRef{Node: node, ID: protocol.NewCredentialID()}
+			secret, renewed := protocol.NewSecret("token-a"), protocol.NewSecret("token-a")
+			if name == "new secret" {
+				renewed = protocol.NewSecret("token-b")
+			}
+			binding := Binding{Secret: &secret}
+			binding.Provider.Authentication = protocol.AuthenticationCopilot
+			binding.Provider.Endpoint = "https://example.test"
+			binding.Config.Credential = &refA
+			fresh := binding
+			fresh.Secret, fresh.Config.Credential = &renewed, &refB
+			keyA, keyB := CredentialCooldownKey(binding), CredentialCooldownKey(fresh)
+			if keyA == keyB {
+				t.Fatalf("credential references share key %q", keyA)
+			}
+			start := timer.Now()
+			// A's window forces a wait, hence a lookup, before the first dispatch.
+			slots.Observe(keyA, start.Add(time.Second), start)
+			slots.Observe(keyB, start.Add(5*time.Second), start)
+			untilB, _ := slots.Until(keyB, start)
+
+			original := &policyModel{responses: [][]fantasy.StreamPart{{textPart("stale"), finishPart()}}}
+			renewedModel := &policyModel{responses: [][]fantasy.StreamPart{
+				{errorPart(RateLimited)},
+				{textPart("ready"), finishPart()},
+			}}
+			renewedModel.onCall = func(index int) {
+				if slots.InFlight(keyB) != 1 || slots.InFlight(keyA) != 0 {
+					t.Errorf("attempt %d slots: A=%d B=%d", index, slots.InFlight(keyA), slots.InFlight(keyB))
+				}
+				if index == 0 && timer.Now().Before(untilB) {
+					t.Errorf("renewed credential dispatched inside its cooldown")
+				}
+			}
+			builds := 0
+			ctx := WithCooldown(t.Context(), slots, keyA)
+			ctx = WithAccountRefresh(ctx, binding, func(context.Context) (Binding, error) {
+				return fresh, nil
+			}, func(_ context.Context, b Binding) (fantasy.LanguageModel, error) {
+				builds++
+				if b.Config.Credential == nil || *b.Config.Credential != refB || b.Secret == nil || *b.Secret != renewed {
+					t.Fatal("build did not receive the renewed credential")
+				}
+				return renewedModel, nil
+			})
+			throttled := false
+			observe := func(attempt Attempt) error {
+				if attempt.Failure == nil || attempt.Failure.Kind != RateLimited {
+					return nil
+				}
+				now := timer.Now()
+				_, activeA := slots.Until(keyA, now)
+				_, activeB := slots.Until(keyB, now)
+				throttled = activeB && !activeA
+				return nil
+			}
+			if err := Run(ctx, original, fantasy.Call{}, Main, timer, observe, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if !throttled {
+				t.Fatal("429 on the renewed credential was not recorded on its key alone")
+			}
+			if original.calls != 0 || renewedModel.calls != 2 || builds != 1 {
+				t.Fatalf("calls=%d/%d builds=%d", original.calls, renewedModel.calls, builds)
+			}
+			if slots.InFlight(keyA) != 0 || slots.InFlight(keyB) != 0 {
+				t.Fatal("leaked concurrency slot")
+			}
+		})
+	}
+}
+
 func TestStreamIdleAndCheapRouterRecovery(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
