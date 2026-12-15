@@ -140,12 +140,20 @@ func TestTranscriptDelegationBatchesReplayInPlace(t *testing.T) {
 		}
 	}
 	count := func(done, total int) string {
-		return i18n.In("zh-CN", "subagent_count", "completed", done, "total", total)
+		label := i18n.In("zh-CN", "subagent_count", "completed", done, "total", total)
+		if running := total - done; running > 0 {
+			label += ", " + fmt.Sprintf("%s %d", i18n.In("zh-CN", "chat_running"), running)
+		}
+		return label
 	}
 	thinking := i18n.In("zh-CN", "turn_awaiting_response")
 	first := batch("first", 10, 2)
 	show()
-	order(count(0, 10), thinking)
+	// Once the reply has output, no separate model phase row is shown (the header shows only the run status).
+	order(count(0, 10))
+	if tester.HasText(thinking) {
+		t.Fatalf("thinking row after the reply's output: %q", tester.Texts())
+	}
 	for i := len(first) - 1; i >= 0; i-- {
 		first[i].Run.Status = "completed"
 		frame("child", first[i])
@@ -153,12 +161,17 @@ func TestTranscriptDelegationBatchesReplayInPlace(t *testing.T) {
 	text := protocol.ConversationPart{Kind: "text", Data: "Inspecting the parent files"}
 	frame("delta", protocol.ConversationDraft{ID: "message", Turn: turn, Author: "assistant", Parts: []protocol.ConversationPart{text}})
 	show()
-	order(count(10, 10), text.Data.(string), i18n.In("zh-CN", "turn_generating"))
+	order(count(10, 10), text.Data.(string))
+	if tester.HasText(i18n.In("zh-CN", "turn_generating")) || tester.HasText(thinking) {
+		t.Fatal("streamed output also showed a phase row")
+	}
 	entry("message", "assistant", text)
 	entry("tools", "assistant", transcriptTool("r", "read_fixture"), transcriptTool("s", "search_fixture"))
 	entry("results", "tool", transcriptResult("s", "search_fixture"), transcriptResult("r", "read_fixture"))
 	show()
-	order(count(10, 10), text.Data.(string), "search_fixture", thinking)
+	// The returned batch folds into one concise summary row in first-run order.
+	batchSummary := "read_fixture" + i18n.In("zh-CN", "tool_summary_separator") + "search_fixture"
+	order(count(10, 10), text.Data.(string), batchSummary)
 	transcriptActivityShot(t, tester, "transcript-child-batch-idle")
 	second := batch("reuse", 2, 12)
 	entry("after", "assistant", transcriptTool("last", "check_fixture"))
@@ -166,7 +179,8 @@ func TestTranscriptDelegationBatchesReplayInPlace(t *testing.T) {
 	second[1].Run.Status = "completed"
 	frame("child", second[1])
 	show()
-	order(count(10, 10), text.Data.(string), "search_fixture", count(1, 2), "check_fixture", thinking)
+	// The settled tools keep their summary row above the reused children.
+	order(count(10, 10), text.Data.(string), batchSummary, count(1, 2), "check_fixture")
 	transcriptActivityShot(t, tester, "transcript-child-reuse")
 	if err := tester.Click(count(1, 2)); err != nil {
 		t.Fatal(err)
@@ -178,7 +192,7 @@ func TestTranscriptDelegationBatchesReplayInPlace(t *testing.T) {
 	second[0].Run.Status = "completed"
 	frame("child", second[0])
 	show()
-	order(count(10, 10), count(2, 2), "reuse-0", "check_fixture", thinking)
+	order(count(10, 10), count(2, 2), "reuse-0", "check_fixture")
 	run.Status = "completed"
 	frame("run", run)
 	show()
@@ -264,36 +278,57 @@ func TestTranscriptParentIdlePhaseTransitions(t *testing.T) {
 	entry("request", "assistant", part)
 	page.Approvals = []protocol.ConversationApproval{{ID: protocol.ApprovalID{1}, Session: id, Turn: turn, Entry: "request", State: "pending", Source: "user"}}
 	check("approval", "")
+	if call := turns[0].Reply.Blocks[0].Calls[0]; !call.Pending || call.Running || turns[0].Reply.Phase != conversation.WaitingUser {
+		t.Fatalf("pending approval was not projected as waiting on user: phase=%v call=%+v", turns[0].Reply.Phase, call)
+	}
 	page.Approvals[0].State = "approved"
 	entry("start", "sailry", protocol.ConversationPart{Kind: "resource", Data: json.RawMessage(`{"type":"tool_started","id":"inspect","name":"inspect_fixture"}`)})
 	check("tool running", "")
-	if !turns[0].Reply.Blocks[0].Calls[0].Running {
-		t.Fatal("started tool does not report activity")
+	if call := turns[0].Reply.Blocks[0].Calls[0]; !call.Running || call.Pending || turns[0].Reply.Phase != conversation.ExecutingTool {
+		t.Fatalf("started tool did not report execution phase: phase=%v call=%+v", turns[0].Reply.Phase, call)
 	}
 	entry("done", "tool", transcriptResult("inspect", "inspect_fixture"))
-	check("after tool", idle)
+	// Once the reply has output, no separate model phase row is shown (the header shows only the run status).
+	check("after tool", "")
+	if turns[0].Reply.Status != conversation.Running || turns[0].Reply.Phase != conversation.AwaitingResponse {
+		t.Fatalf("after tool projected status=%v phase=%v, want Running/AwaitingResponse", turns[0].Reply.Status, turns[0].Reply.Phase)
+	}
 	if turns[0].Reply.Blocks[0].Calls[0].Running {
 		t.Fatal("finished tool still reports activity")
 	}
 	for range 3 {
 		tester.Advance(500 * time.Millisecond)
-		check("no new frame", idle)
+		check("no new frame", "")
 	}
 	transcriptActivityShot(t, tester, "transcript-after-tool")
+	// Hidden reasoning before visible answer text stays private without adding a phase row.
+	state.Snapshot.Drafts = []protocol.ConversationDraft{{ID: "thought", Turn: turn, Author: "assistant", Parts: []protocol.ConversationPart{{Kind: "thinking", Data: "private"}}}}
+	check("hidden reasoning", "")
+	if turns[0].Reply.Phase != conversation.Thinking || tester.HasText("private") {
+		t.Fatalf("hidden reasoning projected phase=%v or leaked private text", turns[0].Reply.Phase)
+	}
 	text := protocol.ConversationPart{Kind: "text", Data: "Partial reply"}
 	state.Snapshot.Drafts = []protocol.ConversationDraft{{ID: "partial", Turn: turn, Author: "assistant", Parts: []protocol.ConversationPart{text}}}
-	check("streaming", "turn_generating")
-	if !tester.HasText("Partial reply") {
-		t.Fatal("the current stream was hidden")
+	check("streaming", "")
+	if turns[0].Reply.Phase != conversation.Generating || !tester.HasText("Partial reply") {
+		t.Fatalf("the current stream was hidden or misprojected: phase=%v", turns[0].Reply.Phase)
 	}
 	state.Snapshot.Drafts[0].Parts = append(state.Snapshot.Drafts[0].Parts, protocol.ConversationPart{Kind: "thinking", Data: "private"})
 	check("reasoning after earlier output", idle)
+	if turns[0].Reply.Phase != conversation.Thinking {
+		t.Fatalf("reasoning after earlier output projected phase=%v, want Thinking", turns[0].Reply.Phase)
+	}
+	replyRect, hasReply := tester.Find("Partial reply")
+	thinkingRect, hasThinking := tester.Find(i18n.In("zh-CN", "turn_thinking"))
+	if !hasReply || !hasThinking || thinkingRect.Y < replyRect.Y+replyRect.H {
+		t.Fatalf("the active turn has no trailing thinking row below its last streamed text: reply=%v thinking=%v texts=%q", replyRect, thinkingRect, tester.Texts())
+	}
 	if tester.HasText("private") {
 		t.Fatal("private reasoning entered the transcript")
 	}
 	state.Snapshot.Drafts = nil
 	entry("partial", "assistant", text)
-	check("after committed text", idle)
+	check("after committed text", "")
 	part = transcriptTool("ask", "ask_user")
 	ask := part.Data.(protocol.ConversationPartToolCallPayload)
 	spec := &protocol.ConversationQuestionSpec{Prompt: "Which file?", Input: protocol.ConversationQuestionInput{Kind: "choice", Data: protocol.ConversationQuestionInputChoicePayload{Options: []string{"Main"}}}}
@@ -302,9 +337,13 @@ func TestTranscriptParentIdlePhaseTransitions(t *testing.T) {
 	entry("question", "assistant", part)
 	page.Questions = []protocol.ConversationQuestion{{ID: protocol.QuestionID{1}, Session: id, Turn: turn, Entry: "question", State: protocol.ConversationQuestionState{Kind: "pending"}}}
 	check("question", "")
+	for _, status := range []string{"cancelled", "declined"} {
+		page.Questions[0].State = protocol.ConversationQuestionState{Kind: status}
+		check(status+" question", "")
+	}
 	page.Questions[0].State = protocol.ConversationQuestionState{Kind: "answered", Data: protocol.ConversationQuestionAnswer{Kind: "choices", Data: protocol.ConversationQuestionAnswerChoicesPayload{Selected: []uint64{0}}}}
 	entry("answered", "tool", transcriptResult("ask", "ask_user"))
-	check("question answered", idle)
+	check("question answered", "")
 	page.Runs[0].Waiting = &protocol.ConversationRunWaiting{
 		Kind: "controller_login", Attempt: protocol.RequestID{1}, Provider: protocol.ProviderID{1},
 		Credential: protocol.CredentialRef{Node: state.Snapshot.Node, ID: protocol.CredentialID{1}},
@@ -314,7 +353,7 @@ func TestTranscriptParentIdlePhaseTransitions(t *testing.T) {
 	state.Connected = false
 	check("disconnected", "")
 	state.Connected = true
-	check("reconnected", idle)
+	check("reconnected", "")
 	for _, status := range []protocol.ConversationStatus{"stopping", "cancelled", "interrupted", "failed", "completed"} {
 		page.Runs[0].Status = status
 		check(string(status), "")

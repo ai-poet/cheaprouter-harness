@@ -149,7 +149,8 @@ func TestHistoricalCommandDisclosure(t *testing.T) {
 	click(title)
 	render()
 	render()
-	if got := requests(); !reflect.DeepEqual(got, []string{"read_tool_detail", "read_command"}) || !tester.HasText(stdout) || !tester.HasText(i18n.In("en", "background_exit", "code", 7)) {
+	// The compact disclosure body shows the command's retained output without repeating a background exit row.
+	if got := requests(); !reflect.DeepEqual(got, []string{"read_tool_detail", "read_command"}) || !tester.HasText(stdout) || tester.HasText(i18n.In("en", "background_exit", "code", 7)) {
 		t.Fatalf("opening did not render the real old result once: %v; %q", got, tester.Texts())
 	}
 	blocks := conversation.Compact(cv.Turns[0].Reply.Blocks)
