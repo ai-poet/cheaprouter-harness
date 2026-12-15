@@ -2,6 +2,7 @@ package settings
 
 import (
 	"runtime"
+	"strings"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -76,7 +77,28 @@ func (pr *pairing) installable() bool {
 // relayOptions are the connection servers: the public network, the named
 // relays, and a custom address.
 func relayOptions(c *ui.Context, relays []string) []string {
-	return append(append([]string{i18n.T(c, "pairing_relay_iroh")}, relays...), i18n.T(c, "pairing_relay_custom"))
+	options := []string{i18n.T(c, "pairing_relay_iroh")}
+	for _, label := range relays {
+		options = append(options, relayName(c, label))
+	}
+	return append(options, i18n.T(c, "pairing_relay_custom"))
+}
+
+func relayName(c *ui.Context, label string) string {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return i18n.T(c, "pairing_relay_selected")
+	}
+	// Presets can carry a hostname alongside a region or a latency.
+	for _, field := range strings.Fields(label) {
+		field = strings.Trim(field, "()")
+		if strings.Contains(field, "://") || strings.HasPrefix(field, "/") ||
+			strings.Contains(field, ":") && !strings.HasSuffix(field, ":") ||
+			strings.Contains(field, ".") && !strings.HasSuffix(field, ".") {
+			return i18n.T(c, "pairing_relay_selected")
+		}
+	}
+	return label
 }
 
 // connections is the hosts, with sharing and adding one, and the mobile
@@ -470,7 +492,7 @@ func shareCode(c *ui.Context, m *Model) {
 	if !pr.sharing {
 		return
 	}
-	p, t := theme.Of(c), c.Theme()
+	p := theme.Of(c)
 	title := i18n.T(c, "pairing_local_code")
 	kit.Dialog(c.Key("share"), &pr.sharing, func() {
 		ui.Column(c.Key("head")).Gap(4).Children(func() {
@@ -481,19 +503,16 @@ func shareCode(c *ui.Context, m *Model) {
 			connectionRelayFields(c, pr, m.Relays, m.ConnectionRelays, false, true)
 			codePanel(c, func() {
 				ready := m.Live && len(m.Share.Code) == 6
-				// The cells of a large InputOTP, so the code reads as the one
-				// typed on the other device.
-				ui.Row(c.Key("digits")).AlignSelf(ui.Stretch).Gap(8).Children(func() {
-					for i := range 6 {
-						digit, color := "–", p.MutedForeground
-						if ready {
-							digit, color = m.Share.Code[i:i+1], p.Foreground
-						}
-						ui.Row(c.Key(i)).Grow(1).Basis(0).MinWidth(48).Height(56).AlignItems(ui.Center).Justify(ui.Center).Radius(p.RadiusLg).
-							Background(t.Surface).Border(1, p.Input).Children(func() {
-							ui.Text(c, digit).FontSize(24).FontWeight(600).FontFeatures("tnum").TextColor(color)
-						})
-					}
+				code := ""
+				if ready {
+					code = m.Share.Code
+				}
+				ui.ButtonBase(c.Key("copy")).Label(i18n.T(c, "menu_copy")).Disabled(!ready).AlignSelf(ui.Stretch).Padding(0).
+					OnClick(func() {
+						c.WriteClipboard(code)
+						kit.Copied(c)
+					}).Children(func() {
+					kit.DisplayOTP(c, "digits", code)
 				})
 				status := func(key string) { ui.Text(c, i18n.T(c, key)).FontSize(13).TextColor(p.MutedForeground) }
 				switch {
@@ -558,6 +577,8 @@ func connectionRelayFields(c *ui.Context, pr *pairing, relays []string, choices 
 		label := choice.Label
 		if choice.LabelKey != "" {
 			label = i18n.T(c, choice.LabelKey)
+		} else {
+			label = relayName(c, label)
 		}
 		timing := i18n.T(c, "composer_metric_unknown")
 		if choice.Pending {

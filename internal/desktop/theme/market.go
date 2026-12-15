@@ -234,13 +234,23 @@ func (market *Market) List(ctx context.Context, force bool) (CatalogListing, err
 	return listing, nil
 }
 
+func (market *Market) cacheFileName() string {
+	catalogURL := strings.TrimSpace(market.CatalogURL)
+	if catalogURL == "" || catalogURL == ThemeCatalogURL {
+		return "catalog.json"
+	}
+	sum := sha256.Sum256([]byte(catalogURL))
+	return "catalog-" + hex.EncodeToString(sum[:8]) + ".json"
+}
+
 func (market *Market) restore() (CatalogListing, error) {
 	root, err := os.OpenRoot(market.Profile.Root)
 	if err != nil {
 		return CatalogListing{}, err
 	}
 	defer root.Close()
-	for _, name := range []string{".market", ".market/catalog.json"} {
+	cachePath := ".market/" + market.cacheFileName()
+	for _, name := range []string{".market", cachePath} {
 		info, err := root.Lstat(name)
 		if err != nil {
 			return CatalogListing{}, err
@@ -249,7 +259,7 @@ func (market *Market) restore() (CatalogListing, error) {
 			return CatalogListing{}, errors.New("theme catalog cache cannot use symbolic links")
 		}
 	}
-	file, err := root.Open(".market/catalog.json")
+	file, err := root.Open(cachePath)
 	if err != nil {
 		return CatalogListing{}, err
 	}
@@ -297,7 +307,7 @@ func (market *Market) save(listing CatalogListing) error {
 	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(directory, "catalog.json"))
+	return os.Rename(file.Name(), filepath.Join(directory, market.cacheFileName()))
 }
 
 func (listing CatalogListing) Selection(id string) *ThemeSelection {
@@ -322,7 +332,7 @@ func (market *Market) Download(ctx context.Context, selection ThemeSelection) (S
 	if !validCommit(selection.Commit) || selection.Entry.validate() != nil {
 		return Snapshot{}, errors.New("theme selection is invalid")
 	}
-	resource := func(name string, limit int) ([]byte, error) {
+	resource := func(reqCtx context.Context, name string, limit int) ([]byte, error) {
 		var descriptor *CatalogResource
 		for index := range selection.Entry.Resources {
 			if selection.Entry.Resources[index].Path == name {
@@ -331,8 +341,12 @@ func (market *Market) Download(ctx context.Context, selection ThemeSelection) (S
 				break
 			}
 		}
-		endpoint := strings.TrimRight(market.RawURL, "/") + "/" + selection.Commit + "/" + url.PathEscape(selection.Entry.Path) + "/" + name
-		body, err := market.body(ctx, endpoint, limit)
+		rawBase := strings.TrimRight(strings.TrimSpace(market.RawURL), "/")
+		if rawBase == "" {
+			return nil, errors.New("theme source raw URL is not configured")
+		}
+		endpoint := rawBase + "/" + selection.Commit + "/" + url.PathEscape(selection.Entry.Path) + "/" + name
+		body, err := market.body(reqCtx, endpoint, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -344,7 +358,7 @@ func (market *Market) Download(ctx context.Context, selection ThemeSelection) (S
 		}
 		return body, nil
 	}
-	manifest, err := resource("theme.json", themeManifestLimit)
+	manifest, err := resource(ctx, "theme.json", themeManifestLimit)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -358,24 +372,77 @@ func (market *Market) Download(ctx context.Context, selection ThemeSelection) (S
 			return Snapshot{}, errors.New("theme catalog contains an undeclared resource")
 		}
 	}
-	files, total := map[string][]byte{"theme.json": manifest}, len(manifest)
+	assets := make([]string, 0, len(names))
 	for _, name := range names {
-		if name == "theme.json" {
-			continue
+		if name != "theme.json" {
+			assets = append(assets, name)
 		}
-		body, err := resource(name, min(themeFileLimit, themePackageLimit-total))
-		if err != nil {
-			return Snapshot{}, err
+	}
+	bodies := make([][]byte, len(assets))
+	if len(assets) > 0 {
+		dlCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		var errOnce sync.Once
+		var firstErr error
+		setErr := func(e error) {
+			errOnce.Do(func() {
+				firstErr = e
+				cancel()
+			})
 		}
-		total += len(body)
-		files[name] = body
+		for i, name := range assets {
+			aborted := false
+			select {
+			case sem <- struct{}{}:
+			case <-dlCtx.Done():
+				setErr(dlCtx.Err())
+				aborted = true
+			}
+			if aborted {
+				break
+			}
+			if dlCtx.Err() != nil {
+				setErr(dlCtx.Err())
+				<-sem
+				break
+			}
+			wg.Add(1)
+			go func(idx int, assetName string) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				body, dlErr := resource(dlCtx, assetName, themeFileLimit)
+				if dlErr != nil {
+					setErr(dlErr)
+					return
+				}
+				bodies[idx] = body
+			}(i, name)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return Snapshot{}, firstErr
+		}
+	}
+	files, total := map[string][]byte{"theme.json": manifest}, len(manifest)
+	for i, name := range assets {
+		total += len(bodies[i])
+		if total > themePackageLimit {
+			return Snapshot{}, errors.New("theme resource exceeds its byte limit")
+		}
+		files[name] = bodies[i]
 	}
 	snapshot, err := snapshotFiles(files)
 	if err != nil || snapshot.Digest != selection.Entry.Digest {
 		return Snapshot{}, errors.New("theme package integrity does not match its selection")
 	}
+	repository := "https://github.com/sailry/sailry-themes"
+	if catalogURL := strings.TrimSpace(market.CatalogURL); catalogURL != "" && catalogURL != ThemeCatalogURL {
+		repository = catalogURL
+	}
 	source, _ := json.Marshal(map[string]any{
-		"version": 1, "repository": "https://github.com/sailry/sailry-themes",
+		"version": 1, "repository": repository,
 		"commit": selection.Commit, "package_version": selection.Entry.Version, "digest": selection.Entry.Digest,
 	})
 	snapshot.Files[themeSourceFile] = source
