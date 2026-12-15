@@ -219,20 +219,20 @@ func readAgentUsage(ctx context.Context, db *sql.Conn, node protocol.NodeID, que
 			continue
 		}
 		if tokens != nil {
-			if e = addUsageMetrics(&report.Totals, *tokens, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&report.Totals, *tokens, usage.CacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
-			if e = addUsageMetrics(&scope.group.Metrics, *tokens, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&scope.group.Metrics, *tokens, usage.CacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
 			day := int((usageFloor(ms, 86400000, offset) - report.Days[0].StartMs) / 86400000)
-			if e = addUsageMetrics(&report.Days[day].Metrics, *tokens, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&report.Days[day].Metrics, *tokens, usage.CacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
 			addUsageModel(&report.Days[day], request.Model, *tokens)
 			if ms >= recentStart {
 				bucket := int((usageFloor(ms, 1800000, offset) - report.Recent[0].StartMs) / 1800000)
-				if e = addUsageMetrics(&report.Recent[bucket].Metrics, *tokens, cost, elapsed); e != nil {
+				if e = addUsageMetrics(&report.Recent[bucket].Metrics, *tokens, usage.CacheRead, cost, elapsed); e != nil {
 					return report, e
 				}
 				addUsageModel(&report.Recent[bucket], request.Model, *tokens)
@@ -382,14 +382,17 @@ func addUsageModel(point *protocol.UsagePoint, model string, value protocol.Conv
 	v.Reasoning += value.Reasoning
 	point.Models[model] = v
 }
-func addUsageMetrics(target *protocol.UsageMetrics, tokens protocol.ConversationUsage, cost *protocol.UsageCost, elapsed *uint64) error {
+func addUsageMetrics(target *protocol.UsageMetrics, tokens protocol.ConversationUsage, cacheRead *uint64, cost *protocol.UsageCost, elapsed *uint64) error {
 	target.Responses++
 	if target.Tokens == nil {
 		target.Tokens = &protocol.ConversationUsage{}
 	}
 	target.Tokens.Input += tokens.Input
 	target.Tokens.Output += tokens.Output
-	target.Tokens.CachedInput += tokens.CachedInput
+	if cacheRead != nil && *cacheRead <= tokens.Input {
+		target.CacheReadResponses++
+		target.Tokens.CachedInput += *cacheRead
+	}
 	target.Tokens.Reasoning += tokens.Reasoning
 	if elapsed != nil {
 		if target.Generation == nil {

@@ -308,7 +308,7 @@ func TestAgentStatistics(t *testing.T) {
 
 func TestAgentStatisticsCacheCoverage(t *testing.T) {
 	t.Parallel()
-	storage, _, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	storage, node, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)
 	ctx := t.Context()
 	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
 		appendUsage := func(usage canonical.Usage) error {
@@ -341,6 +341,30 @@ func TestAgentStatisticsCacheCoverage(t *testing.T) {
 		}
 		if stats.Responses != 2 || stats.Usage == nil || stats.Usage.Input != 150 || stats.Observations.CacheRead != nil {
 			return fmt.Errorf("appended response without cache usage: statistics=%+v", stats)
+		}
+		if err := appendUsage(canonical.Usage{Input: ptr(uint64(12)), Output: ptr(uint64(3)), CacheRead: ptr(uint64(13))}); err != nil {
+			return err
+		}
+		stats, err = ReadAgentStatistics(ctx, db, session.ID)
+		if err != nil {
+			return err
+		}
+		metrics, _, err := agentStatisticsMetrics(ctx, db, session.ID)
+		if err != nil {
+			return err
+		}
+		if stats.Usage.Input != 162 || stats.Usage.CachedInput != 60 || metrics.CacheReadResponses != 1 {
+			return fmt.Errorf("invalid cache read affected usage coverage: %+v", metrics)
+		}
+		query := protocol.DefaultUsageQuery()
+		query.StartMs, query.EndMs, query.Dimension = now.Add(-time.Hour).UnixMilli(), now.Add(time.Hour).UnixMilli(), protocol.UsageDimensionModel
+		output, err := ReadAgentCommand(ctx, db, node, protocol.Command{Kind: "read_usage", Data: &query})
+		if err != nil {
+			return err
+		}
+		report := output.Data.(protocol.UsageReport)
+		if report.Totals.Tokens == nil || report.Totals.Tokens.Input != 162 || report.Totals.Tokens.CachedInput != 60 || report.Totals.CacheReadResponses != 1 {
+			return fmt.Errorf("usage report totals after invalid cache read: %+v", report.Totals)
 		}
 		return nil
 	}); err != nil {
