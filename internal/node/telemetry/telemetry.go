@@ -60,6 +60,8 @@ type Control struct {
 	cancelMetrics  context.CancelFunc
 	metricsEpoch   uint64
 
+	errorsSince time.Time
+	bursts      map[string]limit // one counter per allowlisted cause
 	breadcrumbs []breadcrumb
 	limits      map[string]*limit
 	reports     sync.WaitGroup
@@ -135,7 +137,10 @@ func (c *Control) advanceErrorsLocked() {
 	if c.ready {
 		c.errorScope, c.cancelErrors = context.WithCancel(c.identityScope)
 	}
+	c.errorsSince = time.Now().UTC().Truncate(time.Microsecond)
 	c.breadcrumbs = nil
+	clear(c.bursts)
+	clear(c.limits)
 }
 
 // Configure takes the saved settings. The first one counts the launch when

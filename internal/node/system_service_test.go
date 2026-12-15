@@ -898,10 +898,14 @@ func TestIncidentDiagnosticsPayloadIsRejected(t *testing.T) {
 	t.Parallel()
 	server := newSentryFixture(t)
 	node := systemNodeFixture(t, Options{Telemetry: telemetry.Options{Lookup: environment(map[string]string{"SAILRY_SENTRY_DSN": server.dsn()})}})
+	invalid := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{Kind: "send_diagnostics", Data: protocol.CommandProbeNetworkPayload{}}))
+	if invalid.Fault == nil || invalid.Fault.Code != protocol.ErrorCodeInvalidRequest {
+		t.Fatalf("invalid diagnostics payload fault = %#v", invalid.Fault)
+	}
 	const ref = "e11525db-c4b2-45ff-9b82-ff23c41f1b15"
-	response := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{Kind: "send_diagnostics", Data: protocol.IncidentDiagnostics{ReportRef: ref}}))
-	if response.Fault == nil || response.Fault.Code != protocol.ErrorCodeInvalidRequest {
-		t.Fatalf("incident diagnostics fault = %#v", response.Fault)
+	missing := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{Kind: "send_diagnostics", Data: protocol.IncidentDiagnostics{ReportRef: ref}}))
+	if missing.Fault == nil || missing.Fault.Code != protocol.ErrorCodeUnavailable {
+		t.Fatalf("missing incident diagnostics fault = %#v", missing.Fault)
 	}
 	if server.count() != 0 {
 		t.Fatalf("rejected incident request sent %d reports", server.count())

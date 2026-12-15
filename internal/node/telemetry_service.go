@@ -89,12 +89,6 @@ func (node *Node) dispatchDiagnostics(ctx context.Context, request protocol.Requ
 	if request.Plugin != nil {
 		return link.Admission{}, &protocol.Fault{Code: protocol.ErrorCodePermissionDenied, Message: "telemetry settings require a controller"}
 	}
-	// A selected incident must never fall back to the generic log tail. The
-	// single-incident report is not wired in this build, so reject its payload
-	// explicitly instead of ignoring the selection.
-	if request.Command.Data != nil {
-		return link.Admission{}, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "incident diagnostics are not supported"}
-	}
 	if err := node.begin(); err != nil {
 		return link.Admission{}, err
 	}
@@ -105,7 +99,15 @@ func (node *Node) dispatchDiagnostics(ctx context.Context, request protocol.Requ
 		operation, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(node.ctx, cancel)()
-		completion <- response(protocol.Output{Kind: "diagnostics_sent"}, node.telemetry.Diagnostics(operation))
+		var err error
+		if request.Command.Data == nil {
+			err = node.telemetry.Diagnostics(operation)
+		} else if selected, ok := protocol.DataAs[protocol.IncidentDiagnostics](request.Command.Data); ok {
+			err = node.telemetry.IncidentDiagnostics(operation, selected.ReportRef)
+		} else {
+			err = &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "invalid diagnostic selection"}
+		}
+		completion <- response(protocol.Output{Kind: "diagnostics_sent"}, err)
 	}()
 	return link.Admission{Receipt: protocol.Receipt{ID: request.ID}, Completion: completion}, nil
 }

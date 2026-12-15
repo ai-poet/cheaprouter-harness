@@ -209,6 +209,36 @@ func Remote(values Fields) Fields {
 	if ref, _ := values["report_ref"].(string); safe["phase"] == Failed && ValidReportRef(ref) {
 		safe["report_ref"] = ref
 	}
+	if safe["phase"] == Failed && safe["area"] == "command" && safe["code"] != string(protocol.ErrorCodeCancelled) {
+		stage, _ := values["stage"].(string)
+		if safe["operation"] == "plugin_command" {
+			// Only fixed service categories leave the process, never a plugin
+			// name, handler, action string or arbitrary source kind.
+			switch values["source_kind"] {
+			case "request_plugin_http", "request_provider_http":
+				safe["stage"] = "plugin_http"
+			case "read_plugin_view", "read_plugin_settings", "read_plugin_mcp", "read_plugin_connection":
+				safe["stage"] = "plugin_resources"
+			case "generate_plugin_text", "resolve_plugin_model":
+				safe["stage"] = "plugin_model"
+			case "read_plugin_secret", "list_plugin_keys", "search_plugin_values":
+				safe["stage"] = "plugin_storage"
+			}
+			// A retry has only the normalized category.
+			switch stage {
+			case "plugin_http", "plugin_resources", "plugin_model", "plugin_storage":
+				safe["stage"] = stage
+			}
+		}
+		switch stage {
+		case "authorization", "receipt_lookup", "receipt_admit", "transaction", "record_events", "receipt_complete", "command_execute":
+			safe["stage"] = stage
+		case "session_roles", "session_config", "session_create", "session_association", "session_attachments", "session_queue", "session_read", "session_rename", "session_prepare":
+			if safe["operation"] == "start_session" || safe["operation"] == "start_project_task" {
+				safe["stage"] = stage
+			}
+		}
+	}
 	if name, _ := values["package"].(string); name != "" {
 		safe["package"] = "third_party"
 	}

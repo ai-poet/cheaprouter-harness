@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"lukechampine.com/blake3"
 )
@@ -73,7 +74,7 @@ func Admit(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request pr
 		return previous, err
 	}
 	_, err = db.ExecContext(ctx, "INSERT INTO requests(caller,id,body,status,at,scope) VALUES(?1,?2,?3,'admitted',?4,?5)", caller[:], request.ID.String(), Body(request.Command, encoded), time.Now().Unix(), scopeBody(ctx, request))
-	return nil, err
+	return nil, logging.WrapStack(err)
 }
 
 // Existing answers a retained request from its receipt, or rejects a missing
@@ -100,7 +101,7 @@ func Existing(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request
 		return &link.Response{Fault: &protocol.Fault{Code: protocol.ErrorCodeOutcomeUnknown, Message: "request is still running; inspect it using the same request identifier"}}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return nil, logging.WrapStack(err)
 	}
 	missing, err := classifyMissing(ctx, db, request.ID)
 	if err != nil {
@@ -160,7 +161,7 @@ func record(ctx context.Context, db *sql.Conn, caller protocol.NodeID, id protoc
 	}
 	changed, err := db.ExecContext(ctx, "UPDATE requests SET status='completed',result=?3 WHERE caller=?1 AND id=?2 AND "+state, caller[:], id.String(), string(body))
 	if err != nil {
-		return err
+		return logging.WrapStack(err)
 	}
 	count, err := changed.RowsAffected()
 	if err == nil && count != 1 {

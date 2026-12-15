@@ -51,8 +51,15 @@ func checkModelRequestReport(t *testing.T, body []byte, level sentry.Level, fiel
 	if len(lines) < 3 || json.Unmarshal(lines[2], &event) != nil {
 		t.Fatal("invalid Sentry envelope")
 	}
-	if event.Message != "agent.model_request:unavailable" || event.Level != level {
-		t.Errorf("model request report message/level = %q/%s, want agent.model_request:unavailable/%s", event.Message, event.Level, level)
+	message := "agent.model_request:unavailable:" + fields["reason_code"].(string)
+	if class, ok := fields["upstream_error_class"].(string); ok {
+		message += ":" + class
+	}
+	if level == sentry.LevelWarning {
+		message += ":recovered"
+	}
+	if event.Message != message || event.Level != level || event.Tags["sailry.retry_outcome"] != fields["retry_outcome"] {
+		t.Errorf("model report = %q/%s %v, want %q/%s", event.Message, event.Level, event.Tags, message, level)
 	}
 	if event.Tags["sailry.reason_code"] != fields["reason_code"] {
 		t.Errorf("model request reason tag = %q, want %q", event.Tags["sailry.reason_code"], fields["reason_code"])
@@ -74,9 +81,9 @@ func TestModelRequestReportConsent(t *testing.T) {
 		envKey, envValue       string
 		wantUsage, wantReports int
 	}{
-		{name: "error consent only", errors: true, wantReports: 2},
+		{name: "error consent only", errors: true, wantReports: 1},
 		{name: "usage consent only", metrics: true, wantUsage: 2},
-		{name: "both on", errors: true, metrics: true, wantUsage: 2, wantReports: 2},
+		{name: "both on", errors: true, metrics: true, wantUsage: 2, wantReports: 1},
 		{name: "both off"},
 		{name: "do not track", errors: true, metrics: true, envKey: "DO_NOT_TRACK", envValue: "1"},
 		{name: "telemetry off", errors: true, metrics: true, envKey: "SAILRY_TELEMETRY", envValue: "off"},
@@ -194,5 +201,49 @@ func TestModelRequestStructuredEnumsAndCompactionBreadcrumb(t *testing.T) {
 	}
 	if _, ok := second.Tags["sailry.upstream_error_class"]; ok {
 		t.Fatalf("planted upstream_error_class leaked into tags: %v", second.Tags)
+	}
+}
+
+func TestRecoveredRequestBurstsAndFinalFailures(t *testing.T) {
+	c, remote := control(true, false)
+	defer c.Close()
+	fields := modelRequestFields("recovered", "model_network", 2, 502)
+	for range burstCount - 1 {
+		c.Record(slog.LevelWarn, fields)
+	}
+	c.Record(slog.LevelWarn, modelRequestFields("recovered", "model_rate_limited", 2, 429))
+	c.Record(slog.LevelError, modelRequestFields("failed", "model_not_configured", 1, 0))
+	c.Record(slog.LevelError, logging.Fields{"code": "cancelled", "phase": logging.Failed})
+	c.reports.Wait()
+	if _, reports := remote.sent(); len(reports) != 0 {
+		t.Fatal("mixed recoveries, cancellation or missing setup emitted an error")
+	}
+	id := uuid.New()
+	c.Configure(protocol.TelemetrySettings{InstallationID: id, Errors: true})
+	for range burstCount - 1 {
+		c.Record(slog.LevelWarn, fields)
+	}
+	c.reports.Wait()
+	if _, reports := remote.sent(); len(reports) != 0 {
+		t.Fatal("burst state survived identity reset")
+	}
+	for range burstCount + 1 {
+		c.Record(slog.LevelWarn, fields)
+	}
+	c.reports.Wait()
+	c.Record(slog.LevelError, modelRequestFields("failed", "model_network", 3, 502))
+	c.reports.Wait()
+	_, reports := remote.sent()
+	if len(reports) != 2 {
+		t.Fatalf("expected one burst and one failure, got %d", len(reports))
+	}
+	fields["count"] = uint64(burstCount)
+	warning := checkModelRequestReport(t, reports[0], sentry.LevelWarning, fields)
+	if len(warning.Breadcrumbs) != 1 {
+		t.Fatal("identical warnings displaced other breadcrumbs")
+	}
+	failure := checkModelRequestReport(t, reports[1], sentry.LevelError, modelRequestFields("failed", "model_network", 3, 502))
+	if warning.Fingerprint[0] == failure.Fingerprint[0] {
+		t.Fatal("burst and failure merged")
 	}
 }
