@@ -172,6 +172,14 @@ func toolHasDetails(call ToolCall) bool {
 	return (call.Approval == nil || call.Approval.State != "denied") && call.Summary != nil && call.Summary.HasDetails
 }
 
+// IsInternalToolFailure reserves the failed state for confirmed runtime faults.
+// External dependencies, rejected requests and unclassified legacy results
+// keep their diagnostic detail without implying the tool itself broke.
+func IsInternalToolFailure(failure *protocol.ToolFailure) bool {
+	return failure != nil && failure.Origin == protocol.ToolFailureOriginRuntime &&
+		failure.Code != nil && *failure.Code == protocol.ErrorCodeInternal
+}
+
 // HistoricalCommandDetail selects a result outside the activity window. The
 // revision identifies the result to inspect, not permission to read a process.
 func HistoricalCommandDetail(page protocol.ConversationPage, ref protocol.ToolDetailReference, name string, summary *protocol.ToolDetailSummary) *HistoricalCommandReference {
@@ -263,7 +271,7 @@ func toolRow(call ToolCall) map[string]any {
 	}
 	denied := call.Approval != nil && call.Approval.State == "denied"
 	pending := call.Approval != nil && call.Approval.State == "pending"
-	failed, warning := failure != nil && failure.Origin == "runtime", failure != nil && failure.Origin == "tool"
+	failed := IsInternalToolFailure(failure)
 	if denied {
 		state = "denied"
 	} else if code != nil && *code == "cancelled" {
@@ -272,8 +280,6 @@ func toolRow(call ToolCall) map[string]any {
 		state = "interrupted"
 	} else if failed {
 		state = "failed"
-	} else if warning {
-		state = nil
 	} else if pending {
 		state = "pending"
 	} else if call.State == "not_executed" || call.State == "interrupted" {
@@ -283,12 +289,12 @@ func toolRow(call ToolCall) map[string]any {
 	if running {
 		state = nil
 	}
-	if (failed || warning) && !denied && summary != nil && summary.Error != nil && strings.TrimSpace(*summary.Error) != "" {
+	if failed && !denied && summary != nil && summary.Error != nil && strings.TrimSpace(*summary.Error) != "" {
 		detail = &protocol.ToolDetailText{Text: *summary.Error}
 	}
 	return map[string]any{
 		"label": label, "icon": icon, "detail": detail, "state": state, "failed": !denied && failed,
-		"warning": !failed && (warning || state == "denied" || state == "interrupted" || state == "not_executed"),
+		"warning": state == "denied" || state == "interrupted" || state == "not_executed",
 		"pending": pending, "running": running, "has_details": toolHasDetails(call),
 	}
 }
