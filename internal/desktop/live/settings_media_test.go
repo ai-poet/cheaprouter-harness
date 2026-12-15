@@ -171,8 +171,20 @@ func TestMediaSettings(t *testing.T) {
 	await("the media rows", func() bool { return m.Media.Revision == 3 && len(m.MediaOptions) == 4 })
 
 	t.Run("rows list the models tagged for their purpose", func(t *testing.T) {
+		wantOptions := []viewmodel.MediaOption{
+			{Key: key("see"), Label: "Fixture · see", Kinds: []string{"vision"}},
+			{Key: key("draw"), Label: "Fixture · draw", Kinds: []string{"image"}},
+			{Key: key("hosted"), Label: "Fixture · hosted", Kinds: []string{"vision"}},
+			{Key: key("gone"), Label: "Fixture · gone"},
+		}
+		if !slices.EqualFunc(m.MediaOptions, wantOptions, func(a, b viewmodel.MediaOption) bool {
+			return a.Key == b.Key && a.Label == b.Label && slices.Equal(a.Kinds, b.Kinds)
+		}) {
+			t.Errorf("projected candidates = %+v, want %+v", m.MediaOptions, wantOptions)
+		}
 		for row, want := range map[string][]string{
-			"Vision": {follow, "see", "hosted"},
+			// Unified ModelSelect sorts undated options within a provider/brand alphabetically by name.
+			"Vision": {follow, "hosted", "see"},
 			"Image":  {follow, "draw"},
 			"Video":  {follow},
 			// The saved model the Node no longer offers stays in the row's

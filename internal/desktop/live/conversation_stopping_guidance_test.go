@@ -21,7 +21,7 @@ func TestSendQueuedAfterStopChecksOriginalRequest(t *testing.T) {
 	run := protocol.ConversationRun{Session: session, Turn: recipient, Kind: protocol.ConversationRunKindTask, Status: protocol.ConversationStatusRunning, Sequence: 1, Revision: 1}
 	snapshot.Page.Runs = []protocol.ConversationRun{run}
 	first := protocol.ConversationPending{Turn: other, Kind: protocol.ConversationRunKindTask, Revision: 1, ConfigRevision: 1, Ready: true, Preview: "First queued input"}
-	chosen := protocol.ConversationPending{Turn: queued, Request: &original, Kind: protocol.ConversationRunKindTask, Revision: 7, ConfigRevision: 1, Ready: true, Guidance: &recipient, Preview: "Chosen queued input"}
+	chosen := protocol.ConversationPending{Turn: queued, Request: &original, Kind: protocol.ConversationRunKindTask, Revision: 7, ConfigRevision: 1, Ready: true, Preview: "Chosen queued input"}
 	snapshot.Page.Queue = protocol.ConversationQueue{Revision: 1, Items: []protocol.ConversationPending{first, chosen}}
 	r, cv, transport, frame := watchCallbackTranscript(t, snapshot)
 	paused := snapshot.Page.Queue
@@ -124,13 +124,12 @@ func TestSendQueuedAfterStopChecksOriginalRequest(t *testing.T) {
 	pressChosen()
 	assertOriginal(1)
 
-	// The old turn ends and releases guidance before the reply is recovered.
+	// The old turn is cancelled and the paused queue advances before the reply is recovered.
 	frame("queue", paused)
 	run.Status = protocol.ConversationStatusCancelled
 	frame("run", run)
 	released := chosen
 	released.Revision++
-	released.Guidance = nil
 	frame("queue", protocol.ConversationQueue{Revision: resumed.Revision + 1, Items: []protocol.ConversationPending{released, first}})
 	tester.Frame()
 	pressChosen()

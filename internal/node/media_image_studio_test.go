@@ -276,6 +276,10 @@ func TestGenerateImageStudioEndToEndAndEdits(t *testing.T) {
 		sawEditFiles   [][]byte
 		sawEditPrompt  string
 		sawCustomEdits int
+		contentAuth    string
+		contentAccept  string
+		contentHits    atomic.Int32
+		recordURLHit   atomic.Bool
 		asyncTaskPolls atomic.Int32
 		blockPoll      = make(chan struct{})
 		pollStarted    = make(chan struct{}, 1)
@@ -298,13 +302,18 @@ func TestGenerateImageStudioEndToEndAndEdits(t *testing.T) {
 				return
 			}
 			_, _ = fmt.Fprintf(w, `{"status":"completed","result":{"data":[{"b64_json":%q,"revised_prompt":"two sunset images"},{"url":"/files/sunset.png"}]}}`, b64)
-		case r.Method == http.MethodGet && r.URL.Path == "/files/sunset.png":
-			// The path resolved to the gateway's own origin, so the gateway key
-			// is expected; foreign origins never receive it.
-			if got := r.Header.Get("Authorization"); got != "Bearer sk-cheap-1" {
-				t.Errorf("same-origin output download auth = %q", got)
-			}
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/images/tasks/imgtask_multi/outputs/1/content":
+			contentHits.Add(1)
+			mu.Lock()
+			contentAuth = r.Header.Get("Authorization")
+			contentAccept = r.Header.Get("Accept")
+			mu.Unlock()
+			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(imgBytes)
+		case r.Method == http.MethodGet && r.URL.Path == "/files/sunset.png":
+			recordURLHit.Store(true)
+			t.Error("task output download fell back to record URL instead of gateway content endpoint")
+			http.NotFound(w, r)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/images/tasks/imgtask_cancel":
 			select {
 			case pollStarted <- struct{}{}:
@@ -531,10 +540,15 @@ func TestGenerateImageStudioEndToEndAndEdits(t *testing.T) {
 		t.Fatal("multi result JSON leaked base64 bytes")
 	}
 
-	// Verify CheapRouter edits received BOTH reference images (file + attachment).
+	// Verify CheapRouter content endpoint downloaded output 1 with route auth (output 0 was inline b64_json),
+	// never hit the record URL, and edits received BOTH reference images (file + attachment).
 	mu.Lock()
 	gotFiles, gotPrompt, gotCustom := len(sawEditFiles), sawEditPrompt, sawCustomEdits
+	gotAuth, gotAccept := contentAuth, contentAccept
 	mu.Unlock()
+	if contentHits.Load() != 1 || recordURLHit.Load() || gotAuth != "Bearer sk-cheap-1" || gotAccept != "image/*" {
+		t.Fatalf("task output content fetch: hits=%d recordURLHit=%v auth=%q accept=%q", contentHits.Load(), recordURLHit.Load(), gotAuth, gotAccept)
+	}
 	if gotFiles != 2 || gotPrompt != "combine both into a night scene" || gotCustom != 1 {
 		t.Fatalf("edits received cheapFiles=%d prompt=%q customFiles=%d", gotFiles, gotPrompt, gotCustom)
 	}

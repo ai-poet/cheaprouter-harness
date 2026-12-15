@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -31,6 +30,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/node"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // packageCount writes a count as the statistics package does (format.js
@@ -886,7 +886,7 @@ func TestDemoMode(t *testing.T) {
 		shows("of the first conversation", r.App.Composer(cv.ID).Model, count(occupied), "/ "+count(usage.Window),
 			"Until compaction "+count(usage.Window*4/5-occupied), "Output reserve "+count(usage.Window*4/25), "Details",
 			fmt.Sprintf("%d turns", usage.Turns), "$"+price(micros), "Input", packageCount(input), "Output", "Cache hit", "Subagents",
-			"Active time", "Wait", "Reply", "Tools", "Other", "Session average "+fmt.Sprintf("%.1f", usage.Speed)+" tok/s",
+			"Active time", "Wait", "Reply", "Tools", "Other", "TPS "+fmt.Sprintf("%.1f", usage.Speed)+" tok/s",
 			"Connection averages", "API response", "240.0 ms", "TTFT", "600.0 ms", "Request time")
 		shot("demo-context-panel")
 		// Its folds: what the context divides into, the tool calls by name

@@ -183,10 +183,7 @@ func TestCallbackTurnsRetainRepliesStopAndUserQueue(t *testing.T) {
 	if len(cv.Queue) != 1 || cv.Queue[0].ID != queued.String() || cv.Queue[0].Notice {
 		t.Fatalf("wrong queue during automatic follow-up: %+v", cv.Queue)
 	}
-	unfoldQueue(t, tester)
-	if !tester.HasText("Real queued message") {
-		t.Fatalf("queued user text was hidden: %q", tester.Texts())
-	}
+	singleQueued(t, tester, "Real queued message")
 	press("queue_send_now", "guide_queued_turn")
 
 	frame("queue", protocol.ConversationQueue{Revision: 4, Items: page.Queue.Items[1:]})
@@ -278,12 +275,14 @@ func TestCallbackActivityStaysAtOriginalRows(t *testing.T) {
 	}
 	show()
 	click(i18n.In("en", "turn_completed"))
+	// The two commands fold into one concise summary row; expanding it reveals each call's own row.
+	click(i18n.In("en", "tool_summary_command", "count", 2))
 	click(nextLabel)
 	click(commandLabel)
-	if !tester.HasText(commandInput) || !tester.HasText(commandReceipt) || !tester.HasText(i18n.In("en", "background_running")) || !tester.HasText("log.txt") {
+	if !tester.HasText(commandInput) || !tester.HasText(commandReceipt) || tester.HasText(i18n.In("en", "background_running")) || !tester.HasText("log.txt") {
 		t.Fatalf("the grouped command cannot be inspected: %q", tester.Texts())
 	}
-	click(i18n.In("en", "subagent_count", "completed", 0, "total", 2))
+	click(i18n.In("en", "subagent_count", "completed", 0, "total", 2) + ", " + i18n.In("en", "chat_running") + " 2")
 
 	task.State, task.Outcome, task.ExitCode = protocol.ConversationBackgroundStatePending, new(protocol.ConversationBackgroundOutcomeFailed), new(int32(7))
 	task.Summary, task.FinishedMs, task.Revision = new(stderr), new(int64(2000)), 2
@@ -296,36 +295,44 @@ func TestCallbackActivityStaysAtOriginalRows(t *testing.T) {
 	frame("child", second)
 	state := show()
 	exit := i18n.In("en", "background_exit", "code", 7)
-	pending := exit + " · " + i18n.In("en", "background_result_waiting")
-	if state.Snapshot.Page.Revision != snapshot.Page.Revision || !tester.HasText(pending) || !tester.HasText(stderr) || !tester.HasText(commandReceipt) || tester.HasText(i18n.In("en", "background_running")) {
+	waiting := i18n.In("en", "background_result_waiting")
+	if state.Snapshot.Page.Revision != snapshot.Page.Revision || tester.HasText(exit) || tester.HasText(waiting) || !tester.HasText(stderr) || !tester.HasText(commandReceipt) || tester.HasText(i18n.In("en", "background_running")) {
 		t.Fatalf("activity did not update the open command in place: %q", tester.Texts())
 	}
-	button, ok := tester.AccessByRole(ui.RoleButton, "First worker")
-	if !ok || button.Description != i18n.In("en", "turn_failed")+"\n"+reason || !tester.HasText(i18n.In("en", "subagent_count", "completed", 1, "total", 2)) {
+	pendingBlocks := conversation.Compact(cv.Turns[0].Reply.Blocks)
+	if len(pendingBlocks) == 0 || len(pendingBlocks[0].Calls) == 0 || pendingBlocks[0].Calls[0].Background == nil {
+		t.Fatalf("pending background task missing from projected call: %+v", pendingBlocks)
+	}
+	if bg := pendingBlocks[0].Calls[0].Background; bg.Running || !bg.Waiting || bg.Outcome != conversation.OutcomeFailed || bg.Exit == nil || *bg.Exit != 7 || bg.Preview != stderr {
+		t.Fatalf("pending background projection = %+v, want failed exit 7 waiting delivery", bg)
+	}
+	button, ok := tester.AccessByRole(ui.RoleButton, "First worker, "+i18n.In("en", "turn_failed"))
+	if !ok || button.Description != i18n.In("en", "turn_failed")+"\n"+reason || !tester.HasText(i18n.In("en", "subagent_count", "completed", 1, "total", 2)+", "+i18n.In("en", "turn_failed")+" 1") {
 		t.Fatalf("the open child group lost the failure and status update: %+v, %q", button, tester.Texts())
 	}
 	task.State, task.Revision = protocol.ConversationBackgroundStateConsumed, 3
 	frame("background", task)
 	state = show()
-	if !tester.HasText(exit) || tester.HasText(pending) || !tester.HasText(stderr) {
+	if tester.HasText(exit) || tester.HasText(waiting) || !tester.HasText(stderr) {
 		t.Fatalf("delivery did not preserve the command's terminal details: %q", tester.Texts())
 	}
-	for _, want := range []string{exit, stderr} {
-		count := 0
-		for _, text := range tester.Texts() {
-			if text == want {
-				count++
-			}
+	count := 0
+	for _, text := range tester.Texts() {
+		if text == stderr {
+			count++
 		}
-		if count != 1 {
-			t.Fatalf("%q appeared %d times: %q", want, count, tester.Texts())
-		}
+	}
+	if count != 1 {
+		t.Fatalf("%q appeared %d times: %q", stderr, count, tester.Texts())
 	}
 	blocks := conversation.Compact(cv.Turns[0].Reply.Blocks)
 	if len(blocks) != 3 || blocks[0].Kind != conversation.ToolsBlock || len(blocks[0].Calls) != 2 ||
 		blocks[0].Calls[0].ID != "commands/0" || blocks[0].Calls[0].Background == nil || blocks[0].Calls[1].Background != nil ||
 		blocks[1].Kind != conversation.ChildrenBlock || len(blocks[1].Children) != 2 || blocks[1].Children[0].Turn != first.Run.Turn.String() || blocks[1].Children[0].Error != reason || blocks[2].Text != "The work was launched" {
 		t.Fatalf("activity added or moved a transcript row: %+v", blocks)
+	}
+	if bg := blocks[0].Calls[0].Background; bg.Running || bg.Waiting || bg.Outcome != conversation.OutcomeFailed || bg.Exit == nil || *bg.Exit != 7 || bg.Preview != stderr {
+		t.Fatalf("consumed background projection = %+v, want failed exit 7 delivered", bg)
 	}
 	encoded, err := json.Marshal(state.Snapshot)
 	if err != nil {
