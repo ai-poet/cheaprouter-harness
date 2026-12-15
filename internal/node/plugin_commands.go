@@ -177,7 +177,11 @@ func (node *Node) preparePluginCommand(ctx context.Context, caller protocol.Node
 		prepared.mcpTargets, err = node.pluginMCPTargets(ctx, input.Package)
 		return prepared, err
 	case *protocol.CommandInstallBundledPluginPayload:
-		info, err = manager.InstallBundled(ctx, input.Name)
+		if slices.Contains(plugins.RetiredBundled(), input.Name) {
+			err = connectionFault(protocol.ErrorCodeNotFound, "the bundled package has been retired")
+		} else {
+			info, err = manager.InstallBundled(ctx, input.Name)
+		}
 	case *protocol.CommandInstallCatalogPluginPayload:
 		info, err = node.prepareCatalogPlugin(ctx, *input)
 		if err == nil && len(info.Mcp) != 0 {

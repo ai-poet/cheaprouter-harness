@@ -273,7 +273,7 @@ func TestBundledPackageContracts(t *testing.T) {
 			}
 		}
 	})
-	if len(BundledDefaults()) != 24 {
+	if len(BundledDefaults()) != 23 {
 		t.Fatal("initial distribution changed")
 	}
 	for _, selection := range BundledDefaults() {

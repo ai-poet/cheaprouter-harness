@@ -2,13 +2,18 @@ package node
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"lukechampine.com/blake3"
 )
 
 func TestWorktreeCleanupCooldown(t *testing.T) {
@@ -116,4 +121,105 @@ func TestRemovedSessionWorkspace(t *testing.T) {
 			t.Fatalf("the start sweep removed a remaining session's workspace: %v", err)
 		}
 	}
+}
+
+func TestWorkspaceSessionCleanupRechecksSessionReferencesAfterTakingPathLock(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git executable is required")
+	}
+	node, err := startFixtureNode(context.Background(), filepath.Join(t.TempDir(), "profile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = node.Stop(context.Background()) })
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %s: %v\n%s", args[0], err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Initial commit")
+	commit := runGit("rev-parse", "HEAD")
+
+	project := commandFixture(t, node, protocol.Command{Kind: "create_project", Data: protocol.ProjectsDraft{
+		Name: "Sweep fixture", Path: root, Source: protocol.ProjectsSource{Kind: "local"}, Appearance: protocol.DefaultProjectsAppearance(),
+	}}).Data.(protocol.Project)
+	var main protocol.WorktreeID
+	for _, tree := range snapshotFixture(t, node).Worktrees {
+		if tree.Project != nil && *tree.Project == project.ID && tree.Path == root {
+			main = tree.ID
+			break
+		}
+	}
+	index, err := os.ReadFile(filepath.Join(root, ".git", "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unused := commandFixture(t, node, protocol.Command{Kind: "create_managed_worktree", Data: protocol.CommandCreateManagedWorktreePayload{
+		Project: project.ID, Source: main, Branch: "sweep-race", ExpectedHead: commit, ExpectedIndex: fmt.Sprintf("%x", blake3.Sum256(index)),
+	}}).Data.(protocol.Worktree)
+
+	release := sync.OnceFunc(node.locks.roots(unused.Path))
+	defer release()
+	key := workspacePath{name: workspaceFileKey(unused.Path, ""), root: true}
+	node.locks.mu.Lock()
+	original := node.locks.held[key]
+	node.locks.mu.Unlock()
+	done := make(chan uint32, 1)
+	go func() { done <- node.sweepUnusedManagedWorktrees(node.ctx) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		node.locks.mu.Lock()
+		waiting := node.locks.held[key] != original
+		node.locks.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sweeper did not wait on checkout path lock")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	config := protocol.DefaultSessionConfig()
+	config.Provider = protocol.NewProviderID()
+	config.Model = "fixture"
+	config.Mode = protocol.WorkModeCode
+	config.Permission = protocol.PermissionProject
+	session := commandFixture(t, node, protocol.Command{Kind: "create_session", Data: protocol.CommandCreateSessionPayload{
+		Project: &project.ID, Worktree: &unused.ID, Config: &config,
+	}}).Data.(protocol.Session)
+	release()
+
+	select {
+	case removed := <-done:
+		if removed != 0 {
+			t.Fatalf("removed %d assigned checkouts", removed)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("sweep blocked")
+	}
+	if _, err := os.Stat(unused.Path); err != nil {
+		t.Fatal(err)
+	}
+	for _, tree := range snapshotFixture(t, node).Worktrees {
+		if tree.ID == session.Worktree {
+			return
+		}
+	}
+	t.Fatal("newly assigned worktree missing from catalog")
 }

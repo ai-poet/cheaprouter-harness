@@ -150,10 +150,22 @@ func (f *goalFixture) start(script *goalScript) {
 		f.t.Fatal(err)
 	}
 	f.node, f.script = node, script
-	if err := node.profile.Store.Node.Read(f.ctx, func(db *sql.Conn) error {
+	if err := node.profile.Store.Node.Write(f.ctx, func(db *sql.Conn) error {
 		info, err := store.ReadPlugin(f.ctx, db, "goals")
-		if err != nil || info == nil {
-			return fmt.Errorf("the goals package is not bundled: %v", err)
+		if err != nil {
+			return err
+		}
+		if info == nil {
+			bundled, err := node.plugins.manager.InstallBundled(f.ctx, "goals")
+			if err != nil {
+				return fmt.Errorf("install goals workflow fixture: %w", err)
+			}
+			bundled.Origin = nil
+			installed, err := store.InstallPlugin(f.ctx, db, bundled, 0, true)
+			if err != nil {
+				return err
+			}
+			info = &installed
 		}
 		f.reference = plugins.PackageReference(*info)
 		return nil

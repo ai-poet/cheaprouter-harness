@@ -123,37 +123,56 @@ func (node *Node) removeUnusedWorktree(tree protocol.Worktree) bool {
 	if err != nil {
 		return false
 	}
-	status, err := node.git.Status(ctx, path)
-	if err != nil || status.Head == nil || status.Branch == nil {
-		node.keptWorktrees.remember(tree.ID, time.Now())
-		return false
-	}
-	node.transfers.Remove(path)
-	if err := node.git.RemoveWorktree(ctx, path, *status.Head, *status.Branch); err != nil {
-		until := node.keptWorktrees.remember(tree.ID, time.Now())
-		slog.Info("managed worktree kept", "worktree", tree.ID.String(), "path", path, "reason", err, "auto_cleanup_not_before", until)
-		return false
-	}
-	node.watches.remove(path)
-	// The commit and its frame are ordered with every other publication.
+	// Check and remove under the same writer that binds sessions. The
+	// workspace lock alone does not serialize session creation or moves.
 	unlock := node.agent.LockPublication()
+	defer unlock()
+	var (
+		removed    bool
+		kept       bool
+		removalErr error
+	)
 	err = node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+		unused, err := store.ManagedWorktreeUnused(ctx, db, tree)
+		if err != nil || !unused {
+			return err
+		}
+		status, statusErr := node.git.Status(ctx, path)
+		if statusErr != nil || status.Head == nil || status.Branch == nil {
+			kept = true
+			return nil
+		}
+		node.transfers.Remove(path)
+		if removalErr = node.git.RemoveWorktree(ctx, path, *status.Head, *status.Branch); removalErr != nil {
+			return removalErr
+		}
+		removed = true
 		changes, err := store.FinishRemovedWorktree(ctx, db, tree.ID)
 		if err == nil {
 			_, err = store.RecordEvents(ctx, db, node.ID(), changes)
 		}
 		return err
 	})
-	if err == nil {
-		node.publish()
+	if removalErr != nil {
+		until := node.keptWorktrees.remember(tree.ID, time.Now())
+		slog.Info("managed worktree kept", "worktree", tree.ID.String(), "path", path, "reason", removalErr, "auto_cleanup_not_before", until)
+		return false
 	}
-	unlock()
+	if kept {
+		node.keptWorktrees.remember(tree.ID, time.Now())
+		return false
+	}
+	if !removed {
+		return false
+	}
+	node.watches.remove(path)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Error("removed worktree was not recorded", "worktree", tree.ID.String(), "error", err)
 		}
 		return false
 	}
+	node.publish()
 	node.removeCodeIndexes(tree.ID)
 	return true
 }

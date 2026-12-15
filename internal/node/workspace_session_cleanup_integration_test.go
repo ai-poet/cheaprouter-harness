@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -150,4 +152,63 @@ func TestRemovedSessionManagedWorktree(t *testing.T) {
 			t.Fatalf("manual removal after preserving the submodule: %d total attempts, registered=%t", got, registered(protected.ID))
 		}
 	})
+}
+
+func TestSweepRechecksSessionReferencesAfterTakingPathLock(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("Git executable is required")
+	}
+	node := acceptanceNode(t, filepath.Join(t.TempDir(), "profile"), nil, Options{})
+	defer node.Stop(context.Background())
+	root, commit := codeProject(t, codeFixture)
+	project := acceptanceDo[protocol.Project](t, node, protocol.Command{Kind: "create_project", Data: protocol.ProjectsDraft{
+		Name: "Sweep fixture", Path: root, Source: protocol.ProjectsSource{Kind: "local"}, Appearance: protocol.DefaultProjectsAppearance(),
+	}})
+	main := codeMain(t, node, project.ID)
+	index, err := os.ReadFile(filepath.Join(root, ".git", "index"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unused := acceptanceDo[protocol.Worktree](t, node, protocol.Command{Kind: "create_managed_worktree", Data: protocol.CommandCreateManagedWorktreePayload{
+		Project: project.ID, Source: main, Branch: "sweep-race", ExpectedHead: commit, ExpectedIndex: fmt.Sprintf("%x", blake3.Sum256(index)),
+	}})
+	release := sync.OnceFunc(node.locks.roots(unused.Path))
+	defer release()
+	key := workspacePath{name: workspaceFileKey(unused.Path, ""), root: true}
+	node.locks.mu.Lock()
+	original := node.locks.held[key]
+	node.locks.mu.Unlock()
+	done := make(chan uint32, 1)
+	go func() { done <- node.sweepUnusedManagedWorktrees(node.ctx) }()
+	acceptanceEventually(t, "sweeper waiting for checkout", func() bool {
+		node.locks.mu.Lock()
+		defer node.locks.mu.Unlock()
+		return node.locks.held[key] != original
+	})
+	config := protocol.DefaultSessionConfig()
+	config.Provider = protocol.NewProviderID()
+	config.Model = "fixture"
+	config.Mode = protocol.WorkModeCode
+	config.Permission = protocol.PermissionProject
+	session := acceptanceDo[protocol.Session](t, node, protocol.Command{Kind: "create_session", Data: protocol.CommandCreateSessionPayload{
+		Project: &project.ID, Worktree: &unused.ID, Config: &config,
+	}})
+	release()
+	select {
+	case removed := <-done:
+		if removed != 0 {
+			t.Fatalf("removed %d assigned checkouts", removed)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("sweep blocked")
+	}
+	if _, err := os.Stat(unused.Path); err != nil {
+		t.Fatal(err)
+	}
+	for _, tree := range snapshotFixture(t, node).Worktrees {
+		if tree.ID == session.Worktree {
+			return
+		}
+	}
+	t.Fatal("newly assigned worktree missing from catalog")
 }
