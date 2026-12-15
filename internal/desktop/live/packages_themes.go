@@ -1,6 +1,7 @@
 package live
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 
@@ -265,14 +266,22 @@ func (r *Runtime) pickCustomBackground() {
 			return
 		}
 		selected := paths[0]
+		if r.packages.bgCancel != nil {
+			r.packages.bgCancel()
+			r.packages.bgCancel = nil
+		}
 		r.packages.bgGen++
 		gen := r.packages.bgGen
+		ctx, cancel := context.WithCancel(r.ctx)
+		r.packages.bgCancel = cancel
 		r.async(func() {
-			name, err := theme.ImportCustomBackground(r.ctx, profileDir, selected)
+			name, err := theme.ImportCustomBackground(ctx, profileDir, selected)
+			cancel()
 			r.enqueue(func(c *ui.Context) {
 				if r.packages.bgGen != gen {
 					return
 				}
+				r.packages.bgCancel = nil
 				if err != nil {
 					kit.Toast(c, kit.Failed, i18n.T(c, "appearance_background_invalid"))
 					return
@@ -292,6 +301,10 @@ func (r *Runtime) pickCustomBackground() {
 func (r *Runtime) clearCustomBackground() {
 	if r.packages == nil || r.packages.profile == nil {
 		return
+	}
+	if r.packages.bgCancel != nil {
+		r.packages.bgCancel()
+		r.packages.bgCancel = nil
 	}
 	r.packages.bgGen++
 	r.App.CustomBackground.File = ""

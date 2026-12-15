@@ -97,6 +97,26 @@ func TestGeneratedImageListGridAndSingleFallback(t *testing.T) {
 		}
 	})
 
+	t.Run("generated ImagesBlock renders equal-width grid", func(t *testing.T) {
+		state := New()
+		tester := ui.NewTester(func(c *ui.Context) {
+			theme.Apply(c, "", theme.Light)
+			ui.Column(c).Fill().Children(func() {
+				state.blocks(c, "turn", []Block{{Kind: ImagesBlock, Generated: true, Images: []Image{first, second}}}, false, &childRowActions{})
+			})
+		}, 720, 480)
+		tester.Frame()
+		tester.Frame()
+		a, okA := tester.AccessByRole(ui.RoleButton, first.Name)
+		b, okB := tester.AccessByRole(ui.RoleButton, second.Name)
+		if !okA || !okB {
+			t.Fatalf("missing generated grid buttons: a=%v b=%v", okA, okB)
+		}
+		if math.Abs(float64(a.Bounds.W-b.Bounds.W)) > 1.5 || a.Bounds.Y != b.Bounds.Y {
+			t.Fatalf("generated ImagesBlock was not laid out as a grid: a=%+v b=%+v", a.Bounds, b.Bounds)
+		}
+	})
+
 	t.Run("single generated image keeps thumbnail size", func(t *testing.T) {
 		state := New()
 		state.renderSession = "session"

@@ -3,6 +3,7 @@ package theme
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -22,9 +23,10 @@ import (
 )
 
 const (
-	customBackgroundMaxBytes  = 16 << 20
-	customBackgroundMaxPixels = 64 << 20
-	customBackgroundMaxEdge   = 2560
+	customBackgroundMaxBytes     = 16 << 20
+	customBackgroundMaxPixels    = 64 << 20
+	customBackgroundMaxEdge      = 2560
+	customBackgroundMaxInputEdge = 16384
 )
 
 // CustomBackground configures an optional user-supplied window background image.
@@ -72,25 +74,137 @@ func ValidCustomBackgroundFile(name string) bool {
 	}
 }
 
+// managedBackgroundName matches the files ImportCustomBackground creates:
+// custom-<12 lowercase hex>.<png|jpg|jpeg|webp>. Cleanup removes only these,
+// never other user files that happen to share the custom- prefix.
+func managedBackgroundName(name string) bool {
+	if !strings.HasPrefix(name, "custom-") {
+		return false
+	}
+	rest := strings.TrimPrefix(name, "custom-")
+	dot := strings.IndexByte(rest, '.')
+	if dot != 12 || !ValidCustomBackgroundFile(name) {
+		return false
+	}
+	digest := rest[:dot]
+	if digest != strings.ToLower(digest) {
+		return false
+	}
+	if _, err := hex.DecodeString(digest); err != nil {
+		return false
+	}
+	switch rest[dot:] {
+	case ".png", ".jpg", ".jpeg", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
 var customBgState = struct {
 	mu      sync.Mutex
-	dir     string
+	dir     string // profile directory whose backgrounds/ subdirectory is managed
 	file    string
 	bitmap  *ui.Bitmap
 	loading bool
 	failed  bool
 }{}
 
-// picturesChanged is a no-op hook kept for parity with asynchronous picture
-// loading; this package does not maintain a global picture watcher registry.
-func picturesChanged() {}
+var customBgWatchers = struct {
+	sync.Mutex
+	next uint64
+	fns  map[uint64]func()
+}{fns: map[uint64]func(){}}
+
+// OnCustomBackgroundChange registers a callback invoked after a custom
+// background bitmap is loaded, imported, or cleared. The returned func
+// unregisters it.
+func OnCustomBackgroundChange(changed func()) func() {
+	if changed == nil {
+		return func() {}
+	}
+	customBgWatchers.Lock()
+	customBgWatchers.next++
+	id := customBgWatchers.next
+	customBgWatchers.fns[id] = changed
+	customBgWatchers.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			customBgWatchers.Lock()
+			delete(customBgWatchers.fns, id)
+			customBgWatchers.Unlock()
+		})
+	}
+}
+
+// picturesChanged notifies registered UI watchers that the decoded bitmap or
+// the managed files changed, so an idle window repaints after an async load.
+func picturesChanged() {
+	customBgWatchers.Lock()
+	fns := make([]func(), 0, len(customBgWatchers.fns))
+	for _, fn := range customBgWatchers.fns {
+		fns = append(fns, fn)
+	}
+	customBgWatchers.Unlock()
+	for _, fn := range fns {
+		fn()
+	}
+}
+
+// normalizeProfileDir cleans a profile path consistently for state checks.
+func normalizeProfileDir(profileDir string) string {
+	profileDir = strings.TrimSpace(profileDir)
+	if profileDir == "" {
+		return ""
+	}
+	return filepath.Clean(profileDir)
+}
+
+// openBackgroundRoot opens profileDir as an os.Root and verifies that its
+// backgrounds/ directory is an ordinary directory, not a symlink escaping
+// the profile. All managed reads, writes and removals go through this root.
+func openBackgroundRoot(profileDir string, create bool) (*os.Root, error) {
+	profileDir = normalizeProfileDir(profileDir)
+	if profileDir == "" {
+		return nil, errors.New("profile directory is required")
+	}
+	if create {
+		if err := os.MkdirAll(profileDir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	root, err := os.OpenRoot(profileDir)
+	if err != nil {
+		return nil, err
+	}
+	info, err := root.Lstat("backgrounds")
+	if err != nil {
+		if create && errors.Is(err, os.ErrNotExist) {
+			if err := root.Mkdir("backgrounds", 0o700); err != nil {
+				root.Close()
+				return nil, err
+			}
+			return root, nil
+		}
+		root.Close()
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		root.Close()
+		return nil, errors.New("backgrounds path is not an ordinary directory")
+	}
+	return root, nil
+}
 
 // decodeBackgroundBitmap validates image dimensions, decodes PNG/JPEG/WebP,
 // downscales images whose longer edge exceeds customBackgroundMaxEdge, and
 // builds a MyGo bitmap without relying on newer ui.DecodeBitmapScaled APIs.
 func decodeBackgroundBitmap(data []byte) (*ui.Bitmap, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || uint64(cfg.Width)*uint64(cfg.Height) > customBackgroundMaxPixels {
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 ||
+		cfg.Width > customBackgroundMaxInputEdge || cfg.Height > customBackgroundMaxInputEdge ||
+		uint64(cfg.Width)*uint64(cfg.Height) > customBackgroundMaxPixels {
 		return nil, errors.New("invalid background image")
 	}
 	img, _, err := image.Decode(bytes.NewReader(data))
@@ -120,10 +234,7 @@ func decodeBackgroundBitmap(data []byte) (*ui.Bitmap, error) {
 // SetCustomBackgroundRoot sets the desktop profile directory whose backgrounds/
 // subdirectory stores managed custom background images.
 func SetCustomBackgroundRoot(profileDir string) {
-	dir := ""
-	if strings.TrimSpace(profileDir) != "" {
-		dir = filepath.Join(profileDir, "backgrounds")
-	}
+	dir := normalizeProfileDir(profileDir)
 	customBgState.mu.Lock()
 	if customBgState.dir != dir {
 		customBgState.dir = dir
@@ -163,18 +274,20 @@ func CustomBackgroundBitmap(file string) *ui.Bitmap {
 
 	go func(rootDir, name string) {
 		var bmp *ui.Bitmap
-		data, err := readBoundedFile(filepath.Join(rootDir, name), customBackgroundMaxBytes)
+		data, err := readManagedBackground(rootDir, name, customBackgroundMaxBytes)
 		if err == nil {
 			bmp, _ = decodeBackgroundBitmap(data)
 		}
+		updated := false
 		customBgState.mu.Lock()
 		if customBgState.dir == rootDir && customBgState.file == name {
 			customBgState.bitmap = bmp
 			customBgState.loading = false
 			customBgState.failed = bmp == nil
+			updated = true
 		}
 		customBgState.mu.Unlock()
-		if bmp != nil {
+		if updated {
 			picturesChanged()
 		}
 	}(dir, file)
@@ -189,7 +302,8 @@ func ImportCustomBackground(ctx context.Context, profileDir, srcPath string) (st
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(profileDir) == "" {
+	profile := normalizeProfileDir(profileDir)
+	if profile == "" {
 		return "", errors.New("profile directory is required")
 	}
 	ext := strings.ToLower(filepath.Ext(srcPath))
@@ -211,37 +325,48 @@ func ImportCustomBackground(ctx context.Context, profileDir, srcPath string) (st
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	dir := filepath.Join(profileDir, "backgrounds")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(data)
-	name := "custom-" + hex.EncodeToString(sum[:6]) + ext
-	tmp, err := os.CreateTemp(dir, ".bg-*")
+	root, err := openBackgroundRoot(profile, true)
 	if err != nil {
 		return "", err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
+	defer root.Close()
+	sum := sha256.Sum256(data)
+	name := "custom-" + hex.EncodeToString(sum[:6]) + ext
+	var suffix [6]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
 		return "", err
 	}
-	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+	tmp := "backgrounds/.bg-" + hex.EncodeToString(suffix[:])
+	file, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmpName, filepath.Join(dir, name)); err != nil {
+	defer root.Remove(tmp)
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
 		return "", err
 	}
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, entry := range entries {
-			if entry.Name() != name && strings.HasPrefix(entry.Name(), "custom-") {
-				_ = os.Remove(filepath.Join(dir, entry.Name()))
+	if err := errors.Join(file.Sync(), file.Close()); err != nil {
+		return "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := root.Rename(tmp, "backgrounds/"+name); err != nil {
+		return "", err
+	}
+	if dirFile, err := root.Open("backgrounds"); err == nil {
+		if entries, err := dirFile.ReadDir(-1); err == nil {
+			for _, entry := range entries {
+				if entry.Name() != name && managedBackgroundName(entry.Name()) {
+					_ = root.Remove("backgrounds/" + entry.Name())
+				}
 			}
 		}
+		_ = dirFile.Close()
 	}
 	customBgState.mu.Lock()
-	customBgState.dir = dir
+	customBgState.dir = profile
 	customBgState.file = name
 	customBgState.bitmap = bmp
 	customBgState.loading = false
@@ -256,28 +381,62 @@ func ImportCustomBackground(ctx context.Context, profileDir, srcPath string) (st
 func ClearCustomBackground(profileDir string) {
 	customBgOpMu.Lock()
 	defer customBgOpMu.Unlock()
-	dir := ""
-	if strings.TrimSpace(profileDir) != "" {
-		dir = filepath.Join(profileDir, "backgrounds")
-	}
+	profile := normalizeProfileDir(profileDir)
 	customBgState.mu.Lock()
-	if dir == "" || customBgState.dir == dir {
+	if profile == "" || customBgState.dir == profile {
 		customBgState.file = ""
 		customBgState.bitmap = nil
 		customBgState.loading = false
 		customBgState.failed = false
 	}
 	customBgState.mu.Unlock()
-	if dir != "" {
-		if entries, err := os.ReadDir(dir); err == nil {
-			for _, entry := range entries {
-				if strings.HasPrefix(entry.Name(), "custom-") {
-					_ = os.Remove(filepath.Join(dir, entry.Name()))
+	if profile != "" {
+		if root, err := openBackgroundRoot(profile, false); err == nil {
+			if dirFile, err := root.Open("backgrounds"); err == nil {
+				entries, _ := dirFile.ReadDir(-1)
+				_ = dirFile.Close()
+				for _, entry := range entries {
+					if managedBackgroundName(entry.Name()) {
+						_ = root.Remove("backgrounds/" + entry.Name())
+					}
 				}
 			}
+			_ = root.Close()
 		}
 	}
 	picturesChanged()
+}
+
+func readManagedBackground(profileDir, name string, limit int64) ([]byte, error) {
+	if !ValidCustomBackgroundFile(name) {
+		return nil, errors.New("invalid background file")
+	}
+	root, err := openBackgroundRoot(profileDir, false)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	path := "backgrounds/" + name
+	info, err := root.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > limit {
+		return nil, errors.New("background image exceeds size limit")
+	}
+	f, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("background image exceeds size limit")
+	}
+	return data, nil
 }
 
 func readBoundedFile(path string, limit int64) ([]byte, error) {

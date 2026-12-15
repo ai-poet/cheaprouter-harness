@@ -386,6 +386,8 @@ func (market *Market) Download(ctx context.Context, selection ThemeSelection) (S
 		var wg sync.WaitGroup
 		var errOnce sync.Once
 		var firstErr error
+		var budgetMu sync.Mutex
+		total := len(manifest)
 		setErr := func(e error) {
 			errOnce.Do(func() {
 				firstErr = e
@@ -415,6 +417,17 @@ func (market *Market) Download(ctx context.Context, selection ThemeSelection) (S
 				body, dlErr := resource(dlCtx, assetName, themeFileLimit)
 				if dlErr != nil {
 					setErr(dlErr)
+					return
+				}
+				// Bound accumulated bytes while downloads are still in flight:
+				// checking only after every response arrived lets a manifest with
+				// many undeclared resources exceed the package budget in memory.
+				budgetMu.Lock()
+				total += len(body)
+				over := total > themePackageLimit
+				budgetMu.Unlock()
+				if over {
+					setErr(errors.New("theme resource exceeds its byte limit"))
 					return
 				}
 				bodies[idx] = body

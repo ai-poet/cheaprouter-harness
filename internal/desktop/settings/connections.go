@@ -89,12 +89,13 @@ func relayName(c *ui.Context, label string) string {
 	if label == "" {
 		return i18n.T(c, "pairing_relay_selected")
 	}
-	// Presets can carry a hostname alongside a region or a latency.
+	// Presets can carry a hostname alongside a region or a latency. Treat
+	// any URL, path, host/port, domain (including a trailing dot), bare IPv6,
+	// or user@host token as an address and hide the whole label.
 	for _, field := range strings.Fields(label) {
-		field = strings.Trim(field, "()")
-		if strings.Contains(field, "://") || strings.HasPrefix(field, "/") ||
-			strings.Contains(field, ":") && !strings.HasSuffix(field, ":") ||
-			strings.Contains(field, ".") && !strings.HasSuffix(field, ".") {
+		field = strings.Trim(field, "()[]")
+		if strings.Contains(field, "://") || strings.ContainsAny(field, ":/@.") ||
+			strings.EqualFold(field, "localhost") {
 			return i18n.T(c, "pairing_relay_selected")
 		}
 	}

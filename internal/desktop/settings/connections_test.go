@@ -124,8 +124,14 @@ func TestRelayNameRedaction(t *testing.T) {
 			{"relay.example.com:8443", selected},
 			{"10.0.0.1:443", selected},
 			{"/var/run/relay.sock", selected},
-			{"Edge:", "Edge:"},
-			{"v1.", "v1."},
+			{"relay/private", selected},
+			{"relay.example.org.", selected},
+			{"2001:db8::", selected},
+			{"localhost: 8443", selected},
+			{"localhost", selected},
+			{"Tokyo relay.example.com", selected},
+			{"Edge:", selected},
+			{"v1.", selected},
 		}
 		for _, tc := range cases {
 			if got := relayName(c, tc.in); got != tc.want {

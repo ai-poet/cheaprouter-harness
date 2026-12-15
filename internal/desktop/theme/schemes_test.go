@@ -91,6 +91,12 @@ func TestColorSchemeContrast(t *testing.T) {
 			if ratio := contrast(muted, p.Background); ratio < 4.5 {
 				t.Errorf("%q dark=%v: MutedForeground contrast %.2f < 4.5", scheme.ID, dark, ratio)
 			}
+			if ratio := contrast(p.PrimaryForeground.Over(p.Primary), p.Primary); ratio < 4.5 {
+				t.Errorf("%q dark=%v: PrimaryForeground contrast %.2f < 4.5", scheme.ID, dark, ratio)
+			}
+			if ratio := contrast(p.OnPrimary.Over(p.ButtonPrimary), p.ButtonPrimary); ratio < 4.5 {
+				t.Errorf("%q dark=%v: OnPrimary contrast %.2f < 4.5", scheme.ID, dark, ratio)
+			}
 			if scheme.ID != "" {
 				rail := p.SidebarAccent.Over(p.TitleBar)
 				sb := p.SidebarAccent.Over(p.Sidebar)
@@ -195,5 +201,60 @@ func TestCustomBackgroundImportAndClear(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "backgrounds", name2)); !os.IsNotExist(err) {
 		t.Fatalf("expected cleared background %q to be deleted", name2)
+	}
+}
+
+func TestCustomBackgroundRejectsSymlinkAndKeepsUnmanagedFiles(t *testing.T) {
+	outside := t.TempDir()
+	profile := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(profile, "backgrounds")); err != nil {
+		skipOnWindows(t, err)
+	}
+	src := filepath.Join(t.TempDir(), "source.png")
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportCustomBackground(context.Background(), profile, src); err == nil {
+		t.Fatal("ImportCustomBackground followed a symlinked backgrounds directory")
+	}
+	ClearCustomBackground(profile)
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("symlinked directory was modified: entries=%v err=%v", entries, err)
+	}
+
+	profile2 := t.TempDir()
+	defer ClearCustomBackground(profile2)
+	unmanaged := filepath.Join(profile2, "backgrounds", "custom-notes.txt")
+	if err := os.MkdirAll(filepath.Dir(unmanaged), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unmanaged, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := ImportCustomBackground(context.Background(), profile2, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(unmanaged); err != nil {
+		t.Fatalf("unmanaged file was removed: %v", err)
+	}
+	ClearCustomBackground(profile2)
+	if _, err := os.Stat(unmanaged); err != nil {
+		t.Fatalf("ClearCustomBackground removed an unmanaged file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(profile2, "backgrounds", name)); !os.IsNotExist(err) {
+		t.Fatalf("managed file was not cleared: %v", err)
+	}
+}
+
+func skipOnWindows(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Skipf("symlink unavailable: %v", err)
 	}
 }

@@ -20,6 +20,7 @@ type attachmentPublication struct {
 	session        protocol.SessionID
 	loading, ready bool
 	failed         bool
+	generated      bool
 	items          []attachmentPublishedItem
 }
 type attachmentPublishedItem struct {
@@ -110,7 +111,7 @@ func (r *Runtime) projectConversationAssets(cv *viewmodel.Conversation, state cl
 			retained[key] = true
 			publication := r.attachments.publications[key]
 			if publication == nil {
-				publication = &attachmentPublication{session: page.Session}
+				publication = &attachmentPublication{session: page.Session, generated: result.Name == "generate_image"}
 				r.attachments.publications[key] = publication
 			}
 			if !publication.ready {
@@ -140,6 +141,7 @@ func (r *Runtime) projectConversationAssets(cv *viewmodel.Conversation, state cl
 				if item.image {
 					block.Kind, block.Files = conversation.ImagesBlock, nil
 					block.Images = []conversation.Image{{ID: item.file.ID, Name: item.file.Name()}}
+					block.Generated = publication.generated
 				}
 				blocks[location.turn] = append(blocks[location.turn], block)
 			}

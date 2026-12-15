@@ -191,8 +191,11 @@ type Block struct {
 	Children   []Child
 	Steps      []Step
 	Images     []Image
-	Files      []File
-	Sources    []Citation
+	// Generated marks Images produced by image generation, laid out as a
+	// responsive grid instead of plain thumbnails.
+	Generated bool
+	Files     []File
+	Sources   []Citation
 	// Suggestions are the links of the search provider's own suggestions.
 	Suggestions []Citation
 	Retry       *Retry

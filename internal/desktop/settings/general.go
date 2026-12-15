@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"strconv"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
@@ -136,16 +138,21 @@ func choose(c *ui.Context, key any, title, description string, chosen *int, opti
 // pick is a Select of options by index. Its Changed reports a new choice
 // through the element it returns (see picked).
 func pick(c *ui.Context, key any, title string, chosen *int, options []string, disabled bool) picked {
+	// Select by index, not by the localized label: two options can share a
+	// redacted label (for example two relay addresses), and choosing by text
+	// would select the last duplicate or fail to switch between them.
 	cur := ""
 	if *chosen >= 0 && *chosen < len(options) {
-		cur = options[*chosen]
+		cur = strconv.Itoa(*chosen)
 	}
-	b, changed := kit.Select(c.Key(key), "setting-"+title, title, &cur, options, disabled)
+	values := make([]string, len(options))
+	for i := range options {
+		values[i] = strconv.Itoa(i)
+	}
+	b, changed := kit.Select(c.Key(key), "setting-"+title, title, &cur, options, disabled, values)
 	if changed {
-		for i, o := range options {
-			if o == cur {
-				*chosen = i
-			}
+		if index, err := strconv.Atoi(cur); err == nil && index >= 0 && index < len(options) {
+			*chosen = index
 		}
 	}
 	return picked{b, changed}

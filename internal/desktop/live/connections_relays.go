@@ -51,9 +51,10 @@ func (r *Runtime) newConnectionPicker(controller *client.Client, editor *setting
 	}
 	choices := []connectionChoice{{id: "retained", selection: selected}, {id: "custom"}}
 	address := ""
-	if editor == nil && selected != nil && selected.Kind == "custom" {
+	if selected != nil && selected.Kind == "custom" {
 		// A saved route can match a named preset once the catalog arrives.
-		// Keep it usable without ever filling the editable address field.
+		// Keep it usable without ever filling the editable address field in
+		// either the connection/share picker or the host network editor.
 		choices = []connectionChoice{{id: "saved", selection: selected}, {id: "custom"}}
 	} else if payload, ok := detail[protocol.NetworkSelectionCustomPayload](selected.Data); ok && len(payload.Relays) > 0 {
 		address = payload.Relays[0]

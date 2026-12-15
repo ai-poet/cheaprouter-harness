@@ -64,6 +64,7 @@ type packageState struct {
 	themeRead          bool
 	themeGeneration    atomic.Uint64
 	bgGen              uint64
+	bgCancel           context.CancelFunc
 	downloadCancel     context.CancelFunc
 	downloadGeneration uint64
 	terminals          map[string]*liveTerminal
@@ -93,6 +94,10 @@ func (r *Runtime) initB8Packages() {
 	r.packages.market = theme.NewMarket(r.packages.profile)
 	unsubscribeThemes := r.packages.profile.OnChange(r.readInstalledThemes)
 	context.AfterFunc(r.ctx, unsubscribeThemes)
+	unsubscribeBackground := theme.OnCustomBackgroundChange(func() {
+		r.enqueue(func(c *ui.Context) { c.Invalidate() })
+	})
+	context.AfterFunc(r.ctx, unsubscribeBackground)
 	m := r.App.Settings.Model
 	m.MarketBots = nil // The live catalog is read from the local Node.
 	m.Indexes = []string{"pypi.org", "mirrors.aliyun.com", "mirrors.tencent.com", "pypi.tuna.tsinghua.edu.cn", "custom"}

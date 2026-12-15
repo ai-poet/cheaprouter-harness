@@ -812,6 +812,21 @@ func paletteForScheme(scheme ColorScheme, dark bool) *Palette {
 	// resolve over Background. Both need the same base color.
 	p.Sidebar, p.SwitchThumb = p.Background, p.Background
 	p.Popover = p.Popover.Alpha(0.95)
+	p.PrimaryForeground = ensureContrastForeground(p.Primary, p.PrimaryForeground)
+	p.OnPrimary = ensureContrastForeground(p.ButtonPrimary, p.OnPrimary)
 	p.workspaceSelection()
 	return p
+}
+
+// ensureContrastForeground keeps fg when it meets WCAG AA on bg, otherwise
+// chooses black or white, whichever has the higher contrast.
+func ensureContrastForeground(bg, fg ui.Color) ui.Color {
+	if contrast(fg.Over(bg), bg) >= 4.5 {
+		return fg
+	}
+	black, white := ui.RGB(0, 0, 0), ui.RGB(255, 255, 255)
+	if contrast(black, bg) >= contrast(white, bg) {
+		return black
+	}
+	return white
 }

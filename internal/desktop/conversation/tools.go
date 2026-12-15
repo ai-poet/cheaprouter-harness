@@ -959,10 +959,17 @@ func (s *State) children(c *ui.Context, kids []Child, actions Actions) {
 	p := theme.Of(c)
 	size := textSize(c)
 	done, total := childCounts(kids)
-	running, queued, stopping, failed := 0, 0, 0, 0
+	running, queued, stopping, failed, interrupted, cancelled := 0, 0, 0, 0, 0, 0
 	for _, k := range kids {
-		if k.Status == ChildFailed {
+		switch k.Status {
+		case ChildFailed:
 			failed++
+			continue
+		case ChildInterrupted:
+			interrupted++
+			continue
+		case ChildCancelled:
+			cancelled++
 			continue
 		}
 		if k.Unsynced {
@@ -977,10 +984,17 @@ func (s *State) children(c *ui.Context, kids []Child, actions Actions) {
 			stopping++
 		}
 	}
-	label := i18n.T(c, "subagent_count", "completed", done-failed, "total", total)
-	states := make([]string, 0, 4)
+	completed := max(0, done-failed-interrupted-cancelled)
+	label := i18n.T(c, "subagent_count", "completed", completed, "total", total)
+	states := make([]string, 0, 6)
 	if failed > 0 {
 		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "turn_failed"), failed))
+	}
+	if interrupted > 0 {
+		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "chat_interrupted"), interrupted))
+	}
+	if cancelled > 0 {
+		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "turn_cancelled"), cancelled))
 	}
 	if running > 0 {
 		states = append(states, fmt.Sprintf("%s %d", i18n.T(c, "chat_running"), running))

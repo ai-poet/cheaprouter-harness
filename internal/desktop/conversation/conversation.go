@@ -763,7 +763,7 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 			case ProgressBlock:
 				s.steps(c, key, b.Steps, continuing)
 			case ImagesBlock:
-				s.thumbnails(c, "images", b.Images, false)
+				s.imageList(c, "images", b.Images, false, b.Generated)
 			case FilesBlock:
 				s.files(c, "files", b.Files, actions)
 			case SearchBlock:
