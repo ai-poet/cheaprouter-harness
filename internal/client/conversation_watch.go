@@ -65,6 +65,7 @@ func (w *conversationWatch) discardHistory() {
 	w.projection.liveStart = nil
 	w.projection.statisticsErr = nil
 	w.projection.hidden, w.projection.revealed = nil, nil
+	w.projection.pagingChildren = nil
 	w.extent = conversationExtent{}
 	w.state.LoadingOlder, w.state.OlderErr = false, nil
 	w.state.InventoryVersion = 0

@@ -56,8 +56,12 @@ type Fault struct {
 	Code    ErrorCode     `json:"code"`
 	Message string        `json:"message"`
 	Details *FaultDetails `json:"details,omitempty"`
+	// ReportRef correlates this delivery's diagnostics, not the durable request.
+	ReportRef string `json:"report_ref,omitempty"`
 	// ReportOwned marks a failure delivery classified by its serving Node.
 	ReportOwned bool `json:"report_owned,omitempty"`
+	// ReportIncident marks a reference to a command ERROR. Warnings also use ReportRef for deduplication.
+	ReportIncident bool `json:"report_incident,omitempty"`
 }
 
 func DefaultFault() Fault {
@@ -8630,6 +8634,7 @@ var commandVariants = variantFactories{"write_artifact": func() any { return new
 	"save_telemetry_settings":          func() any { return new(TelemetryUpdate) },
 	"reset_telemetry_identity":         func() any { return new(CommandResetTelemetryIdentityPayload) },
 	"send_diagnostics":                 nil,
+	incidentDiagnosticsKind:            func() any { return new(IncidentDiagnostics) },
 	"read_network_settings":            nil,
 	"list_network_presets":             func() any { return new(CommandListNetworkPresetsPayload) },
 	"probe_network":                    func() any { return new(CommandProbeNetworkPayload) },
@@ -8796,13 +8801,21 @@ var commandVariants = variantFactories{"write_artifact": func() any { return new
 	"queue_turn":                       func() any { return new(CommandQueueTurnPayload) }}
 
 func (value Command) MarshalJSON() ([]byte, error) {
-	return MarshalUnion("kind", "data", value.Kind, value.Data, commandVariants)
+	kind := value.Kind
+	if kind == "send_diagnostics" && value.Data != nil {
+		kind = incidentDiagnosticsKind
+	}
+	return MarshalUnion("kind", "data", kind, value.Data, commandVariants)
 }
 func (value *Command) UnmarshalJSON(data []byte) error { return Decode(data, value) }
 func (value *Command) DecodeJSON(decoder *Decoder) error {
 	kind, decoded, err := decoder.Union("kind", "data", commandVariants, false)
 	if err != nil {
 		return err
+	}
+	switch kind {
+	case incidentDiagnosticsKind:
+		kind = "send_diagnostics"
 	}
 	value.Kind, value.Data = kind, decoded
 	return nil

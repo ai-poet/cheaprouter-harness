@@ -67,6 +67,11 @@ func (c *Client) readConversationTurn(ctx context.Context, session protocol.Sess
 	return h, nil
 }
 
+type childFrame struct {
+	sequence uint64
+	child    protocol.ConversationChild
+}
+
 // LoadOlderConversation coalesces repeated requests and completes the oldest
 // partial turn before requesting the next twenty logical turns.
 func (c *Client) LoadOlderConversation(ctx context.Context, session protocol.SessionID) error {
@@ -101,6 +106,7 @@ func (c *Client) loadOlderConversation(ctx context.Context, session protocol.Ses
 	}
 	w.state.LoadingOlder = true
 	w.state.OlderErr = nil
+	w.projection.pagingChildren = make(map[protocol.TurnID]childFrame)
 	generation = w.projection.generation
 	snapshot := w.projection.snapshot
 	partial := oldestMissing(*snapshot)
@@ -152,6 +158,7 @@ func (c *Client) loadOlderConversation(ctx context.Context, session protocol.Ses
 	} else {
 		c.conversationMu.Lock()
 		w.state.LoadingOlder = false
+		w.projection.pagingChildren = nil
 		c.conversationMu.Unlock()
 		c.conversationChanged(w)
 		return nil
@@ -169,8 +176,23 @@ func (c *Client) loadOlderConversation(ctx context.Context, session protocol.Ses
 	}
 	if err == nil {
 		current := w.projection.snapshot
-		err = mergeConversationPage(&current.Page, incoming, true, w.projection.hidden)
+		merged := current.Page
+		err = mergeConversationPage(&merged, incoming, true, w.projection.hidden)
 		if err == nil {
+			for _, frame := range w.projection.pagingChildren {
+				origin := frame.child.Origin
+				if frame.sequence <= sequence || !slices.ContainsFunc(incoming.Entries, func(entry protocol.ConversationEntry) bool {
+					return entry.Turn == origin.Turn && entry.ID == origin.Entry
+				}) {
+					continue
+				}
+				if err = mergeConversationChild(&merged, frame.child, false); err != nil {
+					break
+				}
+			}
+		}
+		if err == nil {
+			current.Page = merged
 			if partial == nil {
 				current.Page.NextBefore = incoming.NextBefore
 				current.Missing = append(current.Missing, missing...)
@@ -186,6 +208,7 @@ func (c *Client) loadOlderConversation(ctx context.Context, session protocol.Ses
 		}
 	}
 	w.state.LoadingOlder = false
+	w.projection.pagingChildren = nil
 	if currentRead && generationCtx.Err() == nil {
 		w.state.OlderErr = err
 	}

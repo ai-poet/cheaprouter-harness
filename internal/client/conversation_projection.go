@@ -29,6 +29,9 @@ type ConversationProjection struct {
 	statisticsErr  error
 	hidden         map[string]bool
 	revealed       map[string]protocol.ConversationEntry
+	// Only an outstanding pagination read can return metadata older than a
+	// child frame whose delegation call has not yet loaded.
+	pagingChildren map[protocol.TurnID]childFrame
 }
 
 // Reveals outside the loaded extent wait for pagination, so their sequence
@@ -352,9 +355,12 @@ func (p *ConversationProjection) Apply(generation uint64, update protocol.Update
 		if e != nil {
 			return Ignored, e
 		}
-		// A child whose delegation call is on an unloaded older page arrives
-		// with that page; its progress meanwhile must not force a reload.
+		// The page may already be in transit. Preserve only the latest
+		// frame per turn until that read completes.
 		if (page.NextBefore != nil || len(v.Missing) != 0) && !slices.ContainsFunc(page.Entries, func(e protocol.ConversationEntry) bool { return e.Turn == x.Origin.Turn && e.ID == x.Origin.Entry }) {
+			if p.pagingChildren != nil {
+				p.pagingChildren[x.Run.Turn] = childFrame{sequence: f.Sequence, child: x}
+			}
 			transcriptChanged = false
 			break
 		}
