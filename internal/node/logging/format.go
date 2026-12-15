@@ -12,6 +12,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/google/uuid"
 )
 
 // File, remote and diagnostic records share this single field policy. Local
@@ -34,7 +35,7 @@ var fields = []struct {
 	{"package", local}, {"digest", local}, {"settings_revision", local}, {"handler", local}, {"invocation", local},
 	{"call", local}, {"artifact_id", local}, {"attachment_id", local}, {"revision", local}, {"command", local},
 	{"operation", public}, {"stage", local}, {"detail", local}, {"source_kind", local}, {"reason", local},
-	{"command_stage", local}, {"configuration_reason", local},
+	{"command_stage", local}, {"configuration_reason", local}, {"report_ref", local},
 	{"cause_code", public}, {"cause_component", local}, {"cause_category", local}, {"upstream_status", local},
 	{"websocket_close_code", local}, {"attempt", local}, {"limit", local}, {"request_mode", local}, {"transport", local},
 	{"connection_reused", local}, {"communication_outcome", local}, {"execution_outcome", local},
@@ -70,17 +71,21 @@ func collect(record slog.Record) Fields {
 		}
 		switch value := attr.Value.Resolve(); value.Kind() {
 		case slog.KindString:
-			text := []rune(strings.Map(func(r rune) rune {
+			// Do not allocate a rune slice proportional to a provider's error body.
+			var text [256]rune
+			n := 0
+			for _, r := range value.String() {
 				if unicode.IsControl(r) {
-					return -1
+					continue
 				}
-				return r
-			}, value.String()))
-			if len(text) > 256 {
-				text = text[:256]
+				text[n] = r
+				n++
+				if n == len(text) {
+					break
+				}
 			}
-			if len(text) > 0 {
-				out[attr.Key] = string(text)
+			if n > 0 {
+				out[attr.Key] = string(text[:n])
 			}
 		case slog.KindInt64:
 			out[attr.Key] = value.Int64()
@@ -165,6 +170,16 @@ func token(value string) bool {
 	return true
 }
 
+// ValidReportRef accepts only canonical, random v4 references. In particular
+// a request's timestamped v7 identifier is not a report reference.
+func ValidReportRef(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	id, err := uuid.Parse(s)
+	return err == nil && id.Version() == 4 && id.Variant() == uuid.RFC4122 && id.String() == s
+}
+
 // Remote is the part of a record that may leave the process: public tokens
 // and counters, a valid application version, and a package only as
 // "third_party". Configuration reasons and command stages use closed lists.
@@ -190,6 +205,9 @@ func Remote(values Fields) Fields {
 				safe[field.name] = value
 			}
 		}
+	}
+	if ref, _ := values["report_ref"].(string); safe["phase"] == Failed && ValidReportRef(ref) {
+		safe["report_ref"] = ref
 	}
 	if name, _ := values["package"].(string); name != "" {
 		safe["package"] = "third_party"
@@ -290,6 +308,19 @@ const (
 // final mebibyte, each reduced by Remote, one JSON object per line. An empty
 // path gives an empty attachment.
 func Tail(path string) ([]byte, error) {
+	return tail(path, "", time.Time{})
+}
+
+// IncidentTail includes only a short window surrounding a specific error the
+// user chose. Never fall back to sending the full log if the record expired.
+func IncidentTail(path, ref string, since time.Time) ([]byte, error) {
+	if !ValidReportRef(ref) || path == "" {
+		return nil, ErrUnavailable
+	}
+	return tail(path, ref, since)
+}
+
+func tail(path, ref string, since time.Time) ([]byte, error) {
 	if path == "" {
 		return []byte{}, nil
 	}
@@ -315,12 +346,31 @@ func Tail(path string) ([]byte, error) {
 		_, text, _ = strings.Cut(text, "\n")
 	}
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines) > tailLines {
+	if ref != "" {
+		found := false
+		for i := len(lines) - 1; i >= 0; i-- {
+			if !strings.Contains(lines[i], ref) {
+				continue
+			}
+			row, ok := parse(strings.TrimSuffix(lines[i], "\r"), since)
+			if !ok || row["level"] != "ERROR" || row["report_ref"] != ref || row["area"] != "command" {
+				continue
+			}
+			lines = lines[max(0, i-50):min(len(lines), i+21)]
+			found = true
+			break
+		}
+		if !found {
+			return nil, ErrUnavailable
+		}
+	} else if len(lines) > tailLines {
 		lines = lines[len(lines)-tailLines:]
 	}
 	out := []byte{}
 	for _, entry := range lines {
-		if values, valid := parse(strings.TrimSuffix(entry, "\r")); valid {
+		if values, valid := parse(strings.TrimSuffix(entry, "\r"), since); valid {
+			// The selected reference belongs to the report context only.
+			delete(values, "report_ref")
 			encoded, err := json.Marshal(values)
 			if err != nil {
 				continue
@@ -332,12 +382,12 @@ func Tail(path string) ([]byte, error) {
 }
 
 // parse reads a line this package wrote. Anything else is not a record.
-func parse(entry string) (Fields, bool) {
+func parse(entry string, since time.Time) (Fields, bool) {
 	header := strings.SplitN(entry, " ", 4)
 	if len(header) < 3 {
 		return nil, false
 	}
-	if _, err := time.Parse(time.RFC3339Nano, header[0]); err != nil {
+	if at, err := time.Parse(time.RFC3339Nano, header[0]); err != nil || at.Before(since) {
 		return nil, false
 	}
 	level := header[1]

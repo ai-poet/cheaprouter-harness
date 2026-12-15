@@ -65,7 +65,6 @@ require (
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.43.0
 	google.golang.org/genai v1.76.0
-	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	lukechampine.com/blake3 v1.4.1
 	modernc.org/sqlite v1.62.0
 	rsc.io/qr v0.2.0

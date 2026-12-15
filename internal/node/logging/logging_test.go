@@ -2,7 +2,6 @@ package logging
 
 import (
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -119,9 +118,6 @@ func TestLogPrivacyFilter(t *testing.T) {
 		}
 		if Directory() != filepath.Join(profile, "logs") {
 			t.Fatalf("directory = %q", Directory())
-		}
-		if file := installed.Load().file; file.MaxSize != maxFileMegabytes || file.MaxBackups != retainedFiles-1 || file.MaxAge != maxAgeDays || !file.Compress || file.Filename != filepath.Join(directory, "current.log") {
-			t.Fatalf("rotation = %+v", file)
 		}
 		// Before the first record the latest earlier file is the current one.
 		if path, err := CurrentFile(); err != nil || path != filepath.Join(directory, "2026-11-10.log") {
@@ -245,15 +241,18 @@ func TestLogPrivacyFilter(t *testing.T) {
 		entries, _ = os.ReadDir(directory)
 		backups := map[string]bool{}
 		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "current-") && (strings.HasSuffix(entry.Name(), ".log") || strings.HasSuffix(entry.Name(), ".log.gz")) {
+				backups[strings.TrimSuffix(entry.Name(), ".gz")] = true
+			}
 			info, err := entry.Info()
 			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
 				t.Fatal(err)
 			}
 			if info.Size() > maxFileMegabytes*1024*1024 {
 				t.Errorf("%s holds %d bytes", entry.Name(), info.Size())
-			}
-			if strings.HasPrefix(entry.Name(), "current-") && (strings.HasSuffix(entry.Name(), ".log") || strings.HasSuffix(entry.Name(), ".log.gz")) {
-				backups[strings.TrimSuffix(entry.Name(), ".gz")] = true
 			}
 		}
 		if len(backups) != 1 {
@@ -282,7 +281,7 @@ func TestLogPrivacyFilter(t *testing.T) {
 		again()
 	})
 
-	t.Run("legacy size rotates on install and oversized fails", func(t *testing.T) {
+	t.Run("oversized legacy file rotates on install", func(t *testing.T) {
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -295,12 +294,12 @@ func TestLogPrivacyFilter(t *testing.T) {
 			}
 		}
 		currentPath := filepath.Join(directory, "current.log")
-		if err := os.WriteFile(currentPath, make([]byte, 6*1024*1024), 0o600); err != nil {
+		if err := os.WriteFile(currentPath, make([]byte, (maxFileMegabytes+1)*1024*1024), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		closeLog, err := Install(profile, "desktop")
 		if err != nil {
-			t.Fatalf("legacy 6 MiB current.log failed to install: %v", err)
+			t.Fatalf("oversized legacy current.log failed to install: %v", err)
 		}
 		closeLog()
 		info, err := os.Stat(currentPath)
@@ -309,12 +308,6 @@ func TestLogPrivacyFilter(t *testing.T) {
 		}
 		if info.Size() > maxFileMegabytes*1024*1024 {
 			t.Fatalf("legacy current.log was not rotated: size=%d", info.Size())
-		}
-		if err := os.WriteFile(currentPath, make([]byte, (legacyMaxFileMegabytes+1)*1024*1024), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Install(profile, "desktop"); !errors.Is(err, ErrUnavailable) {
-			t.Fatalf("oversized current.log error = %v, want ErrUnavailable", err)
 		}
 	})
 }

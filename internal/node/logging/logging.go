@@ -4,7 +4,6 @@
 package logging
 
 import (
-	"gopkg.in/natefinch/lumberjack.v2"
 	"context"
 	"errors"
 	"fmt"
@@ -20,15 +19,14 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
 )
 
-// Bounded at ~7-25 MiB per application while retaining up to two weeks of
-// ordinary use: one active 5 MiB file plus four gzip-compressed backups.
+// Bounded at ten 10 MiB files (active plus gzip-compressed backups) while
+// retaining up to two weeks of ordinary use.
 const (
-	maxFileMegabytes       = 5
-	legacyMaxFileMegabytes = 10
-	retainedFiles          = 5
-	maxAgeDays             = 14
-	current                = "current.log"
-	lockName               = "writer.lock"
+	maxFileMegabytes = 10
+	retainedFiles    = 10
+	maxAgeDays       = 14
+	current          = "current.log"
+	lockName         = "writer.lock"
 )
 
 // Target is the message of every record this package owns. The handler
@@ -41,7 +39,7 @@ var ErrUnavailable = errors.New("logging is unavailable")
 type installation struct {
 	directory   string
 	application string
-	file        *lumberjack.Logger
+	file        *rotatingFile
 	lease       *os.File
 	previous    *slog.Logger
 	mu          sync.Mutex
@@ -52,7 +50,7 @@ type installation struct {
 var (
 	installMu sync.Mutex
 	installed atomic.Pointer[installation]
-	report    atomic.Pointer[func(slog.Level, Fields)]
+	report    atomic.Pointer[func(slog.Level, Fields, []uintptr)]
 )
 
 // Install starts the application's log under the profile at
@@ -93,15 +91,19 @@ func Install(profile, application string) (func(), error) {
 	}
 	path := filepath.Join(directory, current)
 	info, err := os.Lstat(path)
-	if err == nil && (!info.Mode().IsRegular() || info.Size() > legacyMaxFileMegabytes*1024*1024) || err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err == nil && !info.Mode().IsRegular() || err != nil && !errors.Is(err, os.ErrNotExist) {
 		_ = lease.Close()
 		return nil, ErrUnavailable
 	}
 	rotateLegacy := err == nil && info.Size() > maxFileMegabytes*1024*1024
 	value := &installation{directory: directory, application: application, lease: lease, previous: slog.Default(),
-		file: &lumberjack.Logger{Filename: path, MaxSize: maxFileMegabytes, MaxBackups: retainedFiles - 1, MaxAge: maxAgeDays, Compress: true}}
+		file: newRotatingFile(path)}
 	if rotateLegacy {
-		_ = value.file.Rotate()
+		if err := value.file.rotate(); err != nil {
+			_ = value.file.Close()
+			_ = lease.Close()
+			return nil, ErrUnavailable
+		}
 	}
 	installed.Store(value)
 	// Replacing the default handler routes the log package into slog, and
@@ -119,6 +121,7 @@ func Install(profile, application string) (func(), error) {
 		}
 		slog.SetDefault(value.previous)
 		installed.Store(nil)
+		report.Store(nil)
 		value.mu.Lock()
 		_ = value.file.Close()
 		failures := value.errors
@@ -207,6 +210,20 @@ func SetReport(receive func(slog.Level, Fields)) {
 		report.Store(nil)
 		return
 	}
+	wrapped := func(level slog.Level, fields Fields, _ []uintptr) {
+		receive(level, fields)
+	}
+	report.Store(&wrapped)
+}
+
+// SetReportWithTrace names the receiver of warning and error records along
+// with any origin stack PCs attached to the record, nil for none.
+// It is called on the logging goroutine and must not block.
+func SetReportWithTrace(receive func(slog.Level, Fields, []uintptr)) {
+	if receive == nil {
+		report.Store(nil)
+		return
+	}
 	report.Store(&receive)
 }
 
@@ -244,9 +261,13 @@ func (h *handler) Handle(ctx context.Context, record slog.Record) error {
 	if record.Level < slog.LevelDebug {
 		return nil
 	}
+	receive := report.Load()
+	if installed.Load() != h.owner {
+		return nil
+	}
 	values := collect(record)
-	if receive := report.Load(); receive != nil && record.Level >= slog.LevelWarn {
-		(*receive)(record.Level, values)
+	if receive != nil && record.Level >= slog.LevelWarn {
+		(*receive)(record.Level, values, extractStackPCs(record))
 	}
 	at := record.Time
 	if at.IsZero() {
@@ -260,6 +281,9 @@ func (h *handler) Handle(ctx context.Context, record slog.Record) error {
 func (value *installation) write(text string) error {
 	value.mu.Lock()
 	defer value.mu.Unlock()
+	if installed.Load() != value {
+		return ErrUnavailable
+	}
 	if value.failed {
 		value.errors++
 		return ErrUnavailable
