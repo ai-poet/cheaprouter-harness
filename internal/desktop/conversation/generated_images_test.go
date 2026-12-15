@@ -102,7 +102,7 @@ func TestGeneratedImageListGridAndSingleFallback(t *testing.T) {
 		tester := ui.NewTester(func(c *ui.Context) {
 			theme.Apply(c, "", theme.Light)
 			ui.Column(c).Fill().Children(func() {
-				state.blocks(c, "turn", []Block{{Kind: ImagesBlock, Generated: true, Images: []Image{first, second}}}, false, &childRowActions{})
+				state.blocks(c, "turn", []Block{{Kind: ImagesBlock, Generated: true, Images: []Image{first, second}}}, false, PhaseNone, &childRowActions{})
 			})
 		}, 720, 480)
 		tester.Frame()

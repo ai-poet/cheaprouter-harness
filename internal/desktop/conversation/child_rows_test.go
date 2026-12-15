@@ -167,25 +167,33 @@ func TestToolGroupKeepsEarlierFailureOnItsOwnRow(t *testing.T) {
 		theme.Apply(c, "", theme.Light)
 		p := theme.Of(c)
 		muted, danger = p.MutedForeground, p.Danger
-		headColor = rowColor(p, Summary(calls))
+		headColor = rowColor(p, conciseSummary(c, calls))
 		firstColor = rowColor(p, calls[0])
 		state.tools(c, calls)
 	}, 800, 360)
 	tester.SetLocale("en")
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
-	if headColor != muted || firstColor != danger {
-		t.Fatalf("group color=%v (want %v), earlier failed call color=%v (want %v)", headColor, muted, firstColor, danger)
+	if headColor != danger || firstColor != danger {
+		t.Fatalf("group color=%v (want %v), earlier failed call color=%v (want %v)", headColor, danger, firstColor, danger)
 	}
-	if !tester.HasText("last.go") || tester.HasText("first read failed") {
+	summaryLabel := i18n.In("en", "tool_summary_explored")
+	if !tester.HasText(summaryLabel) || tester.HasText("first read failed") {
 		t.Fatalf("folded tool group exposed the wrong state: %q", tester.Texts())
+	}
+	if err := tester.Click(summaryLabel); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText("last.go") {
+		t.Fatalf("expanding group did not show the tool kind row: %q", tester.Texts())
 	}
 	if err := tester.Click("last.go"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()
 	if !tester.HasText("first.go") || !tester.HasText("last.go") {
-		t.Fatalf("expanding group hid one of its tool rows: %q", tester.Texts())
+		t.Fatalf("expanding kind group hid one of its tool rows: %q", tester.Texts())
 	}
 	if err := tester.Click("first.go"); err != nil {
 		t.Fatal(err)
@@ -194,4 +202,5 @@ func TestToolGroupKeepsEarlierFailureOnItsOwnRow(t *testing.T) {
 	if !tester.HasText("first read failed") {
 		t.Fatalf("the earlier failed tool lost its own result: %q", tester.Texts())
 	}
+	_ = muted
 }

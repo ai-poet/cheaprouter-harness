@@ -690,8 +690,10 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 					}
 				})
 				ui.Divider(c).Background(p.Border)
-				// Model and child-wait activity occupy their own line below the status.
-				if phaseVisible && (modelLine || r.Phase == WaitingChildren) {
+				// Model activity occupies its own line below the status. Waiting on
+				// children waits below earlier output once there is any, and here
+				// while the reply has none.
+				if phaseVisible && (modelLine || r.Phase == WaitingChildren && len(blocks) == 0) {
 					phaseRow(c, r, t.ID, actions)
 				}
 				if from > 0 && workOpen {
@@ -712,6 +714,9 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 			if trailingModelLine {
 				phaseRow(c, r, t.ID, actions)
 			}
+		}
+		if phaseVisible && r.Phase == WaitingChildren && len(blocks) > 0 {
+			phaseRow(c, r, t.ID, actions)
 		}
 		if latest && !active && r.Changes != nil {
 			s.changes(c, t.ID, r.Changes, actions)
