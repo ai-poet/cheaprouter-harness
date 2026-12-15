@@ -62,6 +62,9 @@ func agentInput(command protocol.Command) (protocol.ConversationInput, error) {
 	return protocol.ConversationInput{}, invalid("pending input is not a message")
 }
 func validateAgentInput(message protocol.ConversationInput) error {
+	if message.LongTask {
+		return invalid("long-task execution is not supported")
+	}
 	seen := map[protocol.AttachmentID]bool{}
 	for _, id := range message.Attachments {
 		if seen[id] {

@@ -198,8 +198,10 @@ func readAgentUsage(ctx context.Context, db *sql.Conn, node protocol.NodeID, que
 		}
 		var tokens *protocol.ConversationUsage
 		var cost *protocol.UsageCost
+		var cacheRead *uint64
 		if usage.Input != nil && usage.Output != nil {
-			tokens = &protocol.ConversationUsage{Input: *usage.Input, Output: *usage.Output, CachedInput: optionalUint(usage.CacheRead), Reasoning: optionalUint(usage.Reasoning)}
+			cacheRead = validCacheRead(*usage.Input, usage.CacheRead)
+			tokens = &protocol.ConversationUsage{Input: *usage.Input, Output: *usage.Output, CachedInput: optionalUint(cacheRead), Reasoning: optionalUint(usage.Reasoning)}
 			if row.key.media.String != "image" && row.key.media.String != "video" {
 				key := usagePriceKey{scope: scope, input: *usage.Input, output: *usage.Output, cacheRead: optionalUint(usage.CacheRead), cacheWrite: optionalUint(usage.CacheWrite), reasoning: optionalUint(usage.Reasoning)}
 				if len(usage.Provider) == 0 && key == lastPriceKey {
@@ -219,23 +221,23 @@ func readAgentUsage(ctx context.Context, db *sql.Conn, node protocol.NodeID, que
 			continue
 		}
 		if tokens != nil {
-			if e = addUsageMetrics(&report.Totals, *tokens, usage.CacheRead, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&report.Totals, *tokens, cacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
-			if e = addUsageMetrics(&scope.group.Metrics, *tokens, usage.CacheRead, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&scope.group.Metrics, *tokens, cacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
 			day := int((usageFloor(ms, 86400000, offset) - report.Days[0].StartMs) / 86400000)
-			if e = addUsageMetrics(&report.Days[day].Metrics, *tokens, usage.CacheRead, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&report.Days[day].Metrics, *tokens, cacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
-			addUsageModel(&report.Days[day], request.Model, *tokens)
+			addUsageModel(&report.Days[day], request.Model, *tokens, cacheRead)
 			if ms >= recentStart {
 				bucket := int((usageFloor(ms, 1800000, offset) - report.Recent[0].StartMs) / 1800000)
-				if e = addUsageMetrics(&report.Recent[bucket].Metrics, *tokens, usage.CacheRead, cost, elapsed); e != nil {
+				if e = addUsageMetrics(&report.Recent[bucket].Metrics, *tokens, cacheRead, cost, elapsed); e != nil {
 					return report, e
 				}
-				addUsageModel(&report.Recent[bucket], request.Model, *tokens)
+				addUsageModel(&report.Recent[bucket], request.Model, *tokens, cacheRead)
 			}
 		}
 		request.Tokens, request.ElapsedUs = tokens, elapsed
@@ -371,14 +373,23 @@ func usageBuckets(start, end, width, offset int64) []protocol.UsagePoint {
 	}
 	return out
 }
-func addUsageModel(point *protocol.UsagePoint, model string, value protocol.ConversationUsage) {
+func validCacheRead(input uint64, cacheRead *uint64) *uint64 {
+	if cacheRead != nil && *cacheRead <= input {
+		return cacheRead
+	}
+	return nil
+}
+
+func addUsageModel(point *protocol.UsagePoint, model string, value protocol.ConversationUsage, cacheRead *uint64) {
 	if point.Models == nil {
 		point.Models = map[string]protocol.ConversationUsage{}
 	}
 	v := point.Models[model]
 	v.Input += value.Input
 	v.Output += value.Output
-	v.CachedInput += value.CachedInput
+	if valid := validCacheRead(value.Input, cacheRead); valid != nil {
+		v.CachedInput += *valid
+	}
 	v.Reasoning += value.Reasoning
 	point.Models[model] = v
 }
@@ -389,9 +400,9 @@ func addUsageMetrics(target *protocol.UsageMetrics, tokens protocol.Conversation
 	}
 	target.Tokens.Input += tokens.Input
 	target.Tokens.Output += tokens.Output
-	if cacheRead != nil && *cacheRead <= tokens.Input {
+	if valid := validCacheRead(tokens.Input, cacheRead); valid != nil {
 		target.CacheReadResponses++
-		target.Tokens.CachedInput += *cacheRead
+		target.Tokens.CachedInput += *valid
 	}
 	target.Tokens.Reasoning += tokens.Reasoning
 	if elapsed != nil {

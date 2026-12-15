@@ -172,17 +172,23 @@ func (node *Node) commandSpan(caller protocol.NodeID, request protocol.Request) 
 		return nil
 	}
 	class, name := commandObservation(request.Command), request.Command.Kind
+	var sourceKind string
 	switch {
 	case name == "read_plugin_conversation_value":
-		name = "read_conversation_value"
+		sourceKind, name = name, "read_conversation_value"
 	case class == changing || class == traced || class == slow:
 	case request.Plugin != nil:
-		name = "plugin_command"
+		// Only classified reads and other known transient commands reach this
+		// branch. Keep their kind locally without changing remote grouping.
+		sourceKind, name = name, "plugin_command"
 	case class == workspaceRead || class == readOnly || class == transfer:
 	default:
 		return nil
 	}
 	attrs := []slog.Attr{slog.String("command", name), slog.String("operation", name), slog.String("node", node.ID().String()), slog.String("caller", caller.String()), slog.String("request", request.ID.String())}
+	if sourceKind != "" {
+		attrs = append(attrs, slog.String("source_kind", sourceKind))
+	}
 	attrs = append(attrs, commandIdentifiers(request.Command.Data)...)
 	if plugin := request.Plugin; plugin != nil {
 		attrs = append(attrs, slog.String("package", plugin.Package.Name), slog.String("digest", plugin.Package.Digest), slog.Uint64("settings_revision", plugin.Package.SettingsRevision))

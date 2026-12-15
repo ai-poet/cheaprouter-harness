@@ -47,6 +47,8 @@ var fields = []struct {
 	{"duration_us", public}, {"first_token_us", local}, {"bytes", local}, {"count", public}, {"durable", local},
 	{"elapsed_us", public}, {"last_content_us", local},
 	{"retry_outcome", local}, {"reason_code", local}, {"attempts", local}, {"http_status", local},
+	{"response_format", local}, {"upstream_error_class", local}, {"output_bytes_bucket", local},
+	{"has_fence", local}, {"has_brace", local}, {"has_heading", local},
 	{"auth_flow", local}, {"auth_interface", local}, {"gateway_matches_login", local}, {"disable_succeeded", local},
 }
 
@@ -249,6 +251,12 @@ func Remote(values Fields) Fields {
 			switch stage {
 			case "plugin_http", "plugin_resources", "plugin_model", "plugin_storage":
 				safe["stage"] = stage
+			}
+		}
+		if safe["operation"] == "guide_queued_turn" && (safe["code"] == string(protocol.ErrorCodeConflict) || safe["code"] == string(protocol.ErrorCodeRevisionConflict)) {
+			switch reason, _ := values["reason_code"].(string); reason {
+			case "queue_revision_changed", "queue_item_not_pending", "queue_input_consumed", "recipient_stopping", "recipient_not_running":
+				safe["reason_code"] = reason
 			}
 		}
 		switch stage {

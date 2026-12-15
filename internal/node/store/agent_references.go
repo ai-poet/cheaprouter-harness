@@ -84,9 +84,10 @@ func ReadAgentReference(ctx context.Context, db *sql.Conn, node protocol.NodeID,
 		if sameHistoryContact(session, other) {
 			return nil
 		}
-		// Only a structured reference in the admitted user input grants an
-		// exception. A model-supplied ID or a mention on a past turn cannot.
-		if run.TurnOrigin == nil && session.Delegation == nil {
+		// Only a structured reference in trusted user-submitted input grants an
+		// exception. Automatic continuations, notices, delegated turns and
+		// module- or system-authored inputs cannot widen contact scope.
+		if trustedHistoryReferenceInput(run, session) {
 			input, err := queuedInvocationInput(ctx, db, source.Turn)
 			if err != nil {
 				return err
@@ -179,6 +180,16 @@ func historyContact(source protocol.Session) protocol.ConversationAssociation {
 
 func sameAssociationIdentity(a, b protocol.ConversationAssociation) bool {
 	return a.Namespace == b.Namespace && a.Kind == b.Kind && a.ID == b.ID
+}
+
+func trustedHistoryReferenceInput(run protocol.ConversationRun, session protocol.Session) bool {
+	return run.Kind == protocol.ConversationRunKindTask &&
+		session.Delegation == nil &&
+		run.TurnOrigin == nil &&
+		run.Module == "" &&
+		!run.Notice &&
+		!run.InputReadOnly() &&
+		(run.Continuation == nil || run.Continuation.User)
 }
 
 func sameHistoryContact(source, target protocol.Session) bool {

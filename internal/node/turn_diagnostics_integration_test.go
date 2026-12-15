@@ -44,18 +44,18 @@ func TestNodeTurnDiagnostics(t *testing.T) {
 			name: "502 attempts exhausted", responses: slices.Repeat([]int{http.StatusBadGateway}, model.MainRetries+1),
 			status: protocol.ConversationStatusFailed, faultKind: "model_recovery",
 			want: []diagnostic{{slog.LevelError, logging.Fields{"area": "agent", "operation": "model_request", "phase": logging.Failed, "code": "unavailable",
-				"retry_outcome": "failed", "reason_code": "model_unavailable", "attempts": uint64(model.MainRetries + 1), "http_status": uint64(http.StatusBadGateway)}}},
+				"retry_outcome": "failed", "reason_code": "model_unavailable", "attempts": uint64(model.MainRetries + 1), "http_status": uint64(http.StatusBadGateway), "response_format": "empty"}}},
 		},
 		{
 			name: "authentication failure after HTTP resend", responses: []int{http.StatusUnauthorized, http.StatusUnauthorized},
 			status: protocol.ConversationStatusFailed, faultKind: "model_request",
 			want: []diagnostic{{slog.LevelError, logging.Fields{"area": "agent", "operation": "model_request", "phase": logging.Failed, "code": "unavailable",
-				"retry_outcome": "failed", "reason_code": "model_authentication", "attempts": uint64(2), "http_status": uint64(http.StatusUnauthorized)}}},
+				"retry_outcome": "failed", "reason_code": "model_authentication", "attempts": uint64(2), "http_status": uint64(http.StatusUnauthorized), "response_format": "empty"}}},
 		},
 		{
 			name: "retry recovers", responses: []int{http.StatusBadGateway, http.StatusOK}, status: protocol.ConversationStatusCompleted,
 			want: []diagnostic{{slog.LevelWarn, logging.Fields{"area": "agent", "operation": "model_request", "phase": logging.Completed, "code": "unavailable",
-				"retry_outcome": "recovered", "reason_code": "model_unavailable", "attempts": uint64(2), "http_status": uint64(http.StatusBadGateway)}}},
+				"retry_outcome": "recovered", "reason_code": "model_unavailable", "attempts": uint64(2), "http_status": uint64(http.StatusBadGateway), "response_format": "empty"}}},
 		},
 		{
 			name: "empty output then success", responses: []int{turnDiagnosticEmpty, http.StatusOK}, status: protocol.ConversationStatusCompleted,

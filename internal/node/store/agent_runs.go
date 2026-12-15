@@ -501,14 +501,11 @@ func ClaimNext(ctx context.Context, db *sql.Conn, now time.Time, held ...protoco
 	}
 }
 
-// IsLongTask is shared by run publication and the execution policy. A
-// directory discussion may forward a request to a worker without running a
-// long task itself; Association.IsDirectoryDiscussion covers discussion-only
-// bot and team sessions in this baseline.
+// IsLongTask is shared by run publication and the execution policy. Long-task
+// execution is not enabled in this baseline, so admitted and claimed runs
+// never advertise long-task capability.
 func (inv *AgentInvocation) IsLongTask() bool {
-	return inv.Message.LongTask && inv.Provider != nil && inv.Run.Kind == protocol.ConversationRunKindTask &&
-		!inv.Run.Notice && inv.Run.Continuation == nil && inv.Session.Delegation == nil &&
-		inv.Turn.Config.Mode != protocol.WorkModePlan && !inv.Session.Association.IsDirectoryDiscussion()
+	return false
 }
 
 func claimAgentInvocation(ctx context.Context, db *sql.Conn, turn protocol.TurnID, now time.Time) (*AgentInvocation, []protocol.Event, error) {

@@ -110,10 +110,13 @@ func admitContinuation(ctx context.Context, db *sql.Conn, node, caller protocol.
 	}
 	// A long task owns all of its retries. An after-turn callback may
 	// observe completion, but cannot restart it or extend its deadline.
+	// New requests reject LongTask at admission and IsLongTask is disabled,
+	// while legacy runs or inputs marked long_task remain closed to automatic
+	// continuations.
 	if input.After != nil || !input.User {
 		var latest string
 		var longTask bool
-		e := db.QueryRowContext(ctx, `SELECT t.id,coalesce(json_extract(cast(a.input AS TEXT),'$.long_task'),0)
+		e := db.QueryRowContext(ctx, `SELECT t.id,coalesce(json_extract(a.body,'$.long_task'),0)!=0 OR coalesce(json_extract(cast(a.input AS TEXT),'$.long_task'),0)!=0
 			FROM turns t JOIN agent_runs a ON a.turn=t.id WHERE t.session=?1 ORDER BY t.rowid DESC LIMIT 1`, session.ID.String()).Scan(&latest, &longTask)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return protocol.Output{}, nil, e

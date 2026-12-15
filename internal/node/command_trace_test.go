@@ -1,19 +1,25 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/plugins"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/telemetry"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
@@ -134,5 +140,127 @@ func TestCommandTraceKeepsUncertainOutcomesAndDropsRetryMarkers(t *testing.T) {
 	trace.replay(&protocol.Fault{Code: protocol.ErrorCodeOutcomeUnknown})
 	if trace.stage != "" || trace.stack.Key != "" || trace.replayed {
 		t.Fatal("an internal retry or unknown outcome looked like a completed failure")
+	}
+}
+
+func TestModelRequestAndPluginCommandTelemetryEndToEnd(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(root, "profile")
+	closeLog, err := logging.Install(profile, "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeLog)
+
+	server := newSentryFixture(t)
+	usage := &usageFixture{}
+	node, err := StartWithOptions(t.Context(), profile, Options{
+		MCP: fixtureMCPOptions(),
+		Telemetry: telemetry.Options{
+			Transport: usage,
+			Timer:     usage.timer,
+			Lookup:    environment(map[string]string{"SAILRY_SENTRY_DSN": server.dsn()}),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = node.Stop(context.Background()) })
+
+	// Install a fixture plugin without a settings contribution so a transient
+	// read_plugin_settings call normalizes to plugin_command with source_kind.
+	var ref protocol.PluginReference
+	if err := node.profile.Store.Node.Write(t.Context(), func(db *sql.Conn) error {
+		info := protocol.DefaultPluginInfo()
+		info.Summary.Name = "secret-plugin-fixture"
+		info.Summary.Version = new("0.1.0")
+		info.Summary.Digest = strings.Repeat("a", 64)
+		info.Summary.Enabled = true
+		info.Summary.Compatibility = protocol.PluginCompatibility{Kind: "compatible"}
+		ext := protocol.DefaultPluginExtension()
+		ext.ApiVersion = "v1"
+		info.Extension = &ext
+		installed, err := store.InstallPlugin(t.Context(), db, info, 0, true)
+		if err != nil {
+			return err
+		}
+		ref = plugins.PackageReference(installed)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Production model_request emitter through logging.Emit -> handler -> Remote -> telemetry.
+	recordModelRequest(model.RequestObservation{
+		Outcome:        model.RequestFailed,
+		Attempts:       3,
+		Failure:        model.Unavailable,
+		Status:         http.StatusBadGateway,
+		ResponseFormat: model.ResponseFormatHTML,
+		UpstreamClass:  model.UpstreamErrorHTMLGateway,
+	})
+
+	// 2. Real Node.Dispatch of a plugin read command -> commandSpan(plugin_command + source_kind) -> stage=plugin_resources.
+	pluginReq := protocol.NewRequest(node.ID(), protocol.Command{
+		Kind: "read_plugin_settings",
+		Data: protocol.CommandReadPluginSettingsPayload{Package: ref},
+	})
+	pluginReq.Plugin = &protocol.PluginContext{
+		Package: ref,
+		Surface: protocol.PluginDesktopSurface{Kind: "settings"},
+	}
+	if resp := dispatchFixture(t, node, node.ID(), pluginReq); resp.Fault == nil || resp.Fault.Code != protocol.ErrorCodePermissionDenied {
+		t.Fatalf("expected permission_denied for plugin without settings contribution, got %+v", resp.Fault)
+	}
+
+	for deadline := time.Now().Add(testBudget() / 3); server.count() < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Sentry reports = %d, want 2", server.count())
+		}
+	}
+
+	server.mu.Lock()
+	bodies := append([][]byte(nil), server.bodies[:2]...)
+	server.mu.Unlock()
+
+	var sawModel, sawPlugin bool
+	for _, raw := range bodies {
+		if bytes.Contains(raw, []byte("secret-plugin-fixture")) || bytes.Contains(raw, []byte("read_plugin_settings")) || bytes.Contains(raw, []byte("source_kind")) {
+			t.Fatalf("Sentry report leaked local plugin identifiers or source_kind: %s", raw)
+		}
+		lines := bytes.Split(raw, []byte("\n"))
+		if len(lines) < 3 {
+			t.Fatalf("malformed Sentry envelope: %s", raw)
+		}
+		var event struct {
+			Message  string                    `json:"message"`
+			Tags     map[string]string         `json:"tags"`
+			Contexts map[string]map[string]any `json:"contexts"`
+		}
+		if err := json.Unmarshal(lines[2], &event); err != nil {
+			t.Fatal(err)
+		}
+		switch event.Message {
+		case "agent.model_request:unavailable:model_unavailable:html_gateway":
+			sawModel = true
+			if event.Tags["sailry.response_format"] != "html" || event.Tags["sailry.upstream_error_class"] != "html_gateway" ||
+				event.Contexts["sailry"]["response_format"] != "html" || event.Contexts["sailry"]["upstream_error_class"] != "html_gateway" {
+				t.Fatalf("model_request event missing structured fields: tags=%v ctx=%v", event.Tags, event.Contexts["sailry"])
+			}
+		case "command.plugin_command:permission_denied:plugin_resources":
+			sawPlugin = true
+			if event.Tags["sailry.stage"] != "plugin_resources" || event.Contexts["sailry"]["stage"] != "plugin_resources" ||
+				event.Contexts["sailry"]["package"] != "third_party" {
+				t.Fatalf("plugin_command event missing mapped stage: tags=%v ctx=%v", event.Tags, event.Contexts["sailry"])
+			}
+		default:
+			t.Fatalf("unexpected Sentry event message %q: %s", event.Message, lines[2])
+		}
+	}
+	if !sawModel || !sawPlugin {
+		t.Fatalf("missing expected reports: sawModel=%v sawPlugin=%v", sawModel, sawPlugin)
 	}
 }

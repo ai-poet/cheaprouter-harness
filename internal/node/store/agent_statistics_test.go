@@ -363,8 +363,41 @@ func TestAgentStatisticsCacheCoverage(t *testing.T) {
 			return err
 		}
 		report := output.Data.(protocol.UsageReport)
-		if report.Totals.Tokens == nil || report.Totals.Tokens.Input != 162 || report.Totals.Tokens.CachedInput != 60 || report.Totals.CacheReadResponses != 1 {
+		wantTokens := protocol.ConversationUsage{Input: 162, Output: 33, CachedInput: 60}
+		if report.Totals.Tokens == nil || *report.Totals.Tokens != wantTokens || report.Totals.CacheReadResponses != 1 {
 			return fmt.Errorf("usage report totals after invalid cache read: %+v", report.Totals)
+		}
+		if len(report.Groups) != 1 || report.Groups[0].Metrics.Tokens == nil || *report.Groups[0].Metrics.Tokens != wantTokens || report.Groups[0].Metrics.CacheReadResponses != 1 {
+			return fmt.Errorf("usage report groups after invalid cache read: %+v", report.Groups)
+		}
+		checkBuckets := func(label string, buckets []protocol.UsagePoint) error {
+			var sumMetrics, sumModels protocol.ConversationUsage
+			var cacheResponses uint64
+			var active int
+			for _, point := range buckets {
+				if point.Metrics.Tokens != nil {
+					active++
+					sumMetrics.Input += point.Metrics.Tokens.Input
+					sumMetrics.Output += point.Metrics.Tokens.Output
+					sumMetrics.CachedInput += point.Metrics.Tokens.CachedInput
+					cacheResponses += point.Metrics.CacheReadResponses
+				}
+				if modelTokens, ok := point.Models["fixture"]; ok {
+					sumModels.Input += modelTokens.Input
+					sumModels.Output += modelTokens.Output
+					sumModels.CachedInput += modelTokens.CachedInput
+				}
+			}
+			if active != 1 || sumMetrics != wantTokens || sumModels != wantTokens || cacheResponses != 1 {
+				return fmt.Errorf("%s buckets mismatched totals: active=%d metrics=%+v models=%+v cacheReadResponses=%d", label, active, sumMetrics, sumModels, cacheResponses)
+			}
+			return nil
+		}
+		if err := checkBuckets("Days", report.Days); err != nil {
+			return err
+		}
+		if err := checkBuckets("Recent", report.Recent); err != nil {
+			return err
 		}
 		return nil
 	}); err != nil {

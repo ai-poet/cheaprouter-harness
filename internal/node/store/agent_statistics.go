@@ -124,12 +124,13 @@ func agentStatisticsMetrics(ctx context.Context, db *sql.Conn, session protocol.
 			value := uint64(row.elapsed.Int64)
 			elapsed = &value
 		}
-		tokens := protocol.ConversationUsage{Input: optionalUint(row.usage.Input), Output: optionalUint(row.usage.Output), CachedInput: optionalUint(row.usage.CacheRead), Reasoning: optionalUint(row.usage.Reasoning)}
+		cacheRead := validCacheRead(optionalUint(row.usage.Input), row.usage.CacheRead)
+		tokens := protocol.ConversationUsage{Input: optionalUint(row.usage.Input), Output: optionalUint(row.usage.Output), CachedInput: optionalUint(cacheRead), Reasoning: optionalUint(row.usage.Reasoning)}
 		total := &result
 		if row.delegated {
 			total = &delegated
 		}
-		if err = addUsageMetrics(total, tokens, row.usage.CacheRead, cost, elapsed); err != nil {
+		if err = addUsageMetrics(total, tokens, cacheRead, cost, elapsed); err != nil {
 			return result, delegated, err
 		}
 	}

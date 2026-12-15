@@ -59,6 +59,73 @@ func TestLogPrivacyFilter(t *testing.T) {
 			}
 		}
 	})
+	t.Run("structured model, compaction, plugin and queue diagnostics are closed", func(t *testing.T) {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile := filepath.Join(root, "profile")
+		closeLog, err := Install(profile, "host")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeLog()
+
+		var reported []Fields
+		SetReport(func(_ slog.Level, values Fields) {
+			reported = append(reported, Remote(values))
+		})
+		defer SetReport(nil)
+
+		Emit(slog.LevelWarn,
+			slog.String("area", "agent"), slog.String("operation", "compaction_summary"), slog.String("phase", Failed),
+			slog.String("session", "private-session"), slog.String("model", "private-model"),
+			slog.Int("output_bytes", 42), slog.String("output_bytes_bucket", "tiny"), slog.String("response_format", "plain_text"),
+			slog.Bool("has_fence", true), slog.Bool("has_brace", false), slog.Bool("has_heading", true),
+		)
+		Emit(slog.LevelError,
+			slog.String("area", "agent"), slog.String("operation", "model_request"), slog.String("phase", Failed),
+			slog.String("code", "unavailable"), slog.String("retry_outcome", "failed"), slog.String("reason_code", "model_unavailable"),
+			slog.Uint64("attempts", 3), slog.Uint64("http_status", 502),
+			slog.String("response_format", "html"), slog.String("upstream_error_class", "html_gateway"),
+		)
+		Emit(slog.LevelError,
+			slog.String("area", "command"), slog.String("operation", "plugin_command"), slog.String("phase", Failed),
+			slog.String("code", "permission_denied"), slog.String("source_kind", "read_plugin_settings"), slog.String("package", "secret.plugin"),
+		)
+		Emit(slog.LevelWarn,
+			slog.String("area", "command"), slog.String("operation", "guide_queued_turn"), slog.String("phase", Failed),
+			slog.String("code", "conflict"), slog.String("reason_code", "recipient_stopping"),
+		)
+
+		want := []Fields{
+			{"area": "agent", "operation": "compaction_summary", "phase": Failed, "output_bytes_bucket": "tiny", "response_format": "plain_text", "has_fence": true, "has_brace": false, "has_heading": true},
+			{"area": "agent", "operation": "model_request", "phase": Failed, "code": "unavailable", "retry_outcome": "failed", "reason_code": "model_unavailable", "attempts": uint64(3), "http_status": uint64(502), "response_format": "html", "upstream_error_class": "html_gateway"},
+			{"area": "command", "operation": "plugin_command", "phase": Failed, "code": "permission_denied", "stage": "plugin_resources", "package": "third_party"},
+			{"area": "command", "operation": "guide_queued_turn", "phase": Failed, "code": "conflict", "reason_code": "recipient_stopping"},
+		}
+		if !reflect.DeepEqual(reported, want) {
+			t.Fatalf("reported = %+v, want %+v", reported, want)
+		}
+		path, err := CurrentFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tail, err := Tail(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, expected := range []string{`"response_format":"html"`, `"upstream_error_class":"html_gateway"`, `"output_bytes_bucket":"tiny"`, `"has_fence":true`, `"stage":"plugin_resources"`, `"reason_code":"recipient_stopping"`} {
+			if !strings.Contains(string(tail), expected) {
+				t.Errorf("tail missing %s: %s", expected, tail)
+			}
+		}
+		for _, forbidden := range []string{"private-session", "private-model", "output_bytes\":", "read_plugin_settings", "secret.plugin", "source_kind"} {
+			if strings.Contains(string(tail), forbidden) {
+				t.Errorf("tail leaked %s: %s", forbidden, tail)
+			}
+		}
+	})
 	t.Run("first install creates private storage", func(t *testing.T) {
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
