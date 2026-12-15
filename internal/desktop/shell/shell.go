@@ -590,7 +590,7 @@ func (a *App) nav(c *ui.Context, f frame, panel ui.Color) {
 	a.Sidebar.Preview = a.Preview || a.Demo()
 	p := theme.Of(c)
 	paneSlot(c.Key("nav"), f.navWidth, f.nav).Children(func() {
-		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.navWidth).Shrink(0), p.Sidebar.Alpha(float32(panel.A)/255), a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).
+		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.navWidth).Shrink(0).ClipX(), p.Sidebar.Alpha(float32(panel.A)/255), a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).
 			BorderWidth(0, 1, 0, 0).BorderColor(a.shellBorder(c, p.SidebarBorder, min(a.Surfaces.Sidebar, a.Surfaces.Main)))
 		kit.Draws(col, kit.Backdrop(c, "background.sidebar")).Children(func() {
 			if a.Page == SettingsPage {
@@ -644,7 +644,7 @@ func (a *App) details(c *ui.Context, f frame, fill ui.Color) {
 		}
 	}
 	paneSlot(c.Key("details"), f.panelW, f.details).Justify(ui.End).Children(func() {
-		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.panelW).Shrink(0), fill, a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).BorderWidth(0, 0, 0, 1).BorderColor(a.shellBorder(c, p.Border, a.Surfaces.Main))
+		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.panelW).Shrink(0).ClipX(), fill, a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).BorderWidth(0, 0, 0, 1).BorderColor(a.shellBorder(c, p.Border, a.Surfaces.Main))
 		a.pane(c, col, &a.panelPane, true, func() {
 			if a.extensionDetails() {
 				a.Settings.CloseDetails()

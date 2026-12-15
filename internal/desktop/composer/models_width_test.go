@@ -1,6 +1,11 @@
 package composer
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
+)
 
 func TestModelDisplayAndShortName(t *testing.T) {
 	cases := []struct {
@@ -92,5 +97,31 @@ func TestEscapeDoesNotStopRunningTurnWhileModelPopoverOpen(t *testing.T) {
 	}
 	if s.Escape(nil) {
 		t.Fatal("Escape() should not consume Escape while the settings popover is open")
+	}
+}
+
+func TestPopoverWidthCompensatesThemePackageBorder(t *testing.T) {
+	pkg := &theme.Package{ID: "width-probe", Light: &theme.Variant{}, Dark: &theme.Variant{}}
+	theme.SetInstalled([]*theme.Package{pkg})
+	defer theme.SetInstalled(nil)
+	s := New("claude-opus-5-5")
+	s.picker, s.layer = true, layerModels
+	for _, tc := range []struct {
+		id   string
+		want float32
+	}{
+		{"", pickerWidth + 2*12},
+		{pkg.ID, pickerWidth + 2*(12+1)},
+	} {
+		var got float32
+		tt := ui.NewTesterWith(func(c *ui.Context) {
+			theme.Apply(c, tc.id, theme.Light)
+			got = s.popoverWidth(c, 12)
+			ui.Box(c).Fill()
+		}, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
+		tt.Frame()
+		if got != tc.want {
+			t.Errorf("theme %q: picker width %v, want %v", tc.id, got, tc.want)
+		}
 	}
 }

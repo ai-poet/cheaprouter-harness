@@ -1,6 +1,8 @@
 package kit
 
 import (
+	"strconv"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/egoist/mygo/ui"
 )
@@ -50,10 +52,16 @@ func NavigationTabs(c *ui.Context, tabs []NavigationTab, props NavigationTabsPro
 	scroll := ui.ScrollHorizontal(c).FillWidth().Scrollbars(false)
 	at := ui.Local(scroll, "navigation-tabs-scroll", func() ui.ScrollState { return ui.ScrollState{} })
 	last := ui.Local(scroll, "revealed", func() string { return "" })
-	reveal := *last != props.Selected
+	revealed := props.Selected
+	for _, tab := range tabs {
+		revealed += "\x00" + tab.ID
+	}
+	reveal := *last != revealed
 	if w := scroll.LayoutBounds().W; w > 0 {
-		*last = props.Selected
 		width = min(width, w)
+		revealed += "\x00" + strconv.FormatFloat(float64(width), 'g', -1, 32)
+		reveal = *last != revealed
+		*last = revealed
 	}
 	scroll.TrackScroll(at).HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind != ui.InputScroll || ev.DX != 0 || ev.DY == 0 || at.MaxX <= 0 {

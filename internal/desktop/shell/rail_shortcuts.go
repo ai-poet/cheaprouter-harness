@@ -5,6 +5,7 @@ import (
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -84,6 +85,14 @@ func (a *App) railShortcuts(c *ui.Context) {
 	for _, r := range panel.Resources {
 		if r.Mods == ui.Cmd && r.Key >= ui.Key0 && r.Key <= ui.Key9 {
 			reserved[r.Key-ui.Key0] = true
+		}
+	}
+	for _, s := range settings.Registry {
+		if !s.System {
+			continue
+		}
+		if b, ok := a.binding(s); ok && b.Mods == ui.Cmd && b.Key >= ui.Key0 && b.Key <= ui.Key9 {
+			reserved[b.Key-ui.Key0] = true
 		}
 	}
 	count := 1 // More

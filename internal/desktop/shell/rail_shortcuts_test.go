@@ -108,3 +108,16 @@ func TestPanelToggleShortcutHint(t *testing.T) {
 		t.Fatalf("disabled shortcut retained a hint: %q", a.panelHint)
 	}
 }
+
+func TestRailSkipsSystemShortcutDigit(t *testing.T) {
+	a, tt := newTester(t)
+	a.Settings.Keys.Record("system.activate")
+	a.Settings.Keys.Take(settings.Chord{Mods: ui.Cmd, Key: ui.Key1})
+	tt.HoldModifiers(ui.Cmd)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if a.railHint(0) != "" || a.railHints[1] != "2" {
+		t.Fatalf("system shortcut digit was not reserved: %q", a.railHints)
+	}
+}

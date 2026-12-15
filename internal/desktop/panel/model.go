@@ -182,6 +182,9 @@ type State struct {
 	// project, which takes the tabs restored at start-up.
 	pr     *Project
 	synced bool
+	// mount counts the panels mounted into this State; it keeps a tab drag
+	// from one mount (conversation) from touching the next.
+	mount uint64
 
 	// Cwd is the folder a new terminal starts in, the shown project's
 	// (the shell sets it).
@@ -317,6 +320,7 @@ func (s *State) Reserve(tabs ...Tab) {
 // Restored tabs come from the saved window state: the project takes their
 // files and diffs as it does at start-up (Sync).
 func (s *State) Mount(tabs []Tab, active Tab, restored bool) {
+	s.mount++
 	s.Tabs = nil
 	for _, t := range tabs {
 		if t.valid() {

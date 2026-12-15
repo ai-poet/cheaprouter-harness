@@ -354,7 +354,7 @@ func (s *State) popoverWidth(c *ui.Context, pad float32) float32 {
 	if s.layer != layerModels {
 		return width
 	}
-	target := pickerWidth + 2*pad
+	target := pickerWidth + 2*(pad+kit.FloatingInset(theme.Of(c)))
 	if w > 0 && limit > 0 {
 		target = min(target, limit)
 	}

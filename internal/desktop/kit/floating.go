@@ -114,6 +114,16 @@ func darkShadow(p *theme.Palette, el ui.Element, dialog bool) ui.Element {
 	return el.Shadow(0, 5, 16, -3, ink.Alpha(.16))
 }
 
+// FloatingInset is the layout edge Floating adds inside an element: one DIP
+// per side for a theme package's border, none for the built-in theme, whose
+// rim is drawn with an inset shadow.
+func FloatingInset(p *theme.Palette) float32 {
+	if p.Variant != nil {
+		return 1
+	}
+	return 0
+}
+
 // floatingEdge is a step off the frost: lighter in dark mode, darker in
 // light. It is translucent, so it follows what shows through.
 func floatingEdge(p *theme.Palette) ui.Color {
