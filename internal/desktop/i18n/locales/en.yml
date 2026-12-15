@@ -1065,6 +1065,7 @@ telemetry_metrics_description: Anonymous feature counts
 telemetry_reset_action: Reset
 telemetry_saved: Privacy settings saved
 telemetry_send_action: Send diagnostics
+telemetry_send_incident: Report error at %{time}
 telemetry_support: Support
 telemetry_title: Diagnostics and privacy
 telemetry_unknown: The result is unknown. Reload to check
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: Could not confirm diagnostic delivery
 settings_build_debug: Development
 settings_build_release: Release
 updates_source_unready: The update source is not configured
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: Update metadata is invalid
 updates_signature_invalid: The update signature is invalid
 updates_digest_invalid: The update package is damaged

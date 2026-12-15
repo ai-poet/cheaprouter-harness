@@ -154,6 +154,7 @@ type Model struct {
 	SaveTrace           func()
 	ClearAllTraces      func()
 	SendDiagnostics     func()
+	RecentDiagnostic    func() (time.Time, func())
 	SaveTerminal        func()
 	ProviderActions     ProviderActions
 	ConnectorActions    *ConnectorActions

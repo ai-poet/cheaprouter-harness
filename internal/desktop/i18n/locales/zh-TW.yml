@@ -1065,6 +1065,7 @@ telemetry_metrics_description: 匿名功能使用次數
 telemetry_reset_action: 重設
 telemetry_saved: 隱私設定已儲存
 telemetry_send_action: 傳送診斷資訊
+telemetry_send_incident: Report error at %{time}
 telemetry_support: 支援
 telemetry_title: 診斷與隱私
 telemetry_unknown: 結果未知，請重新載入確認
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: 無法確認診斷資訊已送達
 settings_build_debug: 開發版
 settings_build_release: 釋出版
 updates_source_unready: 更新源尚未配置
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: 更新資訊無效
 updates_signature_invalid: 更新簽名無效
 updates_digest_invalid: 更新包已損壞

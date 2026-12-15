@@ -1065,6 +1065,7 @@ telemetry_metrics_description: 匿名功能使用次数
 telemetry_reset_action: 重置
 telemetry_saved: 隐私设置已保存
 telemetry_send_action: 发送诊断信息
+telemetry_send_incident: 上报 %{time} 的错误
 telemetry_support: 支持
 telemetry_title: 诊断与隐私
 telemetry_unknown: 结果未知，请重新加载确认
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: 未能确认诊断信息已送达
 settings_build_debug: 开发版
 settings_build_release: 发布版
 updates_source_unready: 更新源尚未配置
+updates_check_failed: 检查更新失败
+updates_access_denied: 更新服务器拒绝访问
+updates_rate_limited: 更新请求过于频繁，请稍后再试
 updates_manifest_invalid: 更新信息无效
 updates_signature_invalid: 更新签名无效
 updates_digest_invalid: 更新包已损坏

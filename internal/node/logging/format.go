@@ -34,7 +34,7 @@ var fields = []struct {
 	{"turn", local}, {"worktree", local}, {"role", local}, {"provider", local}, {"provider_name", local}, {"model", local},
 	{"package", local}, {"digest", local}, {"settings_revision", local}, {"handler", local}, {"invocation", local},
 	{"call", local}, {"artifact_id", local}, {"attachment_id", local}, {"revision", local}, {"command", local},
-	{"operation", public}, {"stage", local}, {"detail", local}, {"source_kind", local}, {"reason", local},
+	{"operation", public}, {"origin_operation", local}, {"stage", local}, {"detail", local}, {"source_kind", local}, {"reason", local},
 	{"command_stage", local}, {"configuration_reason", local}, {"report_ref", local},
 	{"cause_code", public}, {"cause_component", local}, {"cause_category", local}, {"upstream_status", local},
 	{"websocket_close_code", local}, {"attempt", local}, {"limit", local}, {"request_mode", local}, {"transport", local},
@@ -209,6 +209,27 @@ func Remote(values Fields) Fields {
 	if ref, _ := values["report_ref"].(string); safe["phase"] == Failed && ValidReportRef(ref) {
 		safe["report_ref"] = ref
 	}
+	if safe["phase"] == Failed && safe["area"] == "desktop" {
+		stage, _ := values["stage"].(string)
+		if safe["operation"] == "appearance_save_failed" {
+			reason, _ := values["reason"].(string)
+			if themeInstallDiagnostic(stage, reason) && safe["code"] != string(protocol.ErrorCodeCancelled) {
+				safe["stage"], safe["reason"] = stage, reason
+			}
+		} else {
+			switch stage {
+			case "preflight", "map_selection", "workspace_mutation", "file_search":
+				safe["stage"] = stage
+			}
+		}
+		switch reason, _ := values["reason_code"].(string); reason {
+		case "draft_not_saveable", "selection_unmapped":
+			safe["reason_code"] = reason
+		}
+		if origin, _ := values["origin_operation"].(string); token(origin) {
+			safe["origin_operation"] = origin
+		}
+	}
 	if safe["phase"] == Failed && safe["area"] == "command" && safe["code"] != string(protocol.ErrorCodeCancelled) {
 		stage, _ := values["stage"].(string)
 		if safe["operation"] == "plugin_command" {
@@ -327,6 +348,23 @@ func boundedInteger(value any, minimum, maximum uint64) (uint64, bool) {
 		return 0, false
 	}
 	return number, number >= minimum && number <= maximum
+}
+
+func themeInstallDiagnostic(stage, reason string) bool {
+	switch stage {
+	case "validate_selection", "validate_manifest", "validate_snapshot":
+		return reason == "invalid_package"
+	case "verify_digest":
+		return reason == "checksum_mismatch"
+	case "download":
+		return reason == "source_unavailable" || reason == "timeout"
+	case "create_profile", "open_profile", "create_staging", "write", "backup", "publish", "restore":
+		switch reason {
+		case "permission_denied", "not_found", "already_exists", "no_space", "file_locked", "other":
+			return true
+		}
+	}
+	return false
 }
 
 const (

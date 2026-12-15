@@ -19,6 +19,21 @@ func (r *Runtime) reportKeysRetry(c *ui.Context, err error, failed, conflict, un
 	if err == nil {
 		return
 	}
+	outcome, key := outcomeKey(err, failed, conflict, unknown)
+	title := i18n.T(c, key)
+	if outcome == kit.Failed && key == failed {
+		if detail := safeFaultDetail(err); detail != "" {
+			kit.RecoverDetail(c, outcome, title, detail, again)
+			kit.RecordFailure("desktop", failed, outcome, err)
+			return
+		}
+	}
+	kit.Recover(c, outcome, title, again)
+	kit.RecordFailure("desktop", failed, outcome, err)
+}
+
+// outcomeKey selects the toast for a failed action by its fault.
+func outcomeKey(err error, failed, conflict, unknown string) (kit.Outcome, string) {
 	outcome, key := kit.Failed, failed
 	switch faultCode(err) {
 	case protocol.ErrorCodeConflict, protocol.ErrorCodeRevisionConflict:
@@ -29,14 +44,7 @@ func (r *Runtime) reportKeysRetry(c *ui.Context, err error, failed, conflict, un
 	if faultMessage(err) == "resource host is offline" {
 		key = "resource_offline_action"
 	}
-	title := i18n.T(c, key)
-	if outcome == kit.Failed && key == failed {
-		if detail := safeFaultDetail(err); detail != "" {
-			kit.RecoverDetail(c, outcome, title, detail, again)
-			return
-		}
-	}
-	kit.Recover(c, outcome, title, again)
+	return outcome, key
 }
 
 // safeFaultDetail exposes a bounded protocol reason under a generic failure

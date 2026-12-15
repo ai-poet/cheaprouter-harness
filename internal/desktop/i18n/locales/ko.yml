@@ -1065,6 +1065,7 @@ telemetry_metrics_description: 익명 기능 사용 횟수
 telemetry_reset_action: 재설정
 telemetry_saved: 개인정보 설정을 저장했습니다
 telemetry_send_action: 진단 정보 보내기
+telemetry_send_incident: Report error at %{time}
 telemetry_support: 지원
 telemetry_title: 진단 및 개인정보
 telemetry_unknown: 결과를 알 수 없습니다. 새로고침하여 확인하세요
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: 진단 정보 전송을 확인하지 못했습니�
 settings_build_debug: 개발
 settings_build_release: 릴리스
 updates_source_unready: 업데이트 소스가 구성되지 않았습니다
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: 업데이트 메타데이터가 잘못되었습니다
 updates_signature_invalid: 업데이트 서명이 잘못되었습니다
 updates_digest_invalid: 업데이트 패키지가 손상되었습니다

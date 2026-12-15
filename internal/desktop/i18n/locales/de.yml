@@ -1065,6 +1065,7 @@ telemetry_metrics_description: Anonyme Funktionszähler
 telemetry_reset_action: Zurücksetzen
 telemetry_saved: Datenschutzeinstellungen gespeichert
 telemetry_send_action: Diagnose senden
+telemetry_send_incident: Report error at %{time}
 telemetry_support: Support
 telemetry_title: Diagnose und Datenschutz
 telemetry_unknown: Ergebnis unbekannt. Zum Prüfen neu laden
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: Diagnoseversand konnte nicht bestätigt werden
 settings_build_debug: Entwicklung
 settings_build_release: Release
 updates_source_unready: Die Updatequelle ist nicht konfiguriert
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: Metadaten aktualisieren ist ungültig
 updates_signature_invalid: Die Update-Signatur ist ungültig
 updates_digest_invalid: Das Update-Paket ist beschädigt

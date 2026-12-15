@@ -1065,6 +1065,7 @@ telemetry_metrics_description: Анонимные счётчики функци�
 telemetry_reset_action: Сбросить
 telemetry_saved: Настройки конфиденциальности сохранены
 telemetry_send_action: Отправить диагностику
+telemetry_send_incident: Report error at %{time}
 telemetry_support: Поддержка
 telemetry_title: Диагностика и конфиденциальность
 telemetry_unknown: Результат неизвестен. Обновите для проверки
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: Не удалось подтвердить отп�
 settings_build_debug: Развитие
 settings_build_release: Выпуск
 updates_source_unready: Источник обновления не настроен
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: Неверные метаданные обновления
 updates_signature_invalid: Неверная подпись обновления
 updates_digest_invalid: Пакет обновления поврежден

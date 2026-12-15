@@ -1065,6 +1065,7 @@ telemetry_metrics_description: Recuentos anónimos de funciones
 telemetry_reset_action: Restablecer
 telemetry_saved: Ajustes de privacidad guardados
 telemetry_send_action: Enviar diagnóstico
+telemetry_send_incident: Report error at %{time}
 telemetry_support: Soporte
 telemetry_title: Diagnóstico y privacidad
 telemetry_unknown: Resultado desconocido. Recarga para comprobarlo
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: No se pudo confirmar el envío del diagnóstico
 settings_build_debug: Desarrollo
 settings_build_release: Release
 updates_source_unready: El origen de actualización no está configurado
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: Los metadatos de actualización no son válidos
 updates_signature_invalid: La firma de actualización no es válida
 updates_digest_invalid: El paquete de actualización está dañado

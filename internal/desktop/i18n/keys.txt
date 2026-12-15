@@ -1084,6 +1084,7 @@ telemetry_metrics_description
 telemetry_reset_action
 telemetry_saved
 telemetry_send_action
+telemetry_send_incident
 telemetry_support
 telemetry_title
 telemetry_unknown
@@ -2160,6 +2161,9 @@ telemetry_diagnostics_failed
 settings_build_debug
 settings_build_release
 updates_source_unready
+updates_check_failed
+updates_access_denied
+updates_rate_limited
 updates_manifest_invalid
 updates_signature_invalid
 updates_digest_invalid

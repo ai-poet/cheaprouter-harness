@@ -1065,6 +1065,7 @@ telemetry_metrics_description: Compteurs anonymes des fonctions
 telemetry_reset_action: Réinitialiser
 telemetry_saved: Paramètres de confidentialité enregistrés
 telemetry_send_action: Envoyer un diagnostic
+telemetry_send_incident: Report error at %{time}
 telemetry_support: Assistance
 telemetry_title: Diagnostic et confidentialité
 telemetry_unknown: Résultat inconnu. Rechargez pour vérifier
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: L’envoi du diagnostic n’a pas pu être confirm
 settings_build_debug: Développement
 settings_build_release: Release
 updates_source_unready: La source de mise à jour n'est pas configurée
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: Les métadonnées de mise à jour sont invalides
 updates_signature_invalid: La signature de mise à jour est invalide
 updates_digest_invalid: Le package de mise à jour est endommagé

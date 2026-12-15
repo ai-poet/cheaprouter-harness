@@ -1065,6 +1065,7 @@ telemetry_metrics_description: Contagens anônimas de recursos
 telemetry_reset_action: Redefinir
 telemetry_saved: Configurações de privacidade salvas
 telemetry_send_action: Enviar diagnóstico
+telemetry_send_incident: Report error at %{time}
 telemetry_support: Suporte
 telemetry_title: Diagnóstico e privacidade
 telemetry_unknown: Resultado desconhecido. Recarregue para verificar
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: Não foi possível confirmar o envio do diagnósti
 settings_build_debug: Desenvolvimento
 settings_build_release: Lançamento
 updates_source_unready: A fonte de atualização não está configurada
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: Os metadados de atualização são inválidos
 updates_signature_invalid: A assinatura de atualização é inválida
 updates_digest_invalid: O pacote de atualização está danificado

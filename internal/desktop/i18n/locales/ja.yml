@@ -1065,6 +1065,7 @@ telemetry_metrics_description: 匿名の機能使用回数
 telemetry_reset_action: リセット
 telemetry_saved: プライバシー設定を保存しました
 telemetry_send_action: 診断情報を送信
+telemetry_send_incident: Report error at %{time}
 telemetry_support: サポート
 telemetry_title: 診断とプライバシー
 telemetry_unknown: 結果は不明です。再読み込みして確認してください
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: 診断情報の送信を確認できませんで�
 settings_build_debug: 開発
 settings_build_release: リリース
 updates_source_unready: 更新ソースが設定されていません
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: メタデータの更新が不正です
 updates_signature_invalid: 更新署名が無効です
 updates_digest_invalid: 更新パッケージが損傷しています

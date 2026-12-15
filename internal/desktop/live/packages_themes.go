@@ -3,13 +3,17 @@ package live
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"os"
 	"path/filepath"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
 )
@@ -248,12 +252,47 @@ func (r *Runtime) themeReport(c *ui.Context, err error, succeeded, failed, unkno
 		kit.Toast(c, kit.Done, i18n.T(c, succeeded))
 		return
 	}
-	if errors.Is(err, theme.ErrConflict) {
+	original := err
+	stage := theme.InstallStage(err)
+	var existing *protocol.Fault
+	switch {
+	case errors.As(err, &existing) || errors.Is(err, context.Canceled):
+	case stage == "download":
+		err = fileActionFault(protocol.ErrorCodeUnavailable, "theme download failed")
+	case errors.Is(err, theme.ErrConflict):
 		err = fileActionFault(protocol.ErrorCodeRevisionConflict, "the installed theme changed")
-	} else if errors.Is(err, theme.ErrPublication) {
+	case errors.Is(err, theme.ErrPublication):
 		err = fileActionFault(protocol.ErrorCodeOutcomeUnknown, "theme publication could not be confirmed")
+	case errors.Is(err, os.ErrPermission):
+		err = fileActionFault(protocol.ErrorCodePermissionDenied, "theme directory permission denied")
+	case errors.Is(err, os.ErrNotExist):
+		err = fileActionFault(protocol.ErrorCodeNotFound, "theme files do not exist")
+	case stage == "validate_selection" || stage == "validate_manifest" || stage == "validate_snapshot" || stage == "verify_digest":
+		err = fileActionFault(protocol.ErrorCodeInvalidRequest, "theme package validation failed")
+	case stage != "":
+		err = fileActionFault(protocol.ErrorCodeInternal, "theme installation failed")
+	default:
+		err = fileActionFault(protocol.ErrorCodeInvalidRequest, err.Error())
 	}
-	r.reportKeys(c, err, failed, failed, unknown)
+	if stage == "" || errors.Is(original, context.Canceled) {
+		r.reportKeys(c, err, failed, failed, unknown)
+		return
+	}
+	outcome, key := outcomeKey(err, failed, failed, unknown)
+	kit.Toast(c, outcome, i18n.T(c, key))
+	reason := preferences.FileFailureReason(original)
+	switch stage {
+	case "validate_selection", "validate_manifest", "validate_snapshot":
+		reason = "invalid_package"
+	case "verify_digest":
+		reason = "checksum_mismatch"
+	case "download":
+		reason = "source_unavailable"
+		if errors.Is(original, context.DeadlineExceeded) {
+			reason = "timeout"
+		}
+	}
+	kit.RecordFailure("desktop", failed, outcome, err, logging.StackAttr(original), slog.String("stage", stage), slog.String("reason", reason))
 }
 
 func (r *Runtime) pickCustomBackground() {

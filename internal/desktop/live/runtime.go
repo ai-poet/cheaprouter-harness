@@ -25,6 +25,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
 )
@@ -814,13 +815,14 @@ func (r *Runtime) execute(command protocol.Command, finished func(*ui.Context, p
 func (r *Runtime) executeScoped(scope string, command protocol.Command, finished func(*ui.Context, protocol.Output, error)) protocol.RequestID {
 	if r.parent != nil && !r.controller.Connected() {
 		r.enqueue(func(c *ui.Context) {
-			finished(c, protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "resource host is offline", Details: &protocol.FaultDetails{Kind: "network"}})
+			finished(c, protocol.Output{}, client.WithCommand(command, &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "resource host is offline", Details: &protocol.FaultDetails{Kind: "network"}}))
 		})
 		return protocol.RequestID{}
 	}
 	b, err := json.Marshal(command)
 	if err != nil {
-		r.enqueue(func(c *ui.Context) { finished(c, protocol.Output{}, err) })
+		wrapped := client.WithCommand(command, logging.WrapStack(err))
+		r.enqueue(func(c *ui.Context) { finished(c, protocol.Output{}, wrapped) })
 		return protocol.RequestID{}
 	}
 	key := scope + "\x00" + string(b)
@@ -837,6 +839,9 @@ func (r *Runtime) executeScoped(scope string, command protocol.Command, finished
 		r.enqueue(func(c *ui.Context) {
 			delete(r.busy, key)
 			code := faultCode(err)
+			if err != nil && command.Kind != "send_diagnostics" {
+				r.rememberDiagnostic(err)
+			}
 			// A forwarded creation is the one request a Node resolves by
 			// replay: its unknown outcome
 			// is final in the local Node's ledger until the target answers,
@@ -914,6 +919,7 @@ func (r *Runtime) report(c *ui.Context, err error, conflict string) {
 		key = "resource_offline_action"
 	}
 	kit.Toast(c, o, i18n.T(c, key))
+	kit.RecordFailure("desktop", "chat_action_failed", o, err)
 }
 
 func (r *Runtime) rename(cv *viewmodel.Conversation, title string, done func(bool)) {
