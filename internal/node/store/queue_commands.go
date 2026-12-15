@@ -102,7 +102,7 @@ func readQueuedMessage(ctx context.Context, db *sql.Conn, turn protocol.TurnID) 
 	var captured, requestBody []byte
 	err := db.QueryRowContext(ctx, "SELECT p.revision,a.input,r.body FROM agent_pending p JOIN agent_runs a ON a.turn=p.turn JOIN requests r ON r.id=p.request AND r.caller=p.caller WHERE p.turn=?1", turn.String()).Scan(&value.Revision, &captured, &requestBody)
 	if errors.Is(err, sql.ErrNoRows) {
-		return value, fault(protocol.ErrorCodeConflict, "turn input is no longer queued")
+		return value, queueConflict("queue_item_not_pending", "turn input is no longer queued")
 	}
 	if err != nil {
 		return value, err
@@ -198,6 +198,25 @@ func ReadQueue(ctx context.Context, db *sql.Conn, session protocol.SessionID) (p
 	}
 	return value, rows.Err()
 }
+
+func queueConflict(reason, message string) error {
+	return &commandFailure{queueReason: reason, error: fault(protocol.ErrorCodeConflict, message)}
+}
+
+func checkQueueRevision(actual, expected uint64) error {
+	if err := checkRevision(actual, expected); err != nil {
+		return &commandFailure{queueReason: "queue_revision_changed", error: err}
+	}
+	return nil
+}
+
+func inactiveRecipient(status protocol.ConversationStatus, message string) error {
+	if status == protocol.ConversationStatusStopping {
+		return queueConflict("recipient_stopping", message)
+	}
+	return queueConflict("recipient_not_running", message)
+}
+
 func checkQueueItem(ctx context.Context, db *sql.Conn, turn protocol.TurnID, expected uint64) (protocol.ConversationRun, error) {
 	run, err := ReadAgentRun(ctx, db, turn)
 	if err != nil {
@@ -205,12 +224,12 @@ func checkQueueItem(ctx context.Context, db *sql.Conn, turn protocol.TurnID, exp
 	}
 	var revision uint64
 	if err = db.QueryRowContext(ctx, "SELECT revision FROM agent_pending WHERE turn=?1", turn.String()).Scan(&revision); errors.Is(err, sql.ErrNoRows) {
-		return run, fault(protocol.ErrorCodeConflict, "turn is no longer queued")
+		return run, queueConflict("queue_item_not_pending", "turn is no longer queued")
 	}
 	if err != nil {
 		return run, err
 	}
-	if err = checkRevision(revision, expected); err != nil {
+	if err = checkQueueRevision(revision, expected); err != nil {
 		return run, err
 	}
 	return run, nil
@@ -235,7 +254,7 @@ func startQueued(ctx context.Context, db *sql.Conn, turn protocol.TurnID) (proto
 			return run, err
 		}
 		if !retained {
-			return run, fault(protocol.ErrorCodeConflict, "turn input has already been consumed")
+			return run, queueConflict("queue_input_consumed", "turn input has already been consumed")
 		}
 		run.Status = protocol.ConversationStatusQueued
 		run.Error = nil
@@ -268,6 +287,9 @@ func stopAgentTurn(ctx context.Context, db *sql.Conn, turn protocol.TurnID, now 
 			return run, err
 		}
 		if _, err = db.ExecContext(ctx, "DELETE FROM agent_pending WHERE turn=?1", turn.String()); err != nil {
+			return run, err
+		}
+		if err = forgetHistoryInput(ctx, db, turn); err != nil {
 			return run, err
 		}
 		if err = bumpQueue(ctx, db, run.Session); err != nil {
@@ -318,7 +340,7 @@ func reorderQueue(ctx context.Context, db *sql.Conn, session protocol.SessionID,
 		ids = append(ids, item.Turn)
 	}
 	if !found {
-		return fault(protocol.ErrorCodeConflict, "turn is no longer queued")
+		return queueConflict("queue_item_not_pending", "turn is no longer queued")
 	}
 	index := len(ids)
 	if before != nil {
@@ -448,7 +470,10 @@ func tagGuidanceInternal(ctx context.Context, db *sql.Conn, turn, recipient prot
 	if err != nil {
 		return err
 	}
-	if target.Kind != protocol.ConversationRunKindTask || target.Status != protocol.ConversationStatusRunning || target.Notice || target.Silent || (!allowTaskPolicy && target.Speaker != nil) {
+	if target.Status != protocol.ConversationStatusRunning {
+		return inactiveRecipient(target.Status, "guidance requires an active task recipient")
+	}
+	if target.Kind != protocol.ConversationRunKindTask || target.Notice || target.Silent || (!allowTaskPolicy && target.Speaker != nil) {
 		return fault(protocol.ErrorCodeConflict, "guidance requires an active task recipient")
 	}
 	if !allowTaskPolicy && (isolatedTaskInput(source) || isolatedTaskInput(target)) {

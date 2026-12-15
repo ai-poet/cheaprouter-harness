@@ -4221,6 +4221,8 @@ func (value CommandRemoveProviderPayload) MarshalJSON() ([]byte, error) {
 }
 
 type CommandSubmitTurnPayload struct {
+	// RetryOf identifies inherited session references, not a new user selection.
+	RetryOf          *TurnID           `json:"retry_of,omitempty"`
 	Session          SessionID         `json:"session"`
 	ExpectedRevision uint64            `json:"expected_revision"`
 	Message          ConversationInput `json:"message"`

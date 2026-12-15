@@ -70,6 +70,8 @@ type Runtime struct {
 	workspaceSettingsOwner   *Runtime
 	settingsShown            *Runtime // the Node the settings pages hold, once settingsGeneration > 0 (settings_target.go)
 	settingsGeneration       uint64
+	telemetryObserved        telemetryObservation
+	telemetryAccepted        telemetryBinding
 	terminalSettings         terminalSettingsState
 	backupSettings           backupSettingsState
 	knowledge                knowledgeState
@@ -78,13 +80,13 @@ type Runtime struct {
 	permissions              permissionState
 	knowledgeWanted          string // the citation the knowledge viewer was last asked for
 	// Previously observed directory sessions provide scope for stale links and notices.
-	directorySessions     map[directorySessionKey]viewmodel.DirectoryContact
-	pendingSession        string
-	pendingNode           string
-	pendingSelected       string // the draft pendingSession waits behind
-	transferDialogOwner   *Runtime
-	recentDiagnosticOwner *Runtime
-	admittedSessions      map[string]protocol.Session
+	directorySessions   map[directorySessionKey]viewmodel.DirectoryContact
+	pendingSession      string
+	pendingNode         string
+	pendingSelected     string // the draft pendingSession waits behind
+	transferDialogOwner *Runtime
+	recentDiagnostic    *incidentDiagnostic
+	admittedSessions    map[string]protocol.Session
 
 	// acknowledged is the attention revision each shown session was marked
 	// read at (attentionFrame).
@@ -446,9 +448,8 @@ func (r *Runtime) Close() error {
 	r.workers.Wait()
 	r.observers.Wait()
 	if r.parent == nil {
-		r.recentDiagnosticOwner = nil
+		r.clearRecentDiagnostic()
 		if r.App != nil && r.App.Settings != nil {
-			r.App.Settings.RecentDiagnostic = nil
 			r.App.Settings.Telemetry.Pending = false
 			r.App.Settings.SetBusy(settings.BusyTelemetry, false)
 			r.App.Settings.SetBusy(settings.BusyDiagnostics, false)
@@ -881,9 +882,6 @@ func (r *Runtime) tryExecuteScoped(scope string, command protocol.Command, finis
 		r.enqueue(func(c *ui.Context) {
 			delete(r.busy, key)
 			code := faultCode(err)
-			if err != nil && command.Kind != "send_diagnostics" {
-				r.rememberDiagnostic(err)
-			}
 			// A forwarded creation is the one request a Node resolves by
 			// replay: its unknown outcome
 			// is final in the local Node's ledger until the target answers,
@@ -894,6 +892,8 @@ func (r *Runtime) tryExecuteScoped(scope string, command protocol.Command, finis
 			} else {
 				delete(r.uncertain, key)
 			}
+			// Only the presentation path may select an incident. Some commands
+			// are silent, or their result no longer belongs to a visible view.
 			finished(c, output, err)
 		})
 	}) {
@@ -1087,6 +1087,7 @@ func (r *Runtime) removeProject(p *viewmodel.Project) {
 			return
 		}
 		outcome, key := projectRemovalFailure(err)
+		r.rememberDiagnostic(err)
 		kit.Toast(c, outcome, i18n.T(c, key))
 		root.App.Sidebar.AskRemove(c, p)
 	})
@@ -1188,6 +1189,7 @@ func (r *Runtime) saveProject(e sidebar.Editor, host string, done func(bool)) {
 			case clone:
 				key = "project_clone_failed"
 			}
+			r.rememberDiagnostic(err)
 			kit.Toast(c, outcome, i18n.T(c, key))
 			done(false)
 			return

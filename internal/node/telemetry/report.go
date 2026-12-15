@@ -303,20 +303,13 @@ func (c *Control) eventLocked(kind string, fields logging.Fields, trace *sentry.
 
 const burstCount = 10
 
-// One expected guide race is a warning. Report the threshold crossing only
+// One expected queue race is a warning. Report the threshold crossing only
 // once per cause per five-minute window, without counting individual users.
 func (c *Control) queueBurstLocked(fields logging.Fields, now time.Time) bool {
-	if fields["area"] != "command" || fields["operation"] != "guide_queued_turn" || fields["phase"] != logging.Failed ||
-		(fields["code"] != "conflict" && fields["code"] != "revision_conflict") {
-		return false
-	}
+	// Remote verifies the nested operation for plugin wrappers. Count the
+	// underlying race once per cause across direct and plugin commands.
 	reason, _ := fields["reason_code"].(string)
-	switch reason {
-	case "queue_revision_changed", "queue_item_not_pending", "queue_input_consumed", "recipient_stopping", "recipient_not_running":
-	default:
-		return false
-	}
-	return c.burstLocked(reason, now)
+	return fields["area"] == "command" && reason != "" && c.burstLocked(reason, now)
 }
 
 // Only closed sets of queue and model reasons may allocate counters.

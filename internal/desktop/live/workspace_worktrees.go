@@ -3,13 +3,13 @@ package live
 import (
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // worktreeEntry is a worktree of the project's repository as the manager
@@ -90,6 +90,7 @@ func (p *workspaceProject) manageWorktrees() {
 		trees, ok := detail[protocol.GitWorktrees](out.Data)
 		switch {
 		case err != nil || !ok:
+			p.runtime.rememberDiagnostic(err)
 			kit.Toast(c, kit.Failed, i18n.T(c, "worktree_load_failed"))
 		case p.owner.Project == nil:
 			kit.Toast(c, kit.Failed, i18n.T(c, "worktree_missing_project"))
@@ -285,6 +286,7 @@ func (p *workspaceProject) confirmWorktreePrune(tree protocol.GitWorktree) {
 		p.runtime.executeScoped("workspace-read/"+p.owner.ID.String()+"/worktree-prune", inspect, func(c *ui.Context, out protocol.Output, err error) {
 			status, ok := detail[protocol.GitStatus](out.Data)
 			if err != nil || !ok {
+				p.runtime.rememberDiagnostic(err)
 				kit.Toast(c, kit.Failed, i18n.T(c, "worktree_prune_failed"))
 				done(false)
 				return
@@ -344,6 +346,7 @@ func (p *workspaceProject) createWorktree(c *ui.Context, a panel.GitAction, stat
 		p.runtime.executeScoped("workspace-read/"+p.owner.ID.String()+"/worktree-base", resolve, func(c *ui.Context, out protocol.Output, err error) {
 			resolved, ok := detail[protocol.OutputGitRevisionPayload](out.Data)
 			if err != nil || !ok {
+				p.runtime.rememberDiagnostic(err)
 				kit.Toast(c, kit.Failed, i18n.T(c, "worktree_revision_failed"))
 				done(false)
 				return

@@ -588,6 +588,10 @@ func (u *mediaUsage) add(reported canonical.Usage) {
 		u.total = reported
 		return
 	}
+	if u.attempts == 2 {
+		u.total.MediaAttempts = []canonical.Usage{u.total}
+	}
+	u.total.MediaAttempts = append(u.total.MediaAttempts, reported)
 	for _, pair := range []struct {
 		from *uint64
 		to   **uint64

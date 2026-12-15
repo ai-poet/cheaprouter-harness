@@ -85,11 +85,16 @@ func telemetry(c *ui.Context, m *Model) {
 					}
 				})
 			})
-			kit.Row(c, "support", i18n.T(c, "telemetry_support"), "", func() {
-				if m.RecentDiagnostic != nil && t.Saved.Errors {
-					if at, send := m.RecentDiagnostic(); send != nil {
-						small(c, "incident", i18n.T(c, "telemetry_send_incident", "time", at.Format("15:04:05"))).Disabled(t.Pending).OnClick(send)
-					}
+			var incident, detail string
+			var send func()
+			if m.RecentDiagnostic != nil && t.Saved.Errors {
+				if at, action := m.RecentDiagnostic(); action != nil {
+					incident, detail, send = at.Format("15:04:05"), m.RecentDiagnosticDetail, action
+				}
+			}
+			kit.Row(c, "support", i18n.T(c, "telemetry_support"), detail, func() {
+				if send != nil {
+					small(c, "incident", i18n.T(c, "telemetry_send_incident", "time", incident)).Disabled(t.Pending).OnClick(send)
 				}
 				kit.SecondaryBusy(c.Key("send"), i18n.T(c, "telemetry_send_action"), m.Busy[BusyDiagnostics]).Height(28).PaddingX(10).Disabled(m.Live && (m.SendDiagnostics == nil || t.Pending)).OnClick(func() {
 					if m.SendDiagnostics != nil {

@@ -852,6 +852,7 @@ func TestComposerSendRouting(t *testing.T) {
 		{"new_team_before_admission", "draft/1", "submit_turn", false, "", false},
 		{"uncertain_team_before_admission", "existing", "submit_turn", false, "", false},
 		{"replace_references", "existing", "replace_turn", false, "", false},
+		{"retry_session_reference", "existing", "submit_turn", false, "", false},
 		{"new_session_after_navigation", "draft/1", "submit_turn", false, "", false},
 		{"new_session_base_keeps_later_input", "draft/1", "submit_turn", false, "", false},
 		{"existing_keeps_later_attachment", "existing", "submit_turn", false, "", false},
@@ -933,6 +934,14 @@ func TestComposerSendRouting(t *testing.T) {
 			if row.running {
 				transport.conversation.Page.Runs = []protocol.ConversationRun{{Session: session, Turn: protocol.TurnID{6}, Sequence: 1, Revision: 1, Kind: "task", Status: "running"}}
 			}
+			if row.name == "retry_session_reference" {
+				turn := protocol.TurnID{6}
+				ref := protocol.ConversationReference{Target: protocol.ConversationReferenceTarget{Kind: "session", Data: protocol.SessionID{7}}, Label: "History"}
+				transport.conversation.Page.Runs = []protocol.ConversationRun{{Session: session, Turn: turn, Worktree: worktree, Sequence: 1, Revision: 1, Kind: "task", Status: "failed"}}
+				transport.conversation.Page.Entries = []protocol.ConversationEntry{{ID: "sent", Sequence: 1, Turn: turn, Author: "user", Parts: []protocol.ConversationPart{
+					{Kind: "text", Data: "Original"}, {Kind: "reference", Data: ref},
+				}}}
+			}
 			if row.name == "replace_references" {
 				turn := protocol.TurnID{6}
 				transport.conversation.Page.Runs = []protocol.ConversationRun{{Session: session, Turn: turn, Worktree: worktree, Sequence: 1, Revision: 1, Kind: "task", Status: "completed"}}
@@ -996,7 +1005,7 @@ func TestComposerSendRouting(t *testing.T) {
 				browserTabs[index] = r.browserTabFor(r.App.Panel.AddBrowser(false).ID)
 			}
 			browserTabs[1].conversation, browserTabs[2].conversation = "draft/other", ""
-			if row.running || row.name == "replace_references" || row.failure == protocol.ErrorCodeOutcomeUnknown {
+			if row.running || row.name == "replace_references" || row.name == "retry_session_reference" || row.failure == protocol.ErrorCodeOutcomeUnknown {
 				changes := make(chan struct{}, 1)
 				release, err := controller.WatchConversation(t.Context(), session, func() {
 					select {
@@ -1084,6 +1093,25 @@ func TestComposerSendRouting(t *testing.T) {
 					r.workers.Wait()
 					tester.Frame()
 				}
+			}
+			if row.name == "retry_session_reference" {
+				turn := protocol.TurnID{6}
+				actions.Retry(turn.String())
+				settle()
+				sent := turns()
+				if len(sent) != 1 || sent[0].Command.Kind != "submit_turn" {
+					t.Fatalf("unexpected retry: %+v", sent)
+				}
+				body, err := json.Marshal(sent[0].Command.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var input protocol.CommandSubmitTurnPayload
+				if err := json.Unmarshal(body, &input); err != nil || input.RetryOf == nil || *input.RetryOf != turn ||
+					input.Message.Text != "Original" || len(input.Message.References) != 1 || input.Message.References[0].Target.Kind != "session" {
+					t.Fatalf("retry lost its reference or source turn: %s, %v", body, err)
+				}
+				return
 			}
 			if row.kind == "compact_context" {
 				render(shown)

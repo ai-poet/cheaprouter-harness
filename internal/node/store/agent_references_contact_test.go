@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/link"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/admission"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/plugins"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -117,7 +119,43 @@ func TestAgentHistoryContactBoundary(t *testing.T) {
 				if _, err = db.ExecContext(ctx, "UPDATE agent_runs SET input=?1 WHERE turn=?2", raw, turn.String()); err != nil {
 					return err
 				}
+				// Replacing the input alone, the old boolean record and a
+				// malformed set must all fail closed.
+				if err := check(sessions[2].ID, false); err != nil {
+					return err
+				}
+				for _, body := range []string{"1", fmt.Sprintf(`[%q, "invalid"]`, sessions[2].ID)} {
+					if _, err = db.ExecContext(ctx, "INSERT OR REPLACE INTO agent_state(owner,key,body) VALUES('node',?1,?2)", historyInputKey(turn), body); err != nil {
+						return err
+					}
+					if err := check(sessions[2].ID, false); err != nil {
+						return err
+					}
+				}
+				trusted, err := encode([]protocol.SessionID{sessions[2].ID, sessions[3].ID})
+				if err != nil {
+					return err
+				}
+				if _, err = db.ExecContext(ctx, "UPDATE agent_state SET body=?2 WHERE owner='node' AND key=?1", historyInputKey(turn), trusted); err != nil {
+					return err
+				}
 				if err := check(sessions[2].ID, true); err != nil {
+					return err
+				}
+				// A trusted target must not override a non-user speaker.
+				run, err := ReadAgentRun(ctx, db, turn)
+				if err != nil {
+					return err
+				}
+				bot := run
+				bot.InputSpeaker = &protocol.ConversationSpeaker{Kind: protocol.ConversationSpeakerBot, ID: contact}
+				if err := putAgentRun(ctx, db, bot); err != nil {
+					return err
+				}
+				if err := check(sessions[2].ID, false); err != nil {
+					return err
+				}
+				if err := putAgentRun(ctx, db, run); err != nil {
 					return err
 				}
 				if err := check(sessions[3].ID, false); err != nil {
@@ -170,7 +208,7 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 		secretTitle = "Foreign Contact Secret Title"
 	)
 	err := storage.Node.Write(ctx, func(db *sql.Conn) error {
-		local, err := LocalUser(ctx, db)
+		local, err := CallerUser(ctx, db, node, node)
 		if err != nil {
 			return err
 		}
@@ -255,13 +293,37 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 			}}
 			return msg
 		}
-		admitLedger := func(req protocol.Request) error {
+		execute := func(caller protocol.NodeID, req protocol.Request) (protocol.Output, error) {
+			var out protocol.Output
+			user, err := CallerUser(ctx, db, node, caller)
+			if err != nil {
+				return out, err
+			}
+			ctx := WithUser(ctx, user)
 			raw, err := encode(req)
 			if err != nil {
-				return err
+				return out, err
 			}
-			_, err = db.ExecContext(ctx, "INSERT INTO requests(caller,id,body,status) VALUES(?1,?2,?3,'admitted')", node[:], req.ID.String(), raw)
-			return err
+			if req.Plugin != nil {
+				if _, err = AuthorizePluginRequest(ctx, db, node, caller, req, nil); err != nil {
+					return out, err
+				}
+			}
+			if prior, err := admission.Admit(ctx, db, caller, req, raw); err != nil || prior != nil {
+				return out, fmt.Errorf("admit %s: prior=%v error=%v", req.Command.Kind, prior, err)
+			}
+			switch req.Command.Kind {
+			case "continue_turn":
+				out, _, err = ExecuteBackgroundCommand(ctx, db, node, caller, req, now)
+			case "plugin_transaction":
+				out, _, err = ExecutePluginStorageCommand(ctx, db, node, storage.Profile, caller, req)
+			default:
+				out, _, err = ExecuteAgentCommand(ctx, db, node, storage.Profile, caller, req, now)
+			}
+			if err != nil {
+				return out, err
+			}
+			return out, admission.Complete(ctx, db, caller, req.ID, link.Response{Output: out})
 		}
 		assertNoLeak := func(err error) error {
 			if err == nil {
@@ -275,6 +337,13 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 			return nil
 		}
 		verifyTurn := func(label string, turn protocol.TurnID, wantForeignAllowed bool) error {
+			var marked bool
+			if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?1)", historyInputKey(turn)).Scan(&marked); err != nil {
+				return err
+			}
+			if marked != wantForeignAllowed {
+				return fmt.Errorf("%s: direct input marker = %t, want %t", label, marked, wantForeignAllowed)
+			}
 			source := AgentHistorySource{Caller: node, Session: sourceSession.ID, Turn: turn}
 			// Same-contact history is always readable and searchable.
 			for _, kind := range []string{"read_session", "search_session"} {
@@ -372,10 +441,7 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 			Kind: "submit_turn",
 			Data: &protocol.CommandSubmitTurnPayload{Session: sourceSession.ID, ExpectedRevision: current.Revision, Message: sharedInput("User shared session")},
 		})
-		if err := admitLedger(submitReq); err != nil {
-			return err
-		}
-		submitOut, _, err := ExecuteAgentCommand(ctx, db, node, storage.Profile, node, submitReq, now)
+		submitOut, err := execute(node, submitReq)
 		if err != nil {
 			return err
 		}
@@ -398,10 +464,7 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 		}
 		autoReq := protocol.NewRequest(node, protocol.Command{Kind: "continue_turn", Data: &autoInput})
 		autoReq.Plugin = &scope
-		if err := admitLedger(autoReq); err != nil {
-			return err
-		}
-		autoOut, _, err := ExecuteBackgroundCommand(ctx, db, node, node, autoReq, now)
+		autoOut, err := execute(node, autoReq)
 		if err != nil {
 			return err
 		}
@@ -417,7 +480,7 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 			return err
 		}
 
-		// 3. Plugin transaction continue operation (always automatic, User == false): denied.
+		// 3. Plugin transaction continue operation (User == false): denied.
 		txReq := protocol.NewRequest(node, protocol.Command{
 			Kind: "plugin_transaction",
 			Data: &protocol.CommandPluginTransactionPayload{Operations: []protocol.PluginTransactionOperation{{
@@ -429,10 +492,7 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 			}}},
 		})
 		txReq.Plugin = &scope
-		if err := admitLedger(txReq); err != nil {
-			return err
-		}
-		txOut, _, err := ExecutePluginStorageCommand(ctx, db, node, storage.Profile, node, txReq)
+		txOut, err := execute(node, txReq)
 		if err != nil {
 			return err
 		}
@@ -449,17 +509,14 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 			return err
 		}
 
-		// 4. User-initiated plugin continue_turn (User == true) carrying cross-contact reference: allowed.
+		// 4. Plugin-declared User=true changes chaining, not access to another contact.
 		userContInput := protocol.CommandContinueTurnPayload{
 			Session: sourceSession.ID, After: &txTurn, Message: sharedInput("User-initiated plugin continuation"),
 			Key: "run/state", ExpectedRevision: stateValue.Revision, Scope: protocol.PluginStorageScopeNode, User: true,
 		}
 		userContReq := protocol.NewRequest(node, protocol.Command{Kind: "continue_turn", Data: &userContInput})
 		userContReq.Plugin = &scope
-		if err := admitLedger(userContReq); err != nil {
-			return err
-		}
-		userContOut, _, err := ExecuteBackgroundCommand(ctx, db, node, node, userContReq, now)
+		userContOut, err := execute(node, userContReq)
 		if err != nil {
 			return err
 		}
@@ -468,11 +525,157 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 		if err != nil || inv == nil || inv.Run.Turn != userContTurn || inv.Run.Continuation == nil || !inv.Run.Continuation.User {
 			return fmt.Errorf("user continuation was not claimed with User=true: %+v %v", inv, err)
 		}
-		if err := verifyTurn("user continue_turn (User=true)", userContTurn, true); err != nil {
+		if err := verifyTurn("plugin continue_turn (User=true)", userContTurn, false); err != nil {
 			return err
 		}
 		if err := settleTurn(userContTurn); err != nil {
 			return err
+		}
+
+		// Starting a queued turn must not change its trusted targets.
+		otherOut, _, err := createSession(ctx, db, node, storage.Profile, protocol.CommandCreateSessionPayload{Config: &foreign.Config})
+		if err != nil {
+			return err
+		}
+		other := otherOut.Data.(protocol.Session)
+		for _, tc := range []struct {
+			label, kind string
+			plugin      *protocol.PluginContext
+			edit        string
+			allowed     bool
+		}{
+			{"transaction continue User=true", "continue", &scope, "", false},
+			{"transaction submit", "submit", &scope, "", false},
+			{"plugin submit", "submit_turn", &scope, "", false},
+			{"plugin queue", "queue_turn", &scope, "", false},
+			{"user queue", "queue_turn", nil, "", true},
+			{"plugin edits user queue", "queue_turn", nil, "plugin", false},
+			{"remote caller edits user queue", "queue_turn", nil, "remote", false},
+			{"user edits plugin queue", "queue_turn", &scope, "user", false},
+			{"user edits user queue", "queue_turn", nil, "user", true},
+			{"user adds another target to plugin queue", "queue_turn", &scope, "add", true},
+		} {
+			current, err := ReadSession(ctx, db, sourceSession.ID)
+			if err != nil {
+				return err
+			}
+			msg := sharedInput(tc.label)
+			if tc.edit == "add" {
+				msg.References[0].Target.Data = other.ID
+			}
+			cmd := protocol.Command{Kind: tc.kind}
+			switch tc.kind {
+			case "continue", "submit":
+				op := protocol.PluginTransactionOperation{Kind: tc.kind}
+				if tc.kind == "continue" {
+					op.Data = protocol.PluginTransactionOperationContinuePayload{Session: current.ID, After: &userContTurn, Message: msg,
+						Key: "run/state", ExpectedRevision: stateValue.Revision, Scope: protocol.PluginStorageScopeNode, User: true}
+				} else {
+					op.Data = protocol.PluginTransactionOperationSubmitPayload{Session: current.ID, ExpectedRevision: current.Revision, Message: msg}
+				}
+				cmd = protocol.Command{Kind: "plugin_transaction", Data: &protocol.CommandPluginTransactionPayload{Operations: []protocol.PluginTransactionOperation{op}}}
+			case "submit_turn":
+				cmd.Data = &protocol.CommandSubmitTurnPayload{Session: current.ID, ExpectedRevision: current.Revision, Message: msg}
+			case "queue_turn":
+				cmd.Data = &protocol.CommandQueueTurnPayload{Session: current.ID, ExpectedRevision: current.Revision, Message: msg}
+			}
+			req := protocol.NewRequest(node, cmd)
+			req.Plugin = tc.plugin
+			out, err := execute(node, req)
+			if err != nil {
+				return fmt.Errorf("%s: %w", tc.label, err)
+			}
+			if cmd.Kind == "plugin_transaction" {
+				out = out.Data.([]protocol.Output)[0]
+			}
+			turn := out.Data.(protocol.QueuedTurn).ID
+			if tc.edit != "" {
+				msg.Text += " edited"
+				if tc.edit == "add" {
+					msg.References = append(msg.References, sharedInput("").References...)
+				}
+				edit := protocol.NewRequest(node, protocol.Command{Kind: "edit_queued_turn", Data: &protocol.CommandEditQueuedTurnPayload{
+					Turn: turn, ExpectedRevision: 1, Message: msg,
+				}})
+				caller := node
+				switch tc.edit {
+				case "plugin":
+					edit.Plugin = &scope
+				case "remote":
+					caller[1] ^= 1
+					if err := SetLinkTrust(ctx, db, caller, true); err != nil {
+						return err
+					}
+				}
+				if _, err = execute(caller, edit); err != nil {
+					return fmt.Errorf("%s edit: %w", tc.label, err)
+				}
+			}
+			if tc.kind == "queue_turn" {
+				start := protocol.NewRequest(node, protocol.Command{Kind: "start_queued_turn", Data: &protocol.CommandStartQueuedTurnPayload{Turn: turn}})
+				if _, err = execute(node, start); err != nil {
+					return fmt.Errorf("%s start: %w", tc.label, err)
+				}
+			}
+			inv, _, err := ClaimNext(ctx, db, now)
+			if err != nil || inv == nil || inv.Run.Turn != turn || inv.Message.Text != msg.Text {
+				return fmt.Errorf("%s: final input was not claimed: %v", tc.label, err)
+			}
+			if tc.kind == "continue" && (inv.Run.Continuation == nil || !inv.Run.Continuation.User) {
+				return errors.New("transaction did not retain User=true")
+			}
+			if err := verifyTurn(tc.label, turn, tc.allowed); err != nil {
+				return err
+			}
+			if tc.edit == "add" {
+				args, _ := encode(map[string]any{"session": other.ID})
+				_, err := ReadAgentReference(ctx, db, node, AgentHistorySource{Caller: node, Session: current.ID, Turn: turn}, "read_session", args)
+				if !providerFixtureFault(err, protocol.ErrorCodePermissionDenied) {
+					return fmt.Errorf("new target promoted inherited plugin reference: %v", err)
+				}
+			}
+			if tc.edit == "user" {
+				if err := queueFixtureInput(ctx, db, current.ID, turn, now); err != nil {
+					return err
+				}
+				if _, _, err = FinishTurn(ctx, db, turn, protocol.ConversationStatusFailed, nil, now); err != nil {
+					return err
+				}
+				for _, kind := range []string{"submit_turn", "replace_turn"} {
+					cmd := protocol.Command{Kind: kind, Data: &protocol.CommandSubmitTurnPayload{Session: current.ID, ExpectedRevision: current.Revision, RetryOf: &turn, Message: msg}}
+					if kind == "replace_turn" {
+						revision, err := historyRevision(ctx, db, current.ID)
+						if err != nil {
+							return err
+						}
+						msg.Text += " replaced"
+						cmd.Data = &protocol.CommandReplaceTurnPayload{Session: current.ID, ExpectedRevision: current.Revision, ExpectedHistoryRevision: revision, ExpectedHead: turn, Turn: turn, Message: msg}
+					}
+					out, err := execute(node, protocol.NewRequest(node, cmd))
+					if err != nil {
+						return fmt.Errorf("%s %s: %w", tc.label, kind, err)
+					}
+					if kind == "replace_turn" {
+						turn = out.Data.(protocol.OutputTurnReplacedPayload).Turn.ID
+					} else {
+						turn = out.Data.(protocol.QueuedTurn).ID
+					}
+					inv, _, err := ClaimNext(ctx, db, now)
+					if err != nil || inv == nil || inv.Run.Turn != turn {
+						return fmt.Errorf("%s claim: %v", kind, err)
+					}
+					if err := verifyTurn(tc.label+" "+kind, turn, tc.allowed); err != nil {
+						return err
+					}
+					if err := settleTurn(turn); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if err := settleTurn(turn); err != nil {
+				return err
+			}
 		}
 
 		// 5. Module-generated directory turn (QueueModuleTurn, run.Module != ""): denied.
@@ -518,6 +721,28 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 		}
 		if err := settleTurn(originTurn); err != nil {
 			return err
+		}
+		// Queue and session removal reclaim Node-private authority.
+		current, err = ReadSession(ctx, db, sourceSession.ID)
+		if err != nil {
+			return err
+		}
+		queued, err := execute(node, protocol.NewRequest(node, protocol.Command{Kind: "queue_turn", Data: &protocol.CommandQueueTurnPayload{Session: current.ID, ExpectedRevision: current.Revision, Message: sharedInput("remove")}}))
+		if err != nil {
+			return err
+		}
+		removed := queued.Data.(protocol.QueuedTurn).ID
+		if _, err = execute(node, protocol.NewRequest(node, protocol.Command{Kind: "remove_queued_turn", Data: &protocol.CommandRemoveQueuedTurnPayload{Turn: removed, ExpectedRevision: 1}})); err != nil {
+			return err
+		}
+		if targets, err := trustedHistoryTargets(ctx, db, removed); err != nil || len(targets) != 0 {
+			return fmt.Errorf("removed queue item retained targets: %v, %v", targets, err)
+		}
+		if _, _, err = removeSessionTrees(ctx, db, []protocol.SessionID{current.ID}, now); err != nil {
+			return err
+		}
+		if targets, err := trustedHistoryTargets(ctx, db, userTurn); err != nil || len(targets) != 0 {
+			return fmt.Errorf("removed session retained targets: %v, %v", targets, err)
 		}
 		return nil
 	})

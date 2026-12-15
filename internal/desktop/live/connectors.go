@@ -83,6 +83,7 @@ func (r *Runtime) initConnectorUI() {
 // host's reason under it, a conflict or an uncertain outcome.
 func (r *Runtime) connectorError(c *ui.Context, err error) {
 	if reason := faultMessage(err); reason != "" && connectorOutcome(err) == kit.Failed {
+		r.rememberDiagnostic(err)
 		kit.Error(c, i18n.T(c, "connector_failed"), reason)
 		return
 	}
@@ -567,6 +568,7 @@ func (r *Runtime) reconnectMCP(id string) {
 				kit.Toast(c, kit.Done, i18n.T(c, "connector_mcp_reconnected", "n", len(result.Tools)))
 			} else if reason := faultMessage(err); reason != "" && connectorOutcome(err) == kit.Failed {
 				r.authorizations.mcpFailed[key] = mcpFailure{digest: info.Summary.Digest, settings: info.Summary.SettingsRevision, reason: reason}
+				r.rememberDiagnostic(err)
 				kit.Error(c, i18n.T(c, "connector_mcp_failed"), reason)
 			} else {
 				r.connectorError(c, err)

@@ -4,13 +4,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // conversationModes are the conversation modes the Host's packages declare,
@@ -194,6 +194,7 @@ func (x *conversationActions) queueCommand(command protocol.Command) {
 			case protocol.ErrorCodeOutcomeUnknown:
 				kit.Retry(c, i18n.T(c, "chat_action_unknown"), func() { x.queueCommand(command) })
 			default:
+				x.r.rememberDiagnostic(err)
 				kit.Retry(c, i18n.T(c, "chat_action_failed"), func() { x.queueCommand(command) })
 			}
 			return

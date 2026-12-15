@@ -410,6 +410,15 @@ func (trace *commandTrace) finishFailure(span *logging.Span, kind string, fault 
 			span.Finish(logging.Failed, string(fault.Code), true)
 			return fault
 		}
+		if fault.Details == nil && logging.QueueConflict(kind, trace.queueOperation, string(fault.Code), trace.queueReason) {
+			if trace.queueOperation != "" {
+				span.Set(slog.String("origin_operation", trace.queueOperation))
+			}
+			span.Set(slog.String("reason_code", trace.queueReason))
+			fault = reportFault(span, fault, false)
+			span.Finish(logging.Failed, string(fault.Code), true)
+			return fault
+		}
 	}
 	trace.apply(span)
 	return rejectCommand(span, kind, fault, abandoned)

@@ -36,10 +36,16 @@ func TestInspectMediaToolDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closeLog()
-	synctest.Test(t, func(t *testing.T) { testInspectMediaToolDiagnostics(t, profile) })
+	synctest.Test(t, func(t *testing.T) { testInspectMediaToolDiagnostics(t, profile, false) })
 }
 
-func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
+func TestInspectMediaToolCancellationUsage(t *testing.T) {
+	t.Setenv("SAILRY_TELEMETRY", "off")
+	profile := filepath.Join(t.TempDir(), "profile")
+	synctest.Test(t, func(t *testing.T) { testInspectMediaToolDiagnostics(t, profile, true) })
+}
+
+func testInspectMediaToolDiagnostics(t *testing.T, profile string, stop bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Minute)
 	defer cancel()
 	var calls [][3]string
@@ -47,8 +53,11 @@ func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
 		calls = append(calls, [3]string{prompt, "inspect_image", fmt.Sprintf(`{"path":"image.png","prompt":%q}`, prompt)})
 	}
 	calls = append(calls, [3]string{"bad_file", "inspect_image", `{"path":"bad.dat","prompt":"invalid image"}`})
+	if stop {
+		calls = [][3]string{{"stop", "inspect_image", `{"path":"image.png","prompt":"stop"}`}}
+	}
 	main := &mediaScript{steps: [][][3]string{calls}, results: map[string]string{}}
-	language := &inspectMediaDiagnosticModel{main: main, vision: map[string][]time.Time{}}
+	language := &inspectMediaDiagnosticModel{main: main, vision: map[string][]time.Time{}, stopping: make(chan struct{})}
 	environment := process.NewEnvironment([]string{"PATH=/usr/bin:/bin"})
 	node, err := StartWithOptions(ctx, profile, Options{MCP: fixtureMCPOptions(), Environment: &environment,
 		Model: func(context.Context, model.Binding) (fantasy.LanguageModel, error) { return language, nil }})
@@ -93,6 +102,9 @@ func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
 	provider := protocol.DefaultConversationProvider()
 	provider.ID, provider.Name, provider.Enabled = protocol.NewProviderID(), "Private fixture provider", true
 	provider.Api, provider.Authentication, provider.Endpoint, provider.DefaultModel = protocol.ConversationModelApiChatCompletions, protocol.AuthenticationApiKey, "https://fixture.invalid/v1", "fixture"
+	if stop {
+		provider.Api = protocol.ConversationModelApiAnthropic
+	}
 	vision := protocol.DefaultConversationModel()
 	vision.ID, vision.Tools, vision.Vision, vision.CustomCapabilities, vision.Context, vision.Output = provider.DefaultModel, true, true, true, 32000, 8000
 	provider.Models = []protocol.ConversationModel{vision}
@@ -105,6 +117,38 @@ func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
 	turn := diagnosticCommand(t, node, protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{
 		Session: session.ID, ExpectedRevision: session.Revision, Message: protocol.ConversationInput{Text: "Inspect the fixture images"},
 	}}).Data.(protocol.QueuedTurn).ID
+	if stop {
+		select {
+		case <-language.stopping:
+		case <-ctx.Done():
+			t.Fatal("inspection did not report usage on its retry")
+		}
+		diagnosticCommand(t, node, protocol.Command{Kind: "stop_turn", Data: protocol.CommandStopTurnPayload{Turn: turn}})
+		if run := waitDiagnosticTurn(t, ctx, node, turn); run.Status != protocol.ConversationStatusCancelled {
+			t.Fatalf("inspection turn was not cancelled: %+v", run)
+		}
+		// Price only after cancellation: neither 110k attempt reached the
+		// higher tier. The first wrote 20 five-minute tokens, the second
+		// wrote 10 one-hour tokens at twice the base input rate.
+		if err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+			catalog := []byte(`{"cost":{"input":2,"output":5,"cache_write":3,"context_over_200k":{"input":4,"output":10,"cache_write":6}}}`)
+			_, err := db.ExecContext(ctx, "INSERT INTO model_catalog(provider,id,body) VALUES('anthropic','fixture',?1)", catalog)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		query := protocol.DefaultUsageQuery()
+		query.StartMs, query.EndMs, query.Dimension = time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(time.Hour).UnixMilli(), protocol.UsageDimensionModel
+		for _, kind := range []string{"read_usage", "read_usage_v2"} {
+			report := diagnosticCommand(t, node, protocol.Command{Kind: kind, Data: query}).Data.(protocol.UsageReport)
+			tokens, cost := report.Totals.Tokens, report.Totals.Cost
+			if report.Totals.Responses != 1 || tokens == nil || tokens.Input != 220000 || tokens.Output != 5 ||
+				cost == nil || cost.Responses != 1 || cost.UsdMicros != 440065 || cost.Breakdown == nil || cost.Breakdown.CacheWrite != 100 {
+				t.Fatalf("%s after stop: %+v, tokens %+v, cost %+v", kind, report.Totals, tokens, cost)
+			}
+		}
+		return
+	}
 	for {
 		changed := node.agent.ActivitySignal()
 		var run protocol.ConversationRun
@@ -202,12 +246,22 @@ func testInspectMediaToolDiagnostics(t *testing.T, profile string) {
 	}
 	// Usage reported by discarded empty responses is recorded once per
 	// request, whether a retry recovered it or the request failed.
+	if err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+		catalog := []byte(`{"cost":{"input":2,"output":5,"tiers":[{"tier":{"type":"context","size":3000},"input":4,"output":10}]}}`)
+		_, err := db.ExecContext(ctx, "INSERT INTO model_catalog(provider,id,body) VALUES('openai','fixture',?1)", catalog)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	query := protocol.DefaultUsageQuery()
 	query.StartMs, query.EndMs, query.Dimension = time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(time.Hour).UnixMilli(), protocol.UsageDimensionModel
 	totals := map[[2]uint64]int{}
 	for _, item := range diagnosticCommand(t, node, protocol.Command{Kind: "read_usage", Data: query}).Data.(protocol.UsageReport).Requests.Items {
 		if item.Session == session.ID && item.Tokens != nil && item.Tokens.Input > 0 {
 			totals[[2]uint64{item.Tokens.Input, item.Tokens.Output}]++
+			if item.UsdMicros == nil || *item.UsdMicros != 2*item.Tokens.Input+5*item.Tokens.Output {
+				t.Fatalf("mispriced discarded responses: %+v", item)
+			}
 		}
 	}
 	if want := map[[2]uint64]int{{4 * 1000, 4 * 1}: 1, {300, 3}: 1}; !maps.Equal(totals, want) {
@@ -222,6 +276,7 @@ type inspectMediaDiagnosticModel struct {
 	vision     map[string][]time.Time
 	cooldowns  *model.Cooldowns
 	credential string
+	stopping   chan struct{}
 }
 
 func (m *inspectMediaDiagnosticModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.StreamResponse, error) {
@@ -254,6 +309,20 @@ func (m *inspectMediaDiagnosticModel) Stream(ctx context.Context, call fantasy.C
 			}, nil
 		}
 		switch prompt {
+		case "stop":
+			return func(yield func(fantasy.StreamPart) bool) {
+				input, output, write := int64(110000), int64(3), int64(20)
+				raw := []byte(`{"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":0}}`)
+				if attempt == 2 {
+					output, write = 2, 10
+					raw = []byte(`{"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":10}}`)
+				}
+				usage := &model.UsageMetadata{Reported: true, Input: &input, Output: &output, CacheWrite: &write, Raw: raw}
+				if yield(fantasy.StreamPart{Type: fantasy.StreamPartTypeTextDelta, Delta: "Partial", ProviderMetadata: fantasy.ProviderMetadata{model.UsageMetadataKey: usage}}) && attempt == 2 {
+					close(m.stopping)
+					<-ctx.Done()
+				}
+			}, nil
 		case "upstream":
 			return nil, &fantasy.ProviderError{StatusCode: http.StatusBadGateway, Message: "private provider error"}
 		case "throttled":

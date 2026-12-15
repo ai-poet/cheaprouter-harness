@@ -363,7 +363,7 @@ func (r *Runtime) closeTerminalCommand(owner *Runtime, id string, command protoc
 			r.dropTerminalTab(id)
 			return
 		}
-		r.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
+		owner.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
 		if rejected != nil {
 			rejected()
 		}

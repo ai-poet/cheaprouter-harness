@@ -115,3 +115,21 @@ func TestCloudUsageCost(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaAttemptCostBoundary(t *testing.T) {
+	t.Parallel()
+	prices := modelPrices{{"anthropic", "fixture"}: []byte(`{"cost":{"input":2,"output":5,"tiers":[{"tier":{"type":"context","size":200000},"input":4,"output":10}]}}`)}
+	usage := canonical.Usage{Input: ptr(uint64(400001)), Output: ptr(uint64(3)), MediaAttempts: []canonical.Usage{
+		{Input: ptr(uint64(200000)), Output: ptr(uint64(1))},
+		{Input: ptr(uint64(200001)), Output: ptr(uint64(2))},
+	}}
+	cost, err := estimateAgentCost(t.Context(), nil, prices, "anthropic", "anthropic", "fixture", usage)
+	if err != nil || cost == nil || cost.Responses != 1 || cost.UsdMicros != 1200029 || cost.Breakdown == nil ||
+		cost.Breakdown.Input != 1200004 || cost.Breakdown.Output != 25 {
+		t.Fatalf("mixed tiers: cost %+v, %v", cost, err)
+	}
+	usage.MediaAttempts[1].Output = nil
+	if cost, err = estimateAgentCost(t.Context(), nil, prices, "anthropic", "anthropic", "fixture", usage); err != nil || cost != nil {
+		t.Fatalf("partial bill reported as full cost: %+v, %v", cost, err)
+	}
+}

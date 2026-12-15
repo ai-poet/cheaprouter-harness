@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/host"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -18,16 +17,18 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type liveHost struct {
-	node        protocol.NodeID
-	view        *host.Host
-	owner       *Runtime
-	info        *protocol.HostInfo
-	infoPending bool
-	infoNext    time.Time
-	infoError   string
+	node         protocol.NodeID
+	view         *host.Host
+	owner        *Runtime
+	info         *protocol.HostInfo
+	infoPending  bool
+	infoNext     time.Time
+	infoError    string
+	infoIncident *incidentDiagnostic
 	// linkError is why the Link does not reach the host now, "" once it
 	// does: a copy key for a protocol mismatch, else the Link's own reason.
 	linkError      string
@@ -97,6 +98,7 @@ func (r *Runtime) ensureHost(id string, owner *Runtime, local bool) *liveHost {
 		state.metricsEpoch++
 		state.metricsPending, state.infoPending = false, false
 		state.metricsNext, state.infoNext = time.Time{}, time.Time{}
+		state.infoError, state.infoIncident = "", nil
 		state.owner = owner
 	}
 	if owner != nil {
@@ -336,8 +338,8 @@ func (r *Runtime) hostsFrame(c *ui.Context) {
 		}
 		r.hostMetricsFrame(c, state, demand, detailed)
 		if state.install != nil {
-            r.wslInstallFrame(c, state.install)
-        }
+			r.wslInstallFrame(c, state.install)
+		}
 	}
 	r.projectSidebarMetrics(selected, footer)
 }
@@ -360,9 +362,9 @@ func (r *Runtime) readHostInfo(state *liveHost) {
 			}
 			state.infoPending, state.infoNext = false, c.Now().Add(30*time.Second)
 			if err != nil {
-				state.infoError = err.Error()
+				state.infoError, state.infoIncident = err.Error(), owner.incident(err)
 			} else {
-				state.info, state.infoError = &info, ""
+				state.info, state.infoError, state.infoIncident = &info, "", nil
 			}
 			r.projectHosts(r.App.Data)
 		})
@@ -376,6 +378,9 @@ func (r *Runtime) hostActions(id string) host.Actions {
 		actions.Revoke = func() { root.revokeHost(state) }
 	}
 	if state := root.hosts[id]; state != nil {
+		if state.linkError == "" && state.infoIncident != nil {
+			actions.RuntimeErrorShown = state.infoIncident.shown
+		}
 		actions.StopProcess = func(process host.Process, force bool) { root.stopHostProcess(state, process, force) }
 	}
 	return actions
@@ -410,6 +415,7 @@ func (r *Runtime) stopHostProcess(state *liveHost, process host.Process, force b
 		}})
 		r.enqueue(func(c *ui.Context) {
 			state.view.Stopping = false
+			owner.rememberDiagnostic(err)
 			outcome, key := processStopOutcome(output, err)
 			if outcome == kit.Done {
 				kit.Message(c, i18n.T(c, key))

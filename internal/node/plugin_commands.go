@@ -68,7 +68,7 @@ func installationResource(command protocol.Command) (protocol.InstallationResour
 	return protocol.InstallationResource{Kind: "plugin", Data: protocol.InstallationResourcePluginPayload{Name: name}}, observe, true
 }
 
-func (node *Node) dispatchPlugins(ctx context.Context, caller protocol.NodeID, request protocol.Request, body []byte) (link.Admission, error) {
+func (node *Node) dispatchPlugins(ctx context.Context, caller protocol.NodeID, request protocol.Request, body []byte, trace *commandTrace) (link.Admission, error) {
 	if err := node.begin(); err != nil {
 		return link.Admission{}, err
 	}
@@ -86,6 +86,7 @@ func (node *Node) dispatchPlugins(ctx context.Context, caller protocol.NodeID, r
 			return link.Admission{}, nodeFault(err)
 		}
 		if previous != nil {
+			trace.replay(previous.Fault)
 			node.work.Done()
 			completion <- *previous
 			close(completion)
@@ -114,7 +115,7 @@ func (node *Node) dispatchPlugins(ctx context.Context, caller protocol.NodeID, r
 			defer func() { stop(); cancel() }()
 		}
 		if accepted.Receipt.Durable {
-			result = node.executePlugin(operation, caller, request, report)
+			result = node.executePlugin(operation, caller, request, report, trace)
 		} else {
 			output, err := node.readPluginCommand(operation, caller, request)
 			result = response(output, err)
@@ -270,7 +271,7 @@ func (node *Node) preparePluginCommand(ctx context.Context, caller protocol.Node
 	return prepared, err
 }
 
-func (node *Node) executePlugin(ctx context.Context, caller protocol.NodeID, request protocol.Request, report installations.Report) link.Response {
+func (node *Node) executePlugin(ctx context.Context, caller protocol.NodeID, request protocol.Request, report installations.Report, trace *commandTrace) link.Response {
 	var prepared pluginPreparation
 	var operationErr error
 	if request.Plugin != nil {
@@ -312,6 +313,9 @@ func (node *Node) executePlugin(ctx context.Context, caller protocol.NodeID, req
 		}
 		return admission.Complete(recording, db, caller, request.ID, response(output, operationErr))
 	})
+	if request.Command.Kind == "plugin_transaction" {
+		trace.capture("command_execute", operationErr)
+	}
 	if err != nil {
 		node.authCommitted(caller, request, err)
 		if operationErr == nil && (prepared.output == nil || connectorMutation(request.Command.Kind)) {

@@ -283,9 +283,8 @@ func CompactSession(ctx context.Context, languageModel fantasy.LanguageModel, ca
 	}
 	slot.seen = nil
 	model.keep(agent, slot)
-	// The command is a prompt of this session alone: a cancelled one stops
-	// only that prompt, and one the agent never answers fails as a reply's
-	// silence does. The program keeps serving its other sessions.
+	// This command shares the ordinary prompt's cancellation and stall
+	// policy. Only a failed transport interrupts other sessions.
 	// Its output is not kept, but it shows the command is still at work.
 	wake := make(chan struct{}, 1)
 	session := slot.session
@@ -297,23 +296,17 @@ func CompactSession(ctx context.Context, languageModel fantasy.LanguageModel, ca
 		}
 	}
 	agent.mu.Unlock()
-	defer func() {
-		agent.mu.Lock()
-		delete(agent.sinks, session)
-		agent.mu.Unlock()
-	}()
-	done := make(chan error, 1)
-	go func() {
-		_, err := acp.SendRequest[acpPrompted](agent.conn, context.WithoutCancel(ctx), acp.AgentMethodSessionPrompt, map[string]any{"sessionId": session,
-			"prompt": []any{map[string]any{"type": "text", "text": "/compact"}}})
-		done <- err
-	}()
+	defer agent.removeSink(session)
+	promptCtx, stopPrompt := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopPrompt()
+	done := agent.startPrompt(promptCtx, session, []any{map[string]any{"type": "text", "text": "/compact"}})
 	stall := time.NewTimer(model.capture.stall)
 	defer stall.Stop()
 	drain := func() {}
 	for waiting := true; waiting; {
 		select {
-		case err = <-done:
+		case finished := <-done:
+			err = finished.err
 			waiting = false
 		case <-wake:
 			stall.Reset(model.capture.stall)

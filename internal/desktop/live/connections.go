@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -18,6 +17,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type connectionState struct {
@@ -71,7 +71,6 @@ func (r *Runtime) initConnectionActions() {
 		EditNetwork: r.editConnectionNetwork,
 		SaveNetwork: r.saveConnectionNetwork,
 		RetryShare:  func() { r.startConnectionShare(0) },
-
 	}
 	r.App.Hooks.EditHost = func(id string) {
 		for _, device := range r.projectDevices() {
@@ -178,9 +177,9 @@ func (r *Runtime) connectionStatus() settings.ConnectionStatus {
 		return status
 	}
 	if local := r.hostState(r.controller.Target().String()); local != nil && local.install != nil {
-        status.Recovery = local.install.uncertain && !local.install.running
-    }
-    return status
+		status.Recovery = local.install.uncertain && !local.install.running
+	}
+	return status
 }
 
 // loadWSLDistributions asks the local Node for the WSL 2 distributions a
@@ -195,6 +194,7 @@ func (r *Runtime) loadWSLDistributions() {
 			distributions, ok := detail[[]protocol.WslDistribution](output.Data)
 			if err != nil || output.Kind != "wsl_distributions" || !ok {
 				state.wsl.failed = true
+				r.rememberDiagnostic(err)
 				kit.Toast(c, kit.Failed, i18n.T(c, "host_wsl_load_failed"))
 				return
 			}

@@ -170,7 +170,15 @@ func Start(spec Spec) (*Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	process := &Process{Stdin: stdin, Stdout: stdout, kill: kill, done: make(chan struct{})}
+	process := &Process{Stdin: stdin, Stdout: stdout, done: make(chan struct{})}
+	process.kill = func() {
+		kill()
+		// A descendant outside the group may still own all three pipes.
+		// Wake the protocol reader and diagnostic drain here; Kill closes
+		// stdin to release any writer before it waits for the direct child.
+		_ = stdout.Close()
+		_ = stderr.Close()
+	}
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
@@ -190,7 +198,7 @@ func Start(spec Spec) (*Process, error) {
 	go func() {
 		<-drained
 		_ = command.Wait()
-		kill()
+		process.once.Do(kill)
 		close(process.done)
 	}()
 	return process, nil

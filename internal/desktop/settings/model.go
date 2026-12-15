@@ -8,6 +8,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/egoist/mygo/ui"
+	"github.com/google/uuid"
 )
 
 // The settings' view model: the boundary between the pages and their
@@ -78,7 +79,10 @@ func ReportRetry(c *ui.Context, o kit.Outcome, m Messages, again func()) {
 func notice(c *ui.Context) { kit.Message(c, i18n.T(c, "preview_notice")) }
 
 // Telemetry is what diagnostics send.
-type Telemetry struct{ Errors, Metrics bool }
+type Telemetry struct {
+	Errors, Metrics bool
+	InstallationID  uuid.UUID
+}
 
 // TerminalHost is a host's terminal settings: its environment and the shell,
 // an index of Shells.
@@ -136,30 +140,31 @@ const DefaultTextSize = 14
 
 type Model struct {
 	// Live keeps later-phase controls unavailable and routes saves to the Client.
-	Live                bool
-	SavePower           func()
-	SaveSandbox         func()
-	SaveCodeIndex       func()
-	SaveHooks           func()
-	HooksContext        func() (string, bool)
-	HooksSandboxed      func() bool
-	ConcurrencyReadOnly bool
-	TeamActions         *TeamActions
-	BotMemoryActions    *BotMemoryActions
-	SaveTelemetry       func()
-	ResetTelemetry      func()
-	Trace               Stored[TraceOptions]
-	TraceReady          bool
-	traceClearConfirm   bool
-	SaveTrace           func()
-	ClearAllTraces      func()
-	SendDiagnostics     func()
-	RecentDiagnostic    func() (time.Time, func())
-	SaveTerminal        func()
-	ProviderActions     ProviderActions
-	ConnectorActions    *ConnectorActions
-	PackageActions      *PackageActions
-	AppearanceActions   *AppearanceActions
+	Live                   bool
+	SavePower              func()
+	SaveSandbox            func()
+	SaveCodeIndex          func()
+	SaveHooks              func()
+	HooksContext           func() (string, bool)
+	HooksSandboxed         func() bool
+	ConcurrencyReadOnly    bool
+	TeamActions            *TeamActions
+	BotMemoryActions       *BotMemoryActions
+	SaveTelemetry          func()
+	ResetTelemetry         func()
+	Trace                  Stored[TraceOptions]
+	TraceReady             bool
+	traceClearConfirm      bool
+	SaveTrace              func()
+	ClearAllTraces         func()
+	SendDiagnostics        func()
+	RecentDiagnostic       func() (time.Time, func())
+	RecentDiagnosticDetail string
+	SaveTerminal           func()
+	ProviderActions        ProviderActions
+	ConnectorActions       *ConnectorActions
+	PackageActions         *PackageActions
+	AppearanceActions      *AppearanceActions
 	// PermissionActions are the live permissions page's; the preview has none.
 	PermissionActions *PermissionActions
 	// General.

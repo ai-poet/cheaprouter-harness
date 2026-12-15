@@ -3,12 +3,12 @@ package live
 import (
 	"encoding/json"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/git"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // The kinds of Git, worktree and file mutation whose failures have their own
@@ -228,6 +228,7 @@ func (p *workspaceProject) mutateNamed(kind string, command protocol.Command, do
 		}
 		if err != nil {
 			if outcome, name := workspaceFailure(kind, err); name != "" {
+				p.runtime.rememberDiagnostic(err)
 				kit.Toast(c, outcome, i18n.T(c, name))
 			}
 			for _, failure := range failed {

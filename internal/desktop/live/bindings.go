@@ -191,7 +191,7 @@ func (r *Runtime) syncNetwork() {
 		}
 		present[id] = true
 		if old := r.bindings[id]; old != nil && old.controller != peer.controller {
-			if r.recentDiagnosticOwner == old {
+			if r.recentDiagnostic != nil && r.recentDiagnostic.owner == old {
 				r.clearRecentDiagnostic()
 			}
 			old.detachConversationCreations()
@@ -208,7 +208,7 @@ func (r *Runtime) syncNetwork() {
 			if r.transferDialogOwner == bound {
 				r.transferDialogOwner = nil
 			}
-			if r.recentDiagnosticOwner == bound {
+			if r.recentDiagnostic != nil && r.recentDiagnostic.owner == bound {
 				r.clearRecentDiagnostic()
 			}
 			if r.workspaceSettingsOwner == bound && !r.App.Settings.HooksEditing() {

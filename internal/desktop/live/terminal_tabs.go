@@ -120,7 +120,7 @@ func (r *Runtime) createLiveTerminal(owner *Runtime, worktree protocol.WorktreeI
 			}
 			if err != nil {
 				root.dropTerminalTab(id)
-				root.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
+				owner.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
 				return
 			}
 			if root.packages.terminals[id] != state {

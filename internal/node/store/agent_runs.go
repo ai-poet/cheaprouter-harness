@@ -436,6 +436,9 @@ func insertAgentTurn(ctx context.Context, db *sql.Conn, caller protocol.NodeID, 
 	run.Status = protocol.ConversationStatusQueued
 	run.Speaker, run.InputSpeaker = value.Speaker, value.InputSpeaker
 	run.Silent, run.Module, run.TurnOrigin = value.Config.Silent, settings.module, settings.turnOrigin
+	if err = recordHistoryInputSource(ctx, db, caller, request, run, session); err != nil {
+		return value, err
+	}
 	body, err := encode(run)
 	if err != nil {
 		return value, err

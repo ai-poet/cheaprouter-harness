@@ -86,7 +86,8 @@ AND NOT EXISTS(SELECT 1 FROM terminals t WHERE t.worktree=w.id)
 AND NOT EXISTS(SELECT 1 FROM agent_runs a JOIN turns t ON t.id=a.turn JOIN session_revisions r ON r.session=t.session AND r.revision=t.revision WHERE r.worktree=w.id AND json_extract(a.body,'$.status') IN ('queued','running','stopping'))`
 
 const unusedManagedWorktree = unusedManagedWorktreeRefs + `
-AND w.id NOT IN (SELECT worktree FROM removed_worktrees)`
+AND w.id NOT IN (SELECT worktree FROM removed_worktrees)
+AND NOT EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key='` + pendingRemovedWorktreePrefix + `'||w.id)`
 
 // ManagedWorktreeUnused rechecks a cleanup candidate under the writer. A
 // session or terminal can bind the checkout while the sweep is waiting for its path lock.
@@ -99,7 +100,11 @@ func ManagedWorktreeUnused(ctx context.Context, db *sql.Conn, tree protocol.Work
 // BeginManagedWorktreeRemoval atomically rechecks that tree has no remaining
 // session, terminal or active run references and persists an exclusive removal
 // marker so new bindings exclude it while Git runs outside the writer.
-func BeginManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, tree protocol.Worktree) (bool, error) {
+func BeginManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, tree protocol.Worktree, checkout CheckoutIdentity) (bool, error) {
+	body, err := encode(checkout)
+	if err != nil {
+		return false, err
+	}
 	unused, err := ManagedWorktreeUnused(ctx, db, tree)
 	if err != nil || !unused {
 		return false, err
@@ -112,53 +117,46 @@ func BeginManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, tree protoco
 	if err != nil || count == 0 {
 		return false, err
 	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO agent_state(owner,key,body) VALUES('node',?1,'1') ON CONFLICT(owner,key) DO UPDATE SET body='1'", pendingRemovedWorktreeKey(tree.ID)); err != nil {
+	if _, err := db.ExecContext(ctx, "INSERT INTO agent_state(owner,key,body) VALUES('node',?1,?2)", pendingRemovedWorktreeKey(tree.ID), body); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-// AbortManagedWorktreeRemoval releases a pending removal marker when external
-// Git checks or removal refuse the target, restoring its active registration.
-func AbortManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) error {
-	result, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(id))
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err != nil || count == 0 {
-		return err
-	}
-	_, err = db.ExecContext(ctx, "DELETE FROM removed_worktrees WHERE worktree=?1", id.String())
-	return err
-}
-
-// ClearPendingManagedWorktreeMarker drops only the pending marker while
-// leaving removed_worktrees untouched when a non-recoverable pending record's
-// directory is already absent.
-func ClearPendingManagedWorktreeMarker(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) error {
-	_, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(id))
-	return err
-}
-
-// CompleteManagedWorktreeRemoval atomically removes the temporary exclusive
-// marker and records permanent worktree removal via FinishRemovedWorktree.
-func CompleteManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) ([]protocol.Event, error) {
-	result, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(id))
-	if err != nil {
+// AbortManagedWorktreeRemoval restores the registration in the event stream
+// too: a snapshot taken during the reservation has already excluded this tree.
+func AbortManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, tree protocol.Worktree, checkout CheckoutIdentity) ([]protocol.Event, error) {
+	if err := releaseManagedWorktreeRemoval(ctx, db, tree.ID, checkout); err != nil {
 		return nil, err
 	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if count != 1 {
-		return nil, fault(protocol.ErrorCodeConflict, "worktree removal state changed")
-	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM removed_worktrees WHERE worktree=?1", id.String()); err != nil {
+	return []protocol.Event{{Kind: "worktree_registered", Data: tree}}, nil
+}
+
+func CompleteManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, id protocol.WorktreeID, checkout CheckoutIdentity) ([]protocol.Event, error) {
+	if err := releaseManagedWorktreeRemoval(ctx, db, id, checkout); err != nil {
 		return nil, err
 	}
 	return FinishRemovedWorktree(ctx, db, id)
+}
+
+func releaseManagedWorktreeRemoval(ctx context.Context, db *sql.Conn, id protocol.WorktreeID, checkout CheckoutIdentity) error {
+	body, err := encode(checkout)
+	if err != nil {
+		return err
+	}
+	result, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1 AND body=?2", pendingRemovedWorktreeKey(id), body)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return fault(protocol.ErrorCodeConflict, "worktree removal state changed")
+	}
+	_, err = db.ExecContext(ctx, "DELETE FROM removed_worktrees WHERE worktree=?1", id.String())
+	return err
 }
 
 // ReadPendingManagedWorktreeRemovals returns worktrees marked for removal

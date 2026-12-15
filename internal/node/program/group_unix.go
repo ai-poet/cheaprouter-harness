@@ -4,6 +4,7 @@ package program
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -16,11 +17,18 @@ func StartGroup(command *exec.Cmd) (func(), error) {
 		if command.Process == nil {
 			return nil
 		}
-		err := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
-			return nil
+		groupErr := syscall.Kill(-command.Process.Pid, syscall.SIGKILL)
+		if errors.Is(groupErr, syscall.ESRCH) {
+			groupErr = nil
 		}
-		return err
+		// The child can leave its original group even if descendants
+		// remain in it. Use the process handle, not a potentially reused
+		// numeric PID when cleanup runs after Wait.
+		childErr := command.Process.Kill()
+		if errors.Is(childErr, os.ErrProcessDone) {
+			childErr = nil
+		}
+		return errors.Join(groupErr, childErr)
 	}
 	command.Cancel = kill
 	if err := command.Start(); err != nil {

@@ -2,8 +2,11 @@ package live
 
 import (
 	"context"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
@@ -11,15 +14,17 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
+	"github.com/ai-poet/cheaprouter-harness/internal/node"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
 )
 
 type telemetryTestHandler struct {
 	link.Handler
-	mu       sync.Mutex
-	requests []protocol.Request
-	reply    func(protocol.Request) (protocol.Output, error)
+	mu           sync.Mutex
+	requests     []protocol.Request
+	subscription *conversationTestSubscription
+	reply        func(protocol.Request) (protocol.Output, error)
 }
 
 func (h *telemetryTestHandler) Subscribe(_ context.Context, node protocol.NodeID, topic protocol.Topic) (link.Subscription, error) {
@@ -28,6 +33,9 @@ func (h *telemetryTestHandler) Subscribe(_ context.Context, node protocol.NodeID
 		snap := protocol.DefaultSnapshot()
 		snap.Node = node
 		s.updates <- protocol.Update{Kind: "snapshot", Data: snap}
+		h.mu.Lock()
+		h.subscription = s
+		h.mu.Unlock()
 	}
 	return s, nil
 }
@@ -65,19 +73,34 @@ func (h *telemetryTestHandler) Dispatch(_ context.Context, node protocol.NodeID,
 	return link.Admission{Completion: completed}, nil
 }
 
+func seedTestConsent(r *Runtime) {
+	value := protocol.TelemetrySettings{Errors: true, InstallationID: [16]byte{1}, Revision: 1}
+	r.acceptTelemetry(r.observeTelemetry().telemetryBinding, value)
+}
+
+// Respond to the mandatory local consent check but keep upload transport
+// behavior under the control of each fixture.
+func confirmTestConsent(h *telemetryTestHandler) {
+	previous := h.reply
+	h.reply = func(req protocol.Request) (protocol.Output, error) {
+		if req.Command.Kind == "read_telemetry_settings" {
+			return protocol.Output{Kind: "telemetry_settings", Data: protocol.TelemetrySettings{Errors: true, InstallationID: [16]byte{1}, Revision: 1}}, nil
+		}
+		return previous(req)
+	}
+}
+
 func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 	const ref = "e11525db-c4b2-45ff-9b82-ff23c41f1b15"
 	node := protocol.NodeID{1}
 	handler := &telemetryTestHandler{}
 	controller := client.New(link.NewLocal(node, node, handler))
+	if err := controller.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { _ = controller.Close() })
 
 	app := shell.NewLive(&viewmodel.Data{Workspace: &viewmodel.Workspace{}})
-	app.Settings.Telemetry = settings.Stored[settings.Telemetry]{
-		Saved:    settings.Telemetry{Errors: true},
-		Draft:    settings.Telemetry{Errors: true},
-		Revision: 1,
-	}
 	r := &Runtime{
 		ctx:        t.Context(),
 		controller: controller,
@@ -85,6 +108,7 @@ func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 		busy:       map[string]bool{},
 		uncertain:  map[string]protocol.Request{},
 	}
+	seedTestConsent(r)
 	tester := ui.NewTesterWith(func(c *ui.Context) {
 		theme.Apply(c, "", theme.Light)
 		r.mu.Lock()
@@ -110,7 +134,7 @@ func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 			ReportOwned: true,
 		}
 	}
-	r.execute(protocol.Command{Kind: "read_telemetry_settings"}, func(*ui.Context, protocol.Output, error) {})
+	r.command(protocol.Command{Kind: "read_telemetry_settings"}, "session_changed", nil)
 	pump()
 	if r.App.Settings.RecentDiagnostic != nil {
 		t.Fatal("non-incident fault should not offer incident diagnostics")
@@ -126,7 +150,7 @@ func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 			ReportIncident: true,
 		}
 	}
-	r.execute(protocol.Command{Kind: "read_telemetry_settings"}, func(*ui.Context, protocol.Output, error) {})
+	r.command(protocol.Command{Kind: "read_telemetry_settings"}, "session_changed", nil)
 	pump()
 	if r.App.Settings.RecentDiagnostic == nil {
 		t.Fatal("owned incident fault did not populate RecentDiagnostic")
@@ -140,7 +164,9 @@ func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 	handler.reply = func(protocol.Request) (protocol.Output, error) {
 		return protocol.Output{Kind: "diagnostics_sent"}, nil
 	}
+	confirmTestConsent(handler)
 	send()
+	pump()
 	pump()
 
 	// Ordinary sendDiagnostics still sends nil Data.
@@ -148,11 +174,11 @@ func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 	pump()
 
 	handler.mu.Lock()
-	if len(handler.requests) != 4 {
-		t.Fatalf("dispatched %d requests, want 4", len(handler.requests))
+	if len(handler.requests) != 5 || handler.requests[2].Command.Kind != "read_telemetry_settings" {
+		t.Fatalf("dispatched %d requests, want a local consent check before sending (5 total)", len(handler.requests))
 	}
-	incidentCmd := handler.requests[2].Command
-	plainCmd := handler.requests[3].Command
+	incidentCmd := handler.requests[3].Command
+	plainCmd := handler.requests[4].Command
 	handler.mu.Unlock()
 
 	incidentData, ok := protocol.DataAs[protocol.IncidentDiagnostics](incidentCmd.Data)
@@ -167,7 +193,7 @@ func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 	handler.reply = func(protocol.Request) (protocol.Output, error) {
 		return protocol.Output{
 			Kind: "telemetry_settings",
-			Data: protocol.TelemetrySettings{Revision: 2, Errors: true},
+			Data: protocol.TelemetrySettings{Revision: 2, Errors: true, InstallationID: [16]byte{2}},
 		}, nil
 	}
 	r.resetTelemetry()
@@ -186,7 +212,7 @@ func TestTelemetryIncidentDiagnosticsFlow(t *testing.T) {
 			ReportIncident: true,
 		}
 	}
-	r.execute(protocol.Command{Kind: "read_telemetry_settings"}, func(*ui.Context, protocol.Output, error) {})
+	r.command(protocol.Command{Kind: "read_telemetry_settings"}, "session_changed", nil)
 	pump()
 	if r.App.Settings.RecentDiagnostic == nil {
 		t.Fatal("expected RecentDiagnostic to be populated again")
@@ -235,11 +261,6 @@ func TestTelemetryRecentDiagnosticBindingLifecycleAndPendingRecovery(t *testing.
 	unrelatedHandler, unrelatedClient := newNodeClient(otherNode)
 
 	app := shell.NewLive(&viewmodel.Data{Workspace: &viewmodel.Workspace{}})
-	app.Settings.Telemetry = settings.Stored[settings.Telemetry]{
-		Saved:    settings.Telemetry{Errors: true},
-		Draft:    settings.Telemetry{Errors: true},
-		Revision: 1,
-	}
 	rootCtx, rootCancel := context.WithCancel(t.Context())
 	defer rootCancel()
 	root := &Runtime{
@@ -251,6 +272,7 @@ func TestTelemetryRecentDiagnosticBindingLifecycleAndPendingRecovery(t *testing.
 		uncertain:  map[string]protocol.Request{},
 		bindings:   map[string]*Runtime{},
 	}
+	seedTestConsent(root)
 	remote := root.newBinding(remoteClient)
 	root.bindings[remoteNode.String()] = remote
 
@@ -313,7 +335,7 @@ func TestTelemetryRecentDiagnosticBindingLifecycleAndPendingRecovery(t *testing.
 			ReportIncident: true,
 		}
 	}
-	remote.execute(protocol.Command{Kind: "read_power_settings"}, func(*ui.Context, protocol.Output, error) {})
+	remote.command(protocol.Command{Kind: "read_power_settings"}, "session_changed", nil)
 	pump(remote)
 	if app.Settings.RecentDiagnostic == nil {
 		t.Fatal("expected active remote binding incident to populate RecentDiagnostic")
@@ -325,7 +347,9 @@ func TestTelemetryRecentDiagnosticBindingLifecycleAndPendingRecovery(t *testing.
 	remoteHandler.reply = func(protocol.Request) (protocol.Output, error) {
 		return protocol.Output{Kind: "diagnostics_sent"}, nil
 	}
+	confirmTestConsent(localHandler)
 	staleSend()
+	pump(remote)
 	pump(remote)
 	if got := countKind(remoteHandler, "send_diagnostics"); got != 1 {
 		t.Fatalf("remote send_diagnostics count = %d, want 1", got)
@@ -363,7 +387,7 @@ func TestTelemetryRecentDiagnosticBindingLifecycleAndPendingRecovery(t *testing.
 			ReportIncident: true,
 		}
 	}
-	replacement.execute(protocol.Command{Kind: "read_power_settings"}, func(*ui.Context, protocol.Output, error) {})
+	replacement.command(protocol.Command{Kind: "read_power_settings"}, "session_changed", nil)
 	pump(replacement)
 	_, closedSend := app.Settings.RecentDiagnostic()
 	if closedSend == nil {
@@ -400,7 +424,7 @@ func TestTelemetryRecentDiagnosticBindingLifecycleAndPendingRecovery(t *testing.
 			ReportIncident: true,
 		}
 	}
-	root.execute(protocol.Command{Kind: "read_power_settings"}, func(*ui.Context, protocol.Output, error) {})
+	root.command(protocol.Command{Kind: "read_power_settings"}, "session_changed", nil)
 	pump()
 	_, localSend := app.Settings.RecentDiagnostic()
 	if localSend == nil {
@@ -456,11 +480,6 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 	remoteHandler, remoteClient := newNodeClient(remoteNode)
 
 	app := shell.NewLive(&viewmodel.Data{Workspace: &viewmodel.Workspace{}})
-	app.Settings.Telemetry = settings.Stored[settings.Telemetry]{
-		Saved:    settings.Telemetry{Errors: true},
-		Draft:    settings.Telemetry{Errors: true},
-		Revision: 1,
-	}
 	root := &Runtime{
 		ctx:                   t.Context(),
 		controller:            localClient,
@@ -472,6 +491,7 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 		conversationCreating:  map[string]bool{},
 		queuedSends:           map[protocol.SessionID]map[protocol.TurnID]*queuedSend{},
 	}
+	seedTestConsent(root)
 	remote := root.newBinding(remoteClient)
 	root.bindings[remoteNode.String()] = remote
 
@@ -572,7 +592,9 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 	if send == nil {
 		t.Fatal("RecentDiagnostic lost active callback after replay/non-incident/send_diagnostics")
 	}
+	confirmTestConsent(localHandler)
 	send()
+	pump()
 	pump()
 	if gotRef, count := lastDiagnosticsRef(localHandler); count != 2 || gotRef != createRef {
 		t.Fatalf("after replay/send_diagnostics, incident ref = %q (count=%d), want %q (count=2)", gotRef, count, createRef)
@@ -597,7 +619,9 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 	remoteHandler.reply = func(protocol.Request) (protocol.Output, error) {
 		return protocol.Output{Kind: "diagnostics_sent"}, nil
 	}
+	confirmTestConsent(localHandler)
 	sendQueue()
+	pump()
 	pump()
 	if gotRef, count := lastDiagnosticsRef(remoteHandler); count != 1 || gotRef != queueRef {
 		t.Fatalf("remote queue incident ref = %q (count=%d), want %q (count=1)", gotRef, count, queueRef)
@@ -636,12 +660,347 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 	if sendForward == nil {
 		t.Fatal("forwarded create_session_at incident did not populate RecentDiagnostic")
 	}
+	confirmTestConsent(localHandler)
 	sendForward()
+	pump()
 	pump()
 	if gotRef, count := lastDiagnosticsRef(localHandler); count != 3 || gotRef != forwardRef {
 		t.Fatalf("forwarded creation incident sent to local: ref=%q count=%d, want %q count=3", gotRef, count, forwardRef)
 	}
 	if _, remoteCount := lastDiagnosticsRef(remoteHandler); remoteCount != 1 {
 		t.Fatalf("forwarded creation incident wrongly sent to remote: count=%d, want 1", remoteCount)
+	}
+	root.initHosts()
+	// Silent work must not compete with the last failure shown by the
+	// executing Runtime, even when all of the responses carry incident refs.
+	localHandler.reply = func(req protocol.Request) (protocol.Output, error) {
+		return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeInternal, Message: req.Command.Kind + " unavailable", ReportRef: createRef, ReportOwned: true, ReportIncident: true}
+	}
+	state := root.hosts[localNode.String()]
+	root.readHostInfo(state)
+	root.readTraceSettings()
+	root.execute(protocol.Command{Kind: "read_power_settings"}, func(*ui.Context, protocol.Output, error) {})
+	pump()
+	if !strings.Contains(app.Settings.RecentDiagnosticDetail, forwardRef[:8]) {
+		t.Fatal("background read displaced the displayed incident")
+	}
+	action := root.hostActions(localNode.String()).RuntimeErrorShown
+	if action == nil {
+		t.Fatal("host inspection did not retain the failure for presentation")
+	}
+	action()
+	if !strings.Contains(app.Settings.RecentDiagnosticDetail, "inspect_host unavailable") {
+		t.Fatal("presented host error not selected")
+	}
+	sendForward()
+	if app.Settings.Telemetry.Pending {
+		t.Fatal("old click selected a replaced incident")
+	}
+	confirmTestConsent(localHandler)
+	// Terminal tabs and metrics live on root, but the resource commands run on remote.
+	metricsHost := root.ensureHost(remoteNode.String(), remote, false)
+	root.packages = newPackageState()
+	root.packages.terminals = map[string]*liveTerminal{}
+	worktree := protocol.WorktreeID{1}
+	for _, tc := range []struct {
+		kind    string
+		handler *telemetryTestHandler
+		run     func()
+	}{
+		{"create_terminal", remoteHandler, func() {
+			if _, ok := root.createLiveTerminal(remote, worktree, terminalPanel); !ok {
+				t.Fatal("terminal was not dispatched")
+			}
+		}},
+		{"close_terminal", remoteHandler, func() {
+			root.closeTerminalCommand(remote, "fixture", protocol.Command{Kind: "close_terminal", Data: protocol.CommandCloseTerminalPayload{Worktree: worktree, Terminal: protocol.TerminalID{1}}}, nil)
+		}},
+		{"read_host_metrics", remoteHandler, func() { root.readHostMetrics(metricsHost, true) }},
+		{"read_power_settings", localHandler, root.readPower},
+		{"read_telemetry_settings", localHandler, root.readTelemetry},
+		{"read_terminal_settings", localHandler, root.readTerminalSettings},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			root.clearRecentDiagnostic()
+			other := remoteHandler
+			if tc.handler == remoteHandler {
+				other = localHandler
+			}
+			_, before := lastDiagnosticsRef(tc.handler)
+			_, otherBefore := lastDiagnosticsRef(other)
+			tc.handler.reply = func(req protocol.Request) (protocol.Output, error) {
+				if req.Command.Kind == "send_diagnostics" {
+					return protocol.Output{Kind: "diagnostics_sent"}, nil
+				}
+				if req.Command.Kind != tc.kind {
+					t.Errorf("unexpected command %s", req.Command.Kind)
+				}
+				return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeInternal, Message: "storage failure", ReportRef: createRef, ReportOwned: true, ReportIncident: true}
+			}
+			tc.run()
+			pump()
+			if app.Settings.RecentDiagnostic == nil {
+				t.Fatal("displayed failure did not select the incident")
+			}
+			at, send := app.Settings.RecentDiagnostic()
+			if !strings.Contains(app.Settings.RecentDiagnosticDetail, createRef[:8]) || !strings.Contains(app.Settings.RecentDiagnosticDetail, "storage failure") {
+				t.Fatalf("missing incident detail %q", app.Settings.RecentDiagnosticDetail)
+			}
+			if at.IsZero() || send == nil {
+				t.Fatal("displayed failure did not offer diagnostics")
+			}
+			confirmTestConsent(localHandler)
+			send()
+			pump()
+			pump()
+			if ref, n := lastDiagnosticsRef(tc.handler); n != before+1 || ref != createRef {
+				t.Fatalf("executing Node got %d sends (was %d), ref=%q", n, before, ref)
+			}
+			if _, n := lastDiagnosticsRef(other); n != otherBefore {
+				t.Fatal("other Node received the incident")
+			}
+		})
+	}
+}
+
+func TestTelemetryConsentAcrossWindows(t *testing.T) {
+	t.Setenv("SAILRY_TELEMETRY", "off")
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	host, err := node.StartWithOptions(ctx, filepath.Join(t.TempDir(), "profile"), node.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop(context.Background())
+	controller := client.New(link.NewLocal(host.ID(), host.ID(), host))
+	if err := controller.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	changed := make(chan struct{}, 1)
+	defer controller.OnChange(func() {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})()
+	newWindow := func() *Runtime {
+		return &Runtime{ctx: ctx, controller: controller, App: shell.NewLive(&viewmodel.Data{Workspace: &viewmodel.Workspace{}}),
+			bindings: map[string]*Runtime{}, busy: map[string]bool{}, uncertain: map[string]protocol.Request{}}
+	}
+	a, b := newWindow(), newWindow()
+	// Both windows share the real local consent stream. The displayed failure
+	// comes from a different Node, so local revocation must guard that send too.
+	id := protocol.NodeID{2}
+	handler := &telemetryTestHandler{reply: func(req protocol.Request) (protocol.Output, error) {
+		if req.Command.Kind == "send_diagnostics" {
+			t.Error("stale action dispatched diagnostics")
+			return protocol.Output{Kind: "diagnostics_sent"}, nil
+		}
+		return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeInternal, Message: "remote incident", ReportRef: "11111111-2222-4333-8444-555555555555", ReportOwned: true, ReportIncident: true}
+	}}
+	remoteClient := client.New(link.NewLocal(id, id, handler))
+	if err := remoteClient.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer remoteClient.Close()
+	remote := a.newBinding(remoteClient)
+	a.bindings[id.String()] = remote
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		theme.Apply(c, "", theme.Light)
+		for _, r := range []*Runtime{a, b} {
+			r.mu.Lock()
+			queue := r.queue
+			r.queue = nil
+			r.mu.Unlock()
+			for _, fn := range queue {
+				fn(c)
+			}
+		}
+		ui.ToastViewportBase(c, func(ui.Element, []ui.Toast) {})
+	}, 1, 1, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
+	pump := func() {
+		a.workers.Wait()
+		b.workers.Wait()
+		remote.workers.Wait()
+		tester.Frame()
+	}
+	a.readTelemetry()
+	b.readTelemetry()
+	pump()
+	ma, mb := &a.App.Settings.Telemetry, &b.App.Settings.Telemetry
+	if !ma.Saved.Errors || ma.Saved.InstallationID == [16]byte{} || ma.Saved != mb.Saved {
+		t.Fatal("missing shared initial consent")
+	}
+	for _, reset := range []bool{true, false} {
+		remote.command(protocol.Command{Kind: "read_power_settings"}, "session_changed", nil)
+		pump()
+		show := a.App.Settings.RecentDiagnostic
+		if show == nil {
+			t.Fatal("missing incident")
+		}
+		_, send := show()
+		if send == nil {
+			t.Fatal("missing incident action")
+		}
+		old := ma.Saved.InstallationID
+		if reset {
+			b.resetTelemetry()
+			pump()
+		} else {
+			// Window A misses the intermediate disabled state.
+			for _, enabled := range []bool{false, true} {
+				mb.Draft.Errors = enabled
+				b.saveTelemetry()
+				pump()
+				if mb.Saved.Errors != enabled {
+					t.Fatal("save did not apply")
+				}
+			}
+		}
+		if (mb.Saved.InstallationID != old) != reset || mb.Revision <= ma.Revision {
+			t.Fatal("wrong identity or consent generation")
+		}
+		for controller.TelemetrySettingsRevision() < mb.Revision {
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				t.Fatal("consent event did not arrive")
+			}
+		}
+		checkStale := func() {
+			t.Helper()
+			if at, action := show(); !at.IsZero() || action != nil {
+				t.Fatal("previous selection revived")
+			}
+			send()
+			pump()
+			if ma.Pending || a.App.Settings.Busy[settings.BusyDiagnostics] {
+				t.Fatal("stale action left diagnostics busy")
+			}
+		}
+		checkStale()
+		a.readTelemetry()
+		pump()
+		if ma.Saved != mb.Saved || ma.Revision != mb.Revision || a.App.Settings.RecentDiagnostic != nil {
+			t.Fatal("window did not adopt new consent")
+		}
+		checkStale()
+	}
+}
+
+func TestIncidentInvalidatedByRecoveryAndAuthoritativeConsent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	id := protocol.NodeID{1}
+	consent := protocol.TelemetrySettings{Errors: true, InstallationID: [16]byte{1}, Revision: 1}
+	reads := 0
+	handler := &telemetryTestHandler{reply: func(req protocol.Request) (protocol.Output, error) {
+		switch req.Command.Kind {
+		case "read_telemetry_settings":
+			reads++
+			return protocol.Output{Kind: "telemetry_settings", Data: consent}, nil
+		case "send_diagnostics":
+			t.Error("sent a stale incident")
+			return protocol.Output{Kind: "diagnostics_sent"}, nil
+		}
+		return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeInternal, ReportOwned: true, ReportIncident: true, Message: "fixture failed", ReportRef: "11111111-2222-4333-8444-555555555555"}
+	}}
+	controller := client.New(link.NewLocal(id, id, handler))
+	if err := controller.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	r := &Runtime{controller: controller, ctx: ctx, App: shell.NewLive(&viewmodel.Data{Workspace: &viewmodel.Workspace{}}), busy: map[string]bool{}, uncertain: map[string]protocol.Request{}}
+	tester := ui.NewTesterWith(func(c *ui.Context) {
+		theme.Apply(c, "", theme.Light)
+		r.mu.Lock()
+		queue := r.queue
+		r.queue = nil
+		r.mu.Unlock()
+		for _, fn := range queue {
+			fn(c)
+		}
+		ui.ToastViewportBase(c, func(ui.Element, []ui.Toast) {})
+	}, 1, 1, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
+	pump := func() { r.workers.Wait(); tester.Frame() }
+	r.readTelemetry()
+	pump()
+	m := r.App.Settings
+	selectIncident := func() func() {
+		t.Helper()
+		r.command(protocol.Command{Kind: "read_power_settings"}, "session_changed", nil)
+		pump()
+		if m.RecentDiagnostic == nil {
+			t.Fatal("missing incident after consent read")
+		}
+		_, send := m.RecentDiagnostic()
+		if send == nil {
+			t.Fatal("missing incident action")
+		}
+		return send
+	}
+	for _, kind := range []string{"snapshot", "reconnect", "target"} {
+		send := selectIncident()
+		show := m.RecentDiagnostic
+		prior := reads
+		switch kind {
+		case "snapshot":
+			// Both consent changes have already been subsumed by the snapshot;
+			// there is no telemetry_settings_changed event for this observation.
+			consent.Revision += 2
+			changed := make(chan struct{}, 1)
+			unsubscribe := controller.OnChange(func() {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			})
+			before, _ := controller.TelemetryObservation()
+			handler.mu.Lock()
+			handler.subscription.updates <- protocol.Update{Kind: "reset_required"}
+			handler.mu.Unlock()
+			for {
+				after, _ := controller.TelemetryObservation()
+				if after != 0 && after != before {
+					break
+				}
+				select {
+				case <-changed:
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+			unsubscribe()
+		case "reconnect":
+			if err := controller.Refresh(ctx); err != nil {
+				t.Fatal(err)
+			}
+		case "target":
+			r.showNodeSettings(nil)
+		}
+		if _, action := show(); action != nil {
+			t.Fatalf("%s kept stale action", kind)
+		}
+		send()
+		r.followTelemetry()
+		pump()
+		if reads != prior+1 || m.Telemetry.Revision != consent.Revision || m.Telemetry.Pending || m.RecentDiagnostic != nil {
+			t.Fatalf("%s did not refresh consent once: reads %d to %d; settings %+v", kind, prior, reads, m.Telemetry)
+		}
+		send()
+		if m.Telemetry.Pending {
+			t.Fatalf("%s revived previous action", kind)
+		}
+	}
+	// The local consent read must catch changes not yet observed. Even an
+	// equal revision cannot substitute a different installation.
+	send := selectIncident()
+	consent.InstallationID[0]++
+	send()
+	pump()
+	pump()
+	if m.Telemetry.Pending || m.Busy[settings.BusyDiagnostics] || m.RecentDiagnostic != nil || m.Telemetry.Saved.InstallationID != consent.InstallationID {
+		t.Fatal("local authority did not invalidate the stale action")
 	}
 }

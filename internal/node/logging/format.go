@@ -182,6 +182,27 @@ func ValidReportRef(s string) bool {
 	return err == nil && id.Version() == 4 && id.Variant() == uuid.RFC4122 && id.String() == s
 }
 
+// QueueConflict limits expected command races to Node-defined categories.
+func QueueConflict(operation, origin, code, reason string) bool {
+	switch operation {
+	case "plugin_command":
+		return origin == "read_queued_turn" && reason == "queue_item_not_pending" && code == string(protocol.ErrorCodeConflict)
+	case "plugin_transaction":
+		return origin == "set_queue_paused" && reason == "queue_revision_changed" && code == string(protocol.ErrorCodeRevisionConflict)
+	case "start_queued_turn", "read_queued_turn", "edit_queued_turn", "remove_queued_turn", "send_queued_turn",
+		"guide_queued_turn", "guide_turn", "withdraw_guidance", "move_queued_turn", "set_queue_paused":
+	default:
+		return false
+	}
+	switch reason {
+	case "queue_revision_changed":
+		return code == string(protocol.ErrorCodeRevisionConflict)
+	case "queue_item_not_pending", "queue_input_consumed", "recipient_stopping", "recipient_not_running":
+		return code == string(protocol.ErrorCodeConflict)
+	}
+	return false
+}
+
 // Remote is the part of a record that may leave the process: public tokens
 // and counters, a valid application version, and a package only as
 // "third_party". Configuration reasons and command stages use closed lists.
@@ -253,11 +274,15 @@ func Remote(values Fields) Fields {
 				safe["stage"] = stage
 			}
 		}
-		if safe["operation"] == "guide_queued_turn" && (safe["code"] == string(protocol.ErrorCodeConflict) || safe["code"] == string(protocol.ErrorCodeRevisionConflict)) {
-			switch reason, _ := values["reason_code"].(string); reason {
-			case "queue_revision_changed", "queue_item_not_pending", "queue_input_consumed", "recipient_stopping", "recipient_not_running":
-				safe["reason_code"] = reason
+		operation, _ := safe["operation"].(string)
+		code, _ := safe["code"].(string)
+		reason, _ := values["reason_code"].(string)
+		origin, _ := values["origin_operation"].(string)
+		if QueueConflict(operation, origin, code, reason) {
+			if operation == "plugin_command" || operation == "plugin_transaction" {
+				safe["origin_operation"] = origin
 			}
+			safe["reason_code"] = reason
 		}
 		switch stage {
 		case "authorization", "receipt_lookup", "receipt_admit", "transaction", "record_events", "receipt_complete", "command_execute":

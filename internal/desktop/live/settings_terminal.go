@@ -121,6 +121,7 @@ func (r *Runtime) readTerminalSettings() {
 			state.reading = false
 			if err != nil {
 				state.failed = true
+				r.rememberDiagnostic(err)
 				settings.Report(c, kit.Failed, settings.TerminalMessages)
 				return
 			}

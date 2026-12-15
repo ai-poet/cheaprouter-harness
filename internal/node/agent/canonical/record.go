@@ -80,6 +80,9 @@ type Usage struct {
 	Reasoning  *uint64         `json:"reasoning,omitempty"`
 	Cost       *float64        `json:"cost,omitempty"`
 	Provider   json.RawMessage `json:"provider,omitempty"`
+	// A retried inspection is one usage row, but context tiers and provider
+	// cache rates apply to each billed response, not to the token totals.
+	MediaAttempts []Usage `json:"media_attempts,omitempty"`
 }
 type Sources struct {
 	Citations         []Citation  `json:"citations,omitempty"`

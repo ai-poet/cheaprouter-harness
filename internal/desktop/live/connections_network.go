@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -13,6 +12,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type connectionNetworkEditor struct {
@@ -83,6 +83,7 @@ func (r *Runtime) loadConnectionNetwork(editor *connectionNetworkEditor) {
 		return
 	}
 	editor.controller = controller
+	owner := r.runtimeFor(controller.Target().String())
 	r.async(func() {
 		value, err := readConnectionNetwork(editor.ctx, controller)
 		r.enqueue(func(c *ui.Context) {
@@ -92,6 +93,9 @@ func (r *Runtime) loadConnectionNetwork(editor *connectionNetworkEditor) {
 			editor.model.Loading = false
 			if err != nil {
 				editor.model.Retry = true
+				if owner != nil && owner.controller == controller {
+					owner.rememberDiagnostic(err)
+				}
 				kit.Toast(c, kit.Failed, i18n.T(c, "host_network_load_failed"))
 				return
 			}
@@ -137,6 +141,7 @@ func (r *Runtime) saveConnectionNetwork(model *settings.NetworkEditor) {
 		editor.change = &connectionNetworkChange{controller: editor.controller, previous: *editor.saved, selected: selected, request: editor.controller.Prepare(command)}
 	}
 	change := editor.change
+	owner := r.runtimeFor(change.controller.Target().String())
 	model.Pending, model.Locked = true, true
 	r.async(func() {
 		actual, err := r.applyConnectionNetwork(editor.ctx, change, inspect)
@@ -165,6 +170,9 @@ func (r *Runtime) saveConnectionNetwork(model *settings.NetworkEditor) {
 			model.Retry = model.Locked
 			if !model.Locked {
 				editor.change = nil
+			}
+			if owner != nil && owner.controller == change.controller {
+				owner.rememberDiagnostic(err)
 			}
 			r.reportConnection(c, err, "host_network_failed")
 		})

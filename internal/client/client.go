@@ -135,7 +135,7 @@ func (client *Client) read(ctx context.Context, command protocol.Command) (proto
 			// Keep the Node's diagnostic while preserving the read's retry policy.
 			translated := *failure
 			translated.Code = protocol.ErrorCodeUnavailable
-			return output, &deliveredFault{error: &link.FaultError{Fault: translated}, ref: ref, owned: owned, command: cmd}
+			return output, &deliveredFault{error: &link.FaultError{Fault: translated}, target: client.Target(), ref: ref, owned: owned, command: cmd}
 		}
 		return output, &deliveredFault{error: fault(protocol.ErrorCodeUnavailable, "Link connection was lost before the reply"), command: cmd}
 	}
@@ -195,6 +195,24 @@ func (client *Client) CredentialMetadataRevision() uint64 {
 	client.mu.RLock()
 	defer client.mu.RUnlock()
 	return client.project.credential
+}
+
+// TelemetryObservation pairs the consent revision observed since the last
+// snapshot with its generation. A zero generation is not authoritative.
+func (client *Client) TelemetryObservation() (generation, revision uint64) {
+	client.mu.RLock()
+	defer client.mu.RUnlock()
+	if !client.connected || client.err != nil || client.project.recovery || client.activeObservation != client.project.generation {
+		return 0, 0
+	}
+	return client.project.telemetryGeneration, client.project.telemetry
+}
+
+// TelemetrySettingsRevision is the most recent consent revision delivered
+// in this observation, or zero if not known.
+func (client *Client) TelemetrySettingsRevision() uint64 {
+	_, revision := client.TelemetryObservation()
+	return revision
 }
 
 // sessionKnown reads the Node projection in place; conversationMu may be held.

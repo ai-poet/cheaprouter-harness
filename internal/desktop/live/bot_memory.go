@@ -58,6 +58,7 @@ func (r *Runtime) readBotMemory(role protocol.RoleID, done func(protocol.BotMemo
 				return
 			}
 			if !ok {
+				r.rememberDiagnostic(err)
 				kit.Toast(c, kit.Failed, i18n.T(c, "bot_note_read_failed"))
 			}
 			done(value, ok)

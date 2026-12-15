@@ -300,6 +300,7 @@ func (r *Runtime) teamCommand(scope string, command protocol.Command, team bool,
 	r.executeScoped("teams/"+scope, command, func(c *ui.Context, _ protocol.Output, err error) {
 		outcome, key := teamOutcome(err), success
 		if err != nil {
+			r.rememberDiagnostic(err)
 			key = teamErrorKey(team, faultCode(err))
 		}
 		kit.Toast(c, outcome, i18n.T(c, key))

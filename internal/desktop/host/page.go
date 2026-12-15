@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"github.com/ELY-Open-Source/CrychicUI/feedback"
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // Actions are what the page asks of the window: open a session. Revoke removes the
@@ -19,15 +19,16 @@ import (
 // when force is set, after the page's confirmation; nil where no Node is
 // asked (the preview), which leaves the menu's two items disabled.
 type Actions struct {
-	Revoke      func()
-	StopProcess func(process Process, force bool)
-	OpenSession func(id string)
-	Update      func(Update)
-	OpenPort    func(Port)
-	ClosePort   func(Port)
-	CreatePort  func(remote, local string, completed func(bool))
-	ReplacePort func(previous Port, remote, local string, completed func(bool))
-	Dialogs     func(*ui.Context)
+	RuntimeErrorShown func()
+	Revoke            func()
+	StopProcess       func(process Process, force bool)
+	OpenSession       func(id string)
+	Update            func(Update)
+	OpenPort          func(Port)
+	ClosePort         func(Port)
+	CreatePort        func(remote, local string, completed func(bool))
+	ReplacePort       func(previous Port, remote, local string, completed func(bool))
+	Dialogs           func(*ui.Context)
 }
 
 // State is the page's UI state: its dialogs and their drafts, and the
@@ -73,7 +74,7 @@ func Page(c *ui.Context, s *State, h *Host, act Actions) {
 			activity(c, h, act)
 		})
 	})
-	s.report(c, h)
+	s.report(c, h, act)
 	updateDialog(c, s, h, act)
 	portDialogs(c, s, h, act)
 	revokeDialog(c, s, h, act)
@@ -290,13 +291,16 @@ func small(c *ui.Context, key any, icon *ui.SVG, label string, disabled, outline
 // report toasts the host's failures once each (Shell::observe_host_errors):
 // the runtime's with its detail, which is a copy key for a protocol
 // mismatch (feedback.rs fault_message) and the Node's own text otherwise.
-func (s *State) report(c *ui.Context, h *Host) {
+func (s *State) report(c *ui.Context, h *Host, act Actions) {
 	if e := h.Runtime.Error; e != "" && e != s.runtimeFailed {
 		key := "host_runtime_error"
 		if h.plain(c) {
 			key = "live_host_runtime_error"
 		}
 		kit.Error(c, i18n.T(c, key), i18n.T(c, e))
+		if act.RuntimeErrorShown != nil {
+			act.RuntimeErrorShown()
+		}
 	}
 	s.runtimeFailed = h.Runtime.Error
 }

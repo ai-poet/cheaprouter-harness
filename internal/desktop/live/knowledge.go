@@ -4,18 +4,19 @@ import (
 	"encoding/hex"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/knowledge"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // knowledgeViewer pages one citation on the Node its link came from. Every
 // page is read again, so a source that changed reports it instead of showing
 // stale text.
 type knowledgeViewer struct {
+	owner   *Runtime
 	read    func(protocol.KnowledgeCitationRequest, func(*ui.Context, protocol.Output, error))
 	shown   func() *shell.Reading
 	input   protocol.KnowledgeCitationRequest
@@ -128,6 +129,7 @@ func (v *knowledgeViewer) turn(forward bool) {
 			if restrictedResourceSource(protocol.ResourceSource{Fault: &protocol.Fault{Code: faultCode(err)}}) && v.close != nil {
 				v.close()
 			}
+			v.owner.rememberDiagnostic(err)
 			kit.Toast(c, kit.Failed, i18n.T(c, failure))
 			return
 		}
@@ -160,7 +162,7 @@ func (r *Runtime) openKnowledge(c *ui.Context, node string, source shell.Source)
 	read := func(input protocol.KnowledgeCitationRequest, done func(*ui.Context, protocol.Output, error)) {
 		owner.execute(protocol.Command{Kind: "read_knowledge_citation", Data: input}, done)
 	}
-	root.readKnowledge(node, input, read, func(c *ui.Context) string {
+	owner.readKnowledge(node, input, read, func(c *ui.Context) string {
 		if owner == root {
 			return i18n.T(c, "local_host_name")
 		}
@@ -188,10 +190,11 @@ func (r *Runtime) readKnowledge(node string, input protocol.KnowledgeCitationReq
 		}
 		page, failure := knowledgePage(output, err, input)
 		if failure != "" {
+			r.rememberDiagnostic(err)
 			kit.Toast(c, kit.Failed, i18n.T(c, failure))
 			return
 		}
-		viewer := &knowledgeViewer{read: read, shown: root.App.Reading, close: root.App.CloseKnowledge, view: &shell.Reading{Node: node, Collection: input.Collection.String()}}
+		viewer := &knowledgeViewer{owner: r, read: read, shown: root.App.Reading, close: root.App.CloseKnowledge, view: &shell.Reading{Node: node, Collection: input.Collection.String()}}
 		viewer.view.Turn = viewer.turn
 		viewer.view.Host = host(c)
 		viewer.show(c, input, page)

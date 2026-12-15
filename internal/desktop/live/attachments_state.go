@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/composer"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
@@ -196,6 +197,9 @@ func (r *Runtime) attachmentOutcome(c *ui.Context, err error) {
 	if errors.Is(err, context.Canceled) || faultCode(err) == protocol.ErrorCodeCancelled {
 		kit.Notify(c, "", i18n.T(c, "files_upload_cancelled"))
 		return
+	}
+	if client.DeliveredCommand(err) == "create_session_at" {
+		r = r.localRuntime()
 	}
 	r.reportKeys(c, err, key, "files_upload_changed", "chat_attachment_unknown")
 }

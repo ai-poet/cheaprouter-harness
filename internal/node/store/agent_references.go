@@ -87,16 +87,18 @@ func ReadAgentReference(ctx context.Context, db *sql.Conn, node protocol.NodeID,
 		// Only a structured reference in trusted user-submitted input grants an
 		// exception. Automatic continuations, notices, delegated turns and
 		// module- or system-authored inputs cannot widen contact scope.
-		if trustedHistoryReferenceInput(run, session) {
-			input, err := queuedInvocationInput(ctx, db, source.Turn)
+		if historyReferenceEligible(run, session) {
+			trusted, err := trustedHistoryTargets(ctx, db, source.Turn)
 			if err != nil {
 				return err
 			}
-			for _, ref := range input.Message.References {
-				if ref.Target.Kind == "session" {
-					if id, ok := protocol.DataAs[protocol.SessionID](ref.Target.Data); ok && id == target {
-						return nil
-					}
+			if slices.Contains(trusted, target) {
+				input, err := queuedInvocationInput(ctx, db, source.Turn)
+				if err != nil {
+					return err
+				}
+				if slices.Contains(historyTargets(input.Message), target) {
+					return nil
 				}
 			}
 		}
@@ -182,14 +184,121 @@ func sameAssociationIdentity(a, b protocol.ConversationAssociation) bool {
 	return a.Namespace == b.Namespace && a.Kind == b.Kind && a.ID == b.ID
 }
 
-func trustedHistoryReferenceInput(run protocol.ConversationRun, session protocol.Session) bool {
+const historyInputPrefix = "history.direct_input:"
+
+func historyInputKey(turn protocol.TurnID) string {
+	return historyInputPrefix + turn.String()
+}
+
+func historyTargets(input protocol.ConversationInput) []protocol.SessionID {
+	var targets []protocol.SessionID
+	for _, ref := range input.References {
+		if ref.Target.Kind == "session" {
+			if id, ok := protocol.DataAs[protocol.SessionID](ref.Target.Data); ok {
+				targets = append(targets, id)
+			}
+		}
+	}
+	return targets
+}
+
+// Missing, legacy whole-message and malformed records grant no exception.
+func trustedHistoryTargets(ctx context.Context, db *sql.Conn, turn protocol.TurnID) ([]protocol.SessionID, error) {
+	var body []byte
+	err := db.QueryRowContext(ctx, "SELECT body FROM agent_state WHERE owner='node' AND key=?1", historyInputKey(turn)).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var targets []protocol.SessionID
+	if json.Unmarshal(body, &targets) != nil || len(targets) > 32 {
+		return nil, nil
+	}
+	for i, id := range targets {
+		if id == (protocol.SessionID{}) || slices.Contains(targets[:i], id) {
+			return nil, nil
+		}
+	}
+	return targets, nil
+}
+
+func forgetHistoryInput(ctx context.Context, db *sql.Conn, turn protocol.TurnID) error {
+	_, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", historyInputKey(turn))
+	return err
+}
+
+// Read the previous input before an edit overwrites either the pending
+// request or the captured message. A text-only edit is not consent to
+// references supplied by a plugin, even when the labels have changed.
+func recordHistoryInputSource(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request protocol.Request, run protocol.ConversationRun, session protocol.Session) error {
+	var previous *protocol.TurnID
+	switch v := request.Command.Data.(type) {
+	case *protocol.CommandEditQueuedTurnPayload:
+		previous = &v.Turn
+	case *protocol.CommandReplaceTurnPayload:
+		previous = &v.Turn
+	case *protocol.CommandSubmitTurnPayload:
+		previous = v.RetryOf
+	case *protocol.ConversationStart, *protocol.CommandSubmitTaskPayload, *protocol.CommandQueueTurnPayload, *protocol.CommandGuideTurnPayload, *protocol.CommandResolveQuestionPayload:
+	default:
+		// Background deliveries and continuations set run metadata after insertion.
+		return nil
+	}
+	user, verified := UserFromContext(ctx)
+	var targets []protocol.SessionID
+	if verified && user.Local && request.Plugin == nil && historyReferenceEligible(run, session) {
+		input, err := agentInput(request.Command)
+		if err != nil {
+			return err
+		}
+		targets = historyTargets(input)
+		if previous != nil && len(targets) != 0 {
+			if request.Command.Kind == "submit_turn" {
+				if _, err = visibleAgentRun(ctx, db, session.ID, *previous); err != nil {
+					return err
+				}
+			}
+			before, err := queuedInvocationInput(ctx, db, *previous)
+			if err != nil {
+				return err
+			}
+			trusted, err := trustedHistoryTargets(ctx, db, *previous)
+			if err != nil {
+				return err
+			}
+			old := historyTargets(before.Message)
+			targets = slices.DeleteFunc(targets, func(id protocol.SessionID) bool {
+				return slices.Contains(old, id) && !slices.Contains(trusted, id)
+			})
+		}
+	}
+	if request.Command.Kind == "edit_queued_turn" {
+		if err := forgetHistoryInput(ctx, db, run.Turn); err != nil {
+			return err
+		}
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+	body, err := encode(targets)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO agent_state(owner,key,body)
+		SELECT 'node',?1,?2 FROM node WHERE singleton=1 AND identity=?3`, historyInputKey(run.Turn), body, caller[:])
+	return err
+}
+
+func historyReferenceEligible(run protocol.ConversationRun, session protocol.Session) bool {
 	return run.Kind == protocol.ConversationRunKindTask &&
 		session.Delegation == nil &&
 		run.TurnOrigin == nil &&
 		run.Module == "" &&
 		!run.Notice &&
 		!run.InputReadOnly() &&
-		(run.Continuation == nil || run.Continuation.User)
+		run.Continuation == nil
 }
 
 func sameHistoryContact(source, target protocol.Session) bool {

@@ -56,6 +56,9 @@ func (node *Node) prepare(ctx context.Context, command protocol.Command) (store.
 		if err := db.QueryRowContext(ctx, "SELECT path FROM projects WHERE id=?1", project.String()).Scan(&root); err != nil {
 			return err
 		}
+		if command.Kind == "register_worktree" {
+			return nil
+		}
 		var err error
 		trees, err = store.ReadWorktrees(ctx, db)
 		return err
@@ -67,11 +70,14 @@ func (node *Node) prepare(ctx context.Context, command protocol.Command) (store.
 		return prepared, err
 	}
 	if command.Kind == "register_worktree" {
-		root, err = node.boundedProjectPath(root)
-		if err != nil {
+		if err := node.verifyRegisteredDirectory(root); err != nil {
 			return prepared, err
 		}
-		return prepared, verifyGitMembership(ctx, root, prepared.Path)
+		if root == prepared.Path {
+			return prepared, verifyGitMembership(ctx, root, prepared.Path)
+		}
+		prepared.Checkout, err = node.captureCheckout(ctx, root, prepared.Path)
+		return prepared, err
 	}
 	for _, tree := range trees {
 		if tree.Project != nil && *tree.Project == project && !tree.Main {
@@ -103,6 +109,22 @@ func (node *Node) boundedProjectPath(path string) (string, error) {
 		return "", projectPathDenied()
 	}
 	return canonical, nil
+}
+
+// Registered paths are already canonical. Following a replacement link
+// would transfer the registration to a different directory, even in bounds.
+func (node *Node) verifyRegisteredDirectory(path string) error {
+	canonical, err := store.WorkspaceDirectory(path)
+	if err != nil {
+		return err
+	}
+	if node.projectRoot != "" && !withinWorkspace(canonical, node.projectRoot) {
+		return projectPathDenied()
+	}
+	if canonical != path {
+		return &protocol.Fault{Code: protocol.ErrorCodeConflict, Message: "registered directory was redirected"}
+	}
+	return nil
 }
 
 // boundedProjectFile resolves existing links, including links in ancestors of

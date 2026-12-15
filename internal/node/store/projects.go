@@ -16,10 +16,11 @@ import (
 )
 
 // PreparedPaths contains the observations and effects made outside SQL
-// transactions: the canonical directory, and whether a project removal already
-// closed one of the project's terminals.
+// transactions: the canonical directory, linked checkout identity, and whether
+// a project removal already closed one of the project's terminals.
 type PreparedPaths struct {
 	Path            string
+	Checkout        *CheckoutIdentity
 	TerminalsClosed bool
 }
 
@@ -441,31 +442,32 @@ func registerWorktree(ctx context.Context, db *sql.Conn, input protocol.CommandR
 	value := protocol.Worktree{ID: protocol.NewWorktreeID(), Project: &input.Project, Path: prepared.Path}
 	var project sql.NullString
 	var id string
-	var removed bool
-	err := db.QueryRowContext(ctx, "SELECT id,project,main,EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=w.id) FROM worktrees w WHERE path=?1", value.Path).Scan(&id, &project, &value.Main, &removed)
+	var reserved bool
+	err := db.QueryRowContext(ctx, `SELECT id,project,main,
+ EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=w.id)
+ OR EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?2||w.id)
+ FROM worktrees w WHERE path=?1`, value.Path, pendingRemovedWorktreePrefix).Scan(&id, &project, &value.Main, &reserved)
 	if err == nil {
-		value.ID, err = protocol.ParseWorktreeID(id)
-		if err != nil {
-			return protocol.Output{}, nil, err
+		if reserved {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "worktree is removed or pending removal")
 		}
 		if !project.Valid || project.String != input.Project.String() {
 			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "worktree is registered to another project")
 		}
-		if !removed {
-			return protocol.Output{Kind: "worktree", Data: value}, nil, nil
-		}
-		if _, err := db.ExecContext(ctx, "DELETE FROM removed_worktrees WHERE worktree=?1", value.ID.String()); err != nil {
+		value.ID, err = protocol.ParseWorktreeID(id)
+		if err != nil {
 			return protocol.Output{}, nil, err
 		}
-		if _, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(value.ID)); err != nil {
-			return protocol.Output{}, nil, err
-		}
-		value.Main = false
-	} else {
-		if !errors.Is(err, sql.ErrNoRows) {
-			return protocol.Output{}, nil, err
-		}
-		if _, err := db.ExecContext(ctx, "INSERT INTO worktrees(id,project,path,main) VALUES(?1,?2,?3,0)", value.ID.String(), input.Project.String(), value.Path); err != nil {
+		return protocol.Output{Kind: "worktree", Data: value}, nil, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return protocol.Output{}, nil, err
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO worktrees(id,project,path,main) VALUES(?1,?2,?3,0)", value.ID.String(), input.Project.String(), value.Path); err != nil {
+		return protocol.Output{}, nil, err
+	}
+	if prepared.Checkout != nil {
+		if err := recordCheckout(ctx, db, value.ID, *prepared.Checkout); err != nil {
 			return protocol.Output{}, nil, err
 		}
 	}

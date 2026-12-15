@@ -119,189 +119,237 @@ func (node *Node) removeUnusedWorktree(tree protocol.Worktree) bool {
 }
 
 func (node *Node) removeUnusedWorktreeAt(ctx context.Context, tree protocol.Worktree) bool {
+	return node.cleanupManagedWorktree(ctx, tree, false)
+}
+
+func (node *Node) recoverPendingManagedWorktree(ctx context.Context, tree protocol.Worktree) bool {
+	return node.cleanupManagedWorktree(ctx, tree, true)
+}
+
+func checkoutChanged() error {
+	return &protocol.Fault{Code: protocol.ErrorCodeConflict, Message: "worktree checkout identity changed"}
+}
+
+func (node *Node) captureCheckout(ctx context.Context, project, path string) (*store.CheckoutIdentity, error) {
+	checkout, err := node.inspectCheckout(ctx, project, path, nil)
+	if err == nil && checkout == nil {
+		return nil, checkoutChanged()
+	}
+	return checkout, err
+}
+
+// A missing leaf proves removal only below the same parent in the same
+// repository. Neither a broken link nor an inaccessible parent is absence.
+func (node *Node) inspectCheckout(ctx context.Context, project, path string, expected *store.CheckoutIdentity) (*store.CheckoutIdentity, error) {
+	if err := node.verifyRegisteredDirectory(project); err != nil {
+		return nil, err
+	}
+	if err := node.verifyRegisteredDirectory(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	current := store.CheckoutIdentity{Project: project, Path: path}
+	var err error
+	if current.Common, err = gitCommon(project); err != nil {
+		return nil, err
+	}
+	if current.Repository, err = core.DirectoryIdentity(current.Common); err != nil {
+		return nil, err
+	}
+	if current.Parent, err = core.DirectoryIdentity(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	if expected != nil && (expected.Project != project || expected.Path != path || expected.Common != current.Common ||
+		expected.Repository != current.Repository || expected.Parent != current.Parent) {
+		return nil, checkoutChanged()
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return nil, checkoutChanged()
+	}
+	if err := node.verifyRegisteredDirectory(path); err != nil {
+		return nil, err
+	}
+	if current.Directory, err = core.DirectoryIdentity(path); err != nil {
+		return nil, err
+	}
+	if err := verifyGitMembership(ctx, project, path); err != nil {
+		return nil, err
+	}
+	dir, err := resolveGitDir(path)
+	if err != nil {
+		return nil, err
+	}
+	if current.GitDir, err = filepath.EvalSymlinks(dir); err != nil {
+		return nil, err
+	}
+	if current.GitDir == current.Common {
+		return nil, checkoutChanged()
+	}
+	if current.Admin, err = core.DirectoryIdentity(current.GitDir); err != nil {
+		return nil, err
+	}
+	if expected != nil && *expected != current {
+		return nil, checkoutChanged()
+	}
+	return &current, nil
+}
+
+func (node *Node) cleanupManagedWorktree(ctx context.Context, tree protocol.Worktree, pending bool) bool {
 	if node.git == nil {
 		return false
 	}
-	// Removing a worktree changes which roots exist, as remove_worktree does,
-	// and like it holds the root from Git's local work to the row: the root
-	// goes on disk before its row, and no effect may run in it in between.
-	// A project command waits too, so the path read below stays the root.
+	// The path lock orders workspace effects through the final commit. The
+	// reservation excludes new bindings without holding publication over Git.
 	release := node.locks.change(tree.Path)
 	defer release()
 	if node.keptWorktrees.contains(tree.ID, time.Now()) {
 		return false
 	}
 	var capture store.WorkspaceGitCapture
+	var reserved bool
 	err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
 		var err error
-		capture, err = store.PrepareWorkspaceWorktreeRemoval(ctx, db, tree.ID)
+		if pending {
+			capture, reserved, err = store.PreparePendingWorktreeRemoval(ctx, db, tree.ID)
+		} else {
+			capture, err = store.PrepareWorkspaceWorktreeRemoval(ctx, db, tree.ID)
+		}
 		return err
 	})
-	if err != nil || capture.Worktree.Path != tree.Path || capture.Worktree.Path != filepath.Join(core.Worktrees(capture.Project.Path), tree.ID.String()) || node.activeWorkspaceCommands(ctx, tree.ID) {
+	skip := func(reason error) bool {
+		if ctx.Err() == nil {
+			slog.Warn("managed worktree cleanup skipped", "worktree", tree.ID.String(), "error", reason)
+		}
 		return false
 	}
-	path, err := node.boundedProjectPath(capture.Worktree.Path)
 	if err != nil {
+		return skip(err)
+	}
+	if pending && !reserved {
 		return false
 	}
-	projectPath, err := node.boundedProjectPath(capture.Project.Path)
+	if capture.Worktree.Path != tree.Path || tree.Project == nil || *tree.Project != capture.Project.ID {
+		return skip(errors.New("worktree registration changed"))
+	}
+	managed := tree.Path == filepath.Join(core.Worktrees(capture.Project.Path), tree.ID.String())
+	if !managed && !pending {
+		return false
+	}
+	if node.activeWorkspaceCommands(ctx, tree.ID) {
+		return skip(errors.New("worktree may have active commands"))
+	}
+	before, err := node.inspectCheckout(ctx, capture.Project.Path, tree.Path, capture.Checkout)
 	if err != nil {
-		return false
+		return skip(err)
 	}
-	// Reserve exclusive removal state in a pure database transaction first so
-	// slow Git commands never hold the single SQLite writer or leave deleted
-	// checkouts bound after a rolled-back batch.
-	unlock := node.agent.LockPublication()
-	defer unlock()
-	var marked bool
-	err = node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
-		var err error
-		marked, err = store.BeginManagedWorktreeRemoval(ctx, db, tree)
-		return err
-	})
-	if err != nil || !marked {
-		return false
+	if !managed {
+		// Never remove an external checkout. A valid existing registration
+		// can be restored, but its disappearance is not ours to finalize.
+		if before == nil {
+			return skip(errors.New("non-managed worktree is missing"))
+		}
+		return node.settleWorktreeRemoval(ctx, capture, false)
 	}
-	return node.finishMarkedWorktreeRemoval(ctx, tree, projectPath, path, false)
+	if !pending {
+		if before == nil {
+			return false
+		}
+		capture.Checkout = before
+		unlock := node.agent.LockPublication()
+		err = node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+			var err error
+			reserved, err = store.BeginManagedWorktreeRemoval(ctx, db, tree, *before)
+			return err
+		})
+		unlock()
+		if err != nil || !reserved {
+			return false
+		}
+	}
+	if before != nil {
+		removeErr := node.removeUnusedCheckout(ctx, *before)
+		after, err := node.inspectCheckout(ctx, capture.Project.Path, tree.Path, capture.Checkout)
+		if err != nil {
+			return skip(err)
+		}
+		if after != nil {
+			if removeErr == nil {
+				return skip(errors.New("worktree changed during removal"))
+			}
+			until := node.keptWorktrees.remember(tree.ID, time.Now())
+			slog.Info("managed worktree kept", "worktree", tree.ID.String(), "reason", removeErr, "auto_cleanup_not_before", until)
+			return node.settleWorktreeRemoval(ctx, capture, false)
+		}
+	}
+	return node.settleWorktreeRemoval(ctx, capture, true)
 }
 
-func (node *Node) finishMarkedWorktreeRemoval(ctx context.Context, tree protocol.Worktree, projectPath, path string, allowMissingDir bool) bool {
-	abortMarker := func() {
-		abortCtx := ctx
-		if node.ctx.Err() == nil {
-			abortCtx = context.WithoutCancel(ctx)
-		}
-		if abortErr := node.profile.Store.Node.Write(abortCtx, func(db *sql.Conn) error {
-			return store.AbortManagedWorktreeRemoval(abortCtx, db, tree.ID)
-		}); abortErr != nil && node.ctx.Err() == nil {
-			slog.Error("managed worktree marker release failed", "worktree", tree.ID.String(), "error", abortErr)
-		}
+func (node *Node) removeUnusedCheckout(ctx context.Context, checkout store.CheckoutIdentity) error {
+	status, err := node.git.Status(ctx, checkout.Path)
+	if err != nil {
+		return err
 	}
-
-	needGitRemove := true
-	if allowMissingDir {
-		if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
-			projInfo, projErr := os.Stat(projectPath)
-			if projErr != nil || !projInfo.IsDir() {
-				abortMarker()
-				node.keptWorktrees.remember(tree.ID, time.Now())
-				return false
-			}
-			needGitRemove = false
-		} else if statErr != nil {
-			abortMarker()
-			until := node.keptWorktrees.remember(tree.ID, time.Now())
-			slog.Info("managed worktree kept", "worktree", tree.ID.String(), "path", path, "reason", statErr, "auto_cleanup_not_before", until)
-			return false
-		}
+	if status.Head == nil || status.Branch == nil {
+		return errors.New("worktree has no branch or HEAD")
 	}
+	return node.removeVerifiedCheckout(ctx, checkout, *status.Head, *status.Branch)
+}
 
-	if needGitRemove {
-		status, statusErr := node.git.Status(ctx, path)
-		if statusErr != nil || status.Head == nil || status.Branch == nil {
-			abortMarker()
-			node.keptWorktrees.remember(tree.ID, time.Now())
-			return false
+func (node *Node) removeVerifiedCheckout(ctx context.Context, checkout store.CheckoutIdentity, head, branch string) error {
+	return node.git.RemoveWorktreeChecked(ctx, checkout.Path, head, branch, func(main string) error {
+		if main != checkout.Project {
+			return checkoutChanged()
 		}
-		node.transfers.Remove(path)
-		if removalErr := node.git.RemoveWorktree(ctx, path, *status.Head, *status.Branch); removalErr != nil {
-			if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
-				abortMarker()
-				until := node.keptWorktrees.remember(tree.ID, time.Now())
-				slog.Info("managed worktree kept", "worktree", tree.ID.String(), "path", path, "reason", removalErr, "auto_cleanup_not_before", until)
-				return false
-			}
-			if ctx.Err() != nil {
-				return false
-			}
-		}
-	}
-
-	err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
-		if err := node.keptWorktrees.runBeforeComplete(tree.ID); err != nil {
+		current, err := node.inspectCheckout(ctx, main, checkout.Path, &checkout)
+		if err != nil {
 			return err
 		}
-		changes, err := store.CompleteManagedWorktreeRemoval(ctx, db, tree.ID)
+		if current == nil {
+			return checkoutChanged()
+		}
+		node.transfers.Remove(checkout.Path)
+		return nil
+	})
+}
+
+func (node *Node) settleWorktreeRemoval(ctx context.Context, capture store.WorkspaceGitCapture, removed bool) bool {
+	tree := capture.Worktree
+	unlock := node.agent.LockPublication()
+	err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
+		var changes []protocol.Event
+		var err error
+		if removed {
+			changes, err = store.CompleteManagedWorktreeRemoval(ctx, db, tree.ID, *capture.Checkout)
+			if err == nil {
+				err = node.keptWorktrees.runBeforeComplete(tree.ID)
+			}
+		} else {
+			changes, err = store.AbortManagedWorktreeRemoval(ctx, db, tree, *capture.Checkout)
+		}
 		if err == nil {
 			_, err = store.RecordEvents(ctx, db, node.ID(), changes)
 		}
 		return err
 	})
+	unlock()
 	if err != nil {
 		if ctx.Err() == nil {
-			slog.Error("removed worktree was not recorded", "worktree", tree.ID.String(), "error", err)
+			slog.Error("worktree cleanup outcome was not recorded", "worktree", tree.ID.String(), "error", err)
 		}
 		return false
 	}
-	node.watches.remove(path)
 	node.publish()
-	node.removeCodeIndexes(tree.ID)
-	return true
-}
-
-func (node *Node) recoverPendingManagedWorktree(ctx context.Context, tree protocol.Worktree) bool {
-	if node.git == nil {
-		return false
+	if removed {
+		node.watches.remove(tree.Path)
+		node.removeCodeIndexes(tree.ID)
 	}
-	release := node.locks.change(tree.Path)
-	defer release()
-	if node.keptWorktrees.contains(tree.ID, time.Now()) {
-		return false
-	}
-	var (
-		capture store.WorkspaceGitCapture
-		pending bool
-	)
-	err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
-		var err error
-		capture, pending, err = store.PreparePendingWorktreeRemoval(ctx, db, tree.ID)
-		return err
-	})
-	if err == nil && !pending {
-		return false
-	}
-	activeCmd := err == nil && node.activeWorkspaceCommands(ctx, tree.ID)
-	expectedPath := err == nil && capture.Worktree.Path == tree.Path && capture.Worktree.Path == filepath.Join(core.Worktrees(capture.Project.Path), tree.ID.String())
-	var path, projectPath string
-	var pathErr error
-	if expectedPath && !activeCmd {
-		path, pathErr = node.boundedProjectPath(capture.Worktree.Path)
-		if pathErr == nil {
-			projectPath, pathErr = node.boundedProjectPath(capture.Project.Path)
-		}
-	}
-	unlock := node.agent.LockPublication()
-	defer unlock()
-	if err != nil || activeCmd || !expectedPath || pathErr != nil {
-		abortCtx := ctx
-		if node.ctx.Err() == nil {
-			abortCtx = context.WithoutCancel(ctx)
-		}
-		_, statErr := os.Lstat(tree.Path)
-		dirExists := statErr == nil
-		_ = node.profile.Store.Node.Write(abortCtx, func(db *sql.Conn) error {
-			if dirExists || activeCmd {
-				return store.AbortManagedWorktreeRemoval(abortCtx, db, tree.ID)
-			}
-			return store.ClearPendingManagedWorktreeMarker(abortCtx, db, tree.ID)
-		})
-		node.keptWorktrees.remember(tree.ID, time.Now())
-		if ctx.Err() == nil {
-			reason := err
-			if reason == nil {
-				reason = pathErr
-			}
-			if reason == nil && activeCmd {
-				reason = errors.New("worktree has active commands")
-			}
-			if reason == nil && !expectedPath {
-				reason = errors.New("worktree path is not managed")
-			}
-			slog.Warn("pending worktree removal skipped", "worktree", tree.ID.String(), "error", reason)
-		}
-		return false
-	}
-	return node.finishMarkedWorktreeRemoval(ctx, tree, projectPath, path, true)
+	return removed
 }
 
 func (node *Node) sweepUnusedManagedWorktrees(ctx context.Context) uint32 {

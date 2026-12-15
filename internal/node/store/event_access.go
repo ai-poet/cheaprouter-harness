@@ -105,6 +105,8 @@ func captureEventAudience(ctx context.Context, db *sql.Conn, event protocol.Even
 		return eventAudience{Kind: "reset"}, nil
 	case "knowledge_collections_changed", "projection_invalidated":
 		return eventAudience{Kind: "reset"}, nil
+	case "telemetry_settings_changed":
+		return eventAudience{Kind: "administrators"}, nil
 	case "model_catalog_changed":
 		return eventAudience{Kind: "host"}, nil
 	}
@@ -230,6 +232,8 @@ func (v *eventVisibility) owns(id *protocol.UserID) (bool, error) {
 
 func (v *eventVisibility) visible(a eventAudience) (bool, error) {
 	switch a.Kind {
+	case "administrators":
+		return v.user.State == "active" && v.user.Administrator, nil
 	case "host", "reset":
 		return true, nil
 	case "project":

@@ -45,7 +45,14 @@ Node owns execution, configuration, credentials and durable conversation history
 When command logging classifies a failure, Node marks its delivered fault
 `report_owned` without changing the stored receipt. The marker crosses Link;
 an older host or a locally synthesized transport failure makes no ownership
-claim. Desktop may still present the failure. No incident identifier is needed.
+claim. Desktop may still present the failure. An optional incident report goes only
+to the command's receiving Node through its original Client binding. Only
+presentation of an eligible failure selects its reference and detail. Desktop
+binds that action to the local installation, consent revision, settings target
+and uninterrupted Client observations. Reconnects and replacement snapshots
+invalidate the action even if they skip consent events. All active administrators
+receive machine consent changes. Desktop checks local consent directly with
+the local Node again before sending an incident, including a remote incident.
 Desktop first sends use separate session creation and turn admission. While
 creation is uncertain, Desktop checks the original creation receipt at its
 receiving Node before it can send the captured turn. Only the entry Node's
@@ -210,6 +217,8 @@ copy history into a separate session.
 History boundaries follow recorded execution order and retain consumed guidance
 with its recipient turn. Queue admission order remains the public history-head
 concurrency token; it does not determine which messages a history action retains.
+Automatic continuation uses the settled run's execution policy, not a legacy
+long-task request flag that may survive in the original queued input.
 
 Removing sessions covers the selected root sessions and their delegated
 descendants. The Node validates the removal first; a stale or invalid removal
@@ -437,7 +446,17 @@ readers, parser memory and syntax query work. It reports partial results and
 drains idle parser arenas after high-allocation batches and when a query ends.
 
 Managed checkouts use the main worktree's `.sailry/worktrees/<id>` directory,
-excluded through Git's `info/exclude`. Command, browser and transfer staging uses
+excluded through Git's `info/exclude`. Node records the linked Git directory,
+common repository, canonical paths and native directory identities at
+registration and in the automatic cleanup reservation. Manual and automatic
+removal check the checkout again under the workspace lock, outside the writer
+and publication lock. A refused removal of a verified checkout republishes its
+registration. Recovery finalizes an absent checkout only below the recorded
+parent in the same repository. Replacements and legacy reservations without
+identity remain reserved. Ordinary registration cannot reclaim pending or
+removed entries.
+
+Command, browser and transfer staging uses
 the profile's `tmp` directory, cleared after acquiring the profile lock at startup.
 Command output is bounded both per stream and across the Node.
 
@@ -523,6 +542,15 @@ sessions and their work untouched. Links still address concrete session IDs,
 including archived history. Missing sessions use the normal same-Node draft
 fallback. The registered native module host can queue a local Bot turn using
 the same reuse path, with durable request identity and module provenance.
+
+For standalone directory discussions, a structured reference can share another
+contact's history only on the turn that contains it. Node records the exact
+session targets selected by the local user in the input transaction. Edits
+and replacements preserve previously authorized targets still present and
+authorize only newly added targets. Desktop and Mobile identify retries
+containing session references with the optional `submit_turn.retry_of` source turn, so
+inherited references follow the same rule. Plugin submissions, edits and
+continuations, and legacy records without target identities, grant no exception.
 
 The local owner can dispatch a durable project-board card to a Bot or Team.
 The built-in board implements the native card interface using the same Node
@@ -669,7 +697,13 @@ A request beyond that, such as one of several parallel delegations, waits
 until a running request releases its share. A request holds a share only for
 one model step, never while tools or delegations run. A cancelled or failed
 prompt leaves its agent session unknown, so the next request of that Sailry
-session opens a new one.
+session opens a new one. Cancellation waits for the complete prompt write
+for that agent session. If a session ignores a delivered cancellation,
+the program accepts no further leases and retires after other requests finish.
+A failed or blocked write of either message during cancellation invalidates
+the shared stream: Node closes the parent pipes and terminates the process
+group and direct child so pending calls fail
+without waiting for descendants to close inherited descriptors.
 
 Automatic compaction on these routes uses the ordinary threshold. When the
 session advertised a `compact` command (`available_commands_update`), the saved
@@ -847,6 +881,9 @@ or removing a session deletes its private trace; startup also checks for
 inactive trace directories after interrupted cleanup. `read_usage_v2` lists
 observed attempts even without token counts. Only reported usage contributes
 to billing totals, independently of whether body capture was enabled.
+A media inspection retains one usage row across retries. Reported attempts
+are priced separately before summing, so each keeps its context tier and
+provider-specific cache rates even if the inspection fails or is cancelled.
 
 The Node diagnoses each attempt using HTTP, failure, retry, usage and timing
 facts. Private capture can additionally compare provider-ordered request
@@ -1543,8 +1580,12 @@ bounded reason through command admission and completion. Explicit setup states
 (such as missing defaults, sign-in required or a disabled provider) are warnings
 kept as breadcrumbs, not standalone Sentry errors. Missing captured configuration,
 missing retained credentials and unclassified failures remain errors. Remote
-reports include only allowlisted configuration reasons and command stages, never
-the fault message, credentials or conversation contents.
+reports include only allowlisted reasons and command stages, never the fault
+message, credentials or conversation contents. Expected queue races are
+warnings; only the tenth occurrence of a fixed reason in a five-minute
+window generates a report. Node classifies plugin queue reads and transactional
+pauses by the internal queue operation, not by plugin input. Receipt replay
+does not count as another race.
 
 ## Security and repository resources
 

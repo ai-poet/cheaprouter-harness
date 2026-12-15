@@ -13,10 +13,12 @@ import (
 // response. Dispatch reads after receiving it. Never retain the original error
 // in a response, protocol fault, or receipt.
 type commandTrace struct {
-	stage    string
-	cause    string
-	stack    slog.Attr
-	replayed bool
+	stage          string
+	cause          string
+	queueReason    string
+	queueOperation string
+	stack          slog.Attr
+	replayed       bool
 }
 
 func (trace *commandTrace) capture(stage string, err error) {
@@ -34,6 +36,8 @@ func (trace *commandTrace) capture(stage string, err error) {
 	cause := store.CommandFailureCause(err)
 	if f, ok := errors.AsType[*protocol.Fault](err); ok && f.Code != protocol.ErrorCodeInternal && cause == "" {
 		// Leave routine protocol refusals to their dedicated classifiers.
+		trace.queueReason = store.QueueConflictReason(err)
+		trace.queueOperation = store.QueueConflictOperation(err)
 		return
 	}
 	trace.stage, trace.cause = stage, cause

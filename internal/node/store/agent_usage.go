@@ -204,14 +204,15 @@ func readAgentUsage(ctx context.Context, db *sql.Conn, node protocol.NodeID, que
 			tokens = &protocol.ConversationUsage{Input: *usage.Input, Output: *usage.Output, CachedInput: optionalUint(cacheRead), Reasoning: optionalUint(usage.Reasoning)}
 			if row.key.media.String != "image" && row.key.media.String != "video" {
 				key := usagePriceKey{scope: scope, input: *usage.Input, output: *usage.Output, cacheRead: optionalUint(usage.CacheRead), cacheWrite: optionalUint(usage.CacheWrite), reasoning: optionalUint(usage.Reasoning)}
-				if len(usage.Provider) == 0 && key == lastPriceKey {
+				cacheable := len(usage.Provider) == 0 && len(usage.MediaAttempts) == 0
+				if cacheable && key == lastPriceKey {
 					cost = lastPrice
 				} else {
 					cost, e = estimateAgentCost(ctx, db, prices, scope.preset, scope.api, request.Model, usage)
 					if e != nil {
 						return report, e
 					}
-					if len(usage.Provider) == 0 {
+					if cacheable {
 						lastPriceKey, lastPrice = key, cost
 					}
 				}
@@ -425,21 +426,26 @@ func addUsageMetrics(target *protocol.UsageMetrics, tokens protocol.Conversation
 			}
 			target.Cost = &copy
 		} else {
-			if math.MaxUint64-target.Cost.UsdMicros < cost.UsdMicros {
-				return invalid("usage cost exceeds the counter limit")
-			}
-			target.Cost.UsdMicros += cost.UsdMicros
-			target.Cost.Responses += cost.Responses
-			if target.Cost.Breakdown != nil && cost.Breakdown != nil {
-				a, b := target.Cost.Breakdown, cost.Breakdown
-				a.Input += b.Input
-				a.Output += b.Output
-				a.CacheRead += b.CacheRead
-				a.CacheWrite += b.CacheWrite
-			} else {
-				target.Cost.Breakdown = nil
-			}
+			return addUsageCost(target.Cost, cost)
 		}
+	}
+	return nil
+}
+
+func addUsageCost(total, cost *protocol.UsageCost) error {
+	if math.MaxUint64-total.UsdMicros < cost.UsdMicros {
+		return invalid("usage cost exceeds the counter limit")
+	}
+	total.UsdMicros += cost.UsdMicros
+	total.Responses += cost.Responses
+	if total.Breakdown != nil && cost.Breakdown != nil {
+		a, b := total.Breakdown, cost.Breakdown
+		a.Input += b.Input
+		a.Output += b.Output
+		a.CacheRead += b.CacheRead
+		a.CacheWrite += b.CacheWrite
+	} else {
+		total.Breakdown = nil
 	}
 	return nil
 }
@@ -540,6 +546,27 @@ func agreedPrice(ctx context.Context, db *sql.Conn, model string) ([]byte, error
 }
 
 func estimateAgentCost(ctx context.Context, db *sql.Conn, prices modelPrices, preset, api, model string, usage canonical.Usage) (*protocol.UsageCost, error) {
+	if len(usage.MediaAttempts) == 0 {
+		return estimateAttemptCost(ctx, db, prices, preset, api, model, usage)
+	}
+	var total *protocol.UsageCost
+	for _, attempt := range usage.MediaAttempts {
+		cost, err := estimateAttemptCost(ctx, db, prices, preset, api, model, attempt)
+		if err != nil || cost == nil {
+			// A partial estimate is not the cost of the whole inspection.
+			return nil, err
+		}
+		if total == nil {
+			total = cost
+		} else if err := addUsageCost(total, cost); err != nil {
+			return nil, err
+		}
+	}
+	total.Responses = 1
+	return total, nil
+}
+
+func estimateAttemptCost(ctx context.Context, db *sql.Conn, prices modelPrices, preset, api, model string, usage canonical.Usage) (*protocol.UsageCost, error) {
 	if usage.Input == nil || usage.Output == nil {
 		return nil, nil
 	}

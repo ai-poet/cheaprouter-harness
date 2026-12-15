@@ -370,6 +370,12 @@ func ensureDir(root *os.Root, path string) error {
 	return mapError(err)
 }
 func (s *Service) RemoveWorktree(ctx context.Context, root, expectedHead, expectedBranch string) error {
+	return s.RemoveWorktreeChecked(ctx, root, expectedHead, expectedBranch, nil)
+}
+
+// RemoveWorktreeChecked lets the owner verify the selected repository and
+// checkout again after Git's potentially slow worktree and status inspections.
+func (s *Service) RemoveWorktreeChecked(ctx context.Context, root, expectedHead, expectedBranch string, check func(main string) error) error {
 	r, err := open(root)
 	if err != nil {
 		return err
@@ -430,6 +436,11 @@ func (s *Service) RemoveWorktree(ctx context.Context, root, expectedHead, expect
 	for _, lock := range []string{"index.lock", "HEAD.lock"} {
 		if _, e := os.Lstat(filepath.Join(dir, lock)); e == nil {
 			return fault(protocol.ErrorCodeBusy, "worktree has an active Git lock")
+		}
+	}
+	if check != nil {
+		if err := check(main); err != nil {
+			return err
 		}
 	}
 	if _, err := s.command(ctx, main, []string{"worktree", "remove", "--", root}, nil, false); err != nil {

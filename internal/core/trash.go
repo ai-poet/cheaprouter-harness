@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -43,11 +42,11 @@ func (files *Files) relocateTrash(relative string, operation func(string) error)
 	if _, err := parent.Lstat(name); err != nil {
 		return fileIOFault(err)
 	}
-	rootID, err := trashDirectoryIdentity(files.root)
+	rootID, err := directoryIdentity(files.root)
 	if err != nil {
 		return err
 	}
-	parentID, err := trashDirectoryIdentity(parent)
+	parentID, err := directoryIdentity(parent)
 	if err != nil {
 		return err
 	}
@@ -58,7 +57,7 @@ func (files *Files) relocateTrash(relative string, operation func(string) error)
 		}
 		defer root.Close()
 		current := Files{root: root, access: files.access}
-		currentRoot, err := trashDirectoryIdentity(current.root)
+		currentRoot, err := directoryIdentity(current.root)
 		if err != nil {
 			return err
 		}
@@ -67,7 +66,7 @@ func (files *Files) relocateTrash(relative string, operation func(string) error)
 			return err
 		}
 		defer currentParent.Close()
-		currentID, err := trashDirectoryIdentity(currentParent)
+		currentID, err := directoryIdentity(currentParent)
 		if err != nil {
 			return err
 		}
@@ -89,15 +88,6 @@ func (files *Files) relocateTrash(relative string, operation func(string) error)
 		return nil
 	}
 	return trashUnknown()
-}
-
-func trashDirectoryIdentity(root *os.Root) (nativeFileIdentity, error) {
-	directory, err := root.Open(".")
-	if err != nil {
-		return nativeFileIdentity{}, fileIOFault(err)
-	}
-	defer directory.Close()
-	return fileNativeIdentity(directory)
 }
 
 func moveToTrash(target string) error {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/node/admission"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"lukechampine.com/blake3"
@@ -61,14 +62,19 @@ func agentHistoryFixture(t testing.TB, mode protocol.WorkMode) (*Store, protocol
 		if err != nil {
 			return err
 		}
-		if _, err = db.ExecContext(ctx, "INSERT INTO requests(caller,id,body,status) VALUES(?1,?2,?3,'admitted')", node[:], request.ID.String(), body); err != nil {
-			return err
-		}
-		capture, err := admitAgentTurn(ctx, db, node, node, request, session, protocol.ConversationRunKindTask, true)
+		local, err := CallerUser(ctx, db, node, node)
 		if err != nil {
 			return err
 		}
-		turn = capture.ID
+		ctx := WithUser(ctx, local)
+		if _, err = admission.Admit(ctx, db, node, request, body); err != nil {
+			return err
+		}
+		queued, _, err := ExecuteAgentCommand(ctx, db, node, profile, node, request, now)
+		if err != nil {
+			return err
+		}
+		turn = queued.Data.(protocol.QueuedTurn).ID
 		inv, _, err := ClaimNext(ctx, db, now)
 		if err != nil {
 			return err

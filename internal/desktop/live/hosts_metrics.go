@@ -6,12 +6,12 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/host"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (r *Runtime) hostMetricsFrame(c *ui.Context, state *liveHost, demand, detailed bool) {
@@ -64,6 +64,7 @@ func (r *Runtime) readHostMetrics(state *liveHost, detailed bool) {
 				state.view.Metrics = nil
 				state.view.MetricsError = err.Error()
 				if state.metricsError != err.Error() {
+					owner.rememberDiagnostic(err)
 					kit.Error(c, i18n.T(c, "live_metrics_error"), err.Error())
 				}
 				state.metricsError = err.Error()

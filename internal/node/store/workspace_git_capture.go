@@ -3,16 +3,58 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"path/filepath"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/core"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
+
+// CheckoutIdentity identifies a linked checkout, not its mutable branch or
+// contents. A new checkout can occupy the same path in the same repository.
+type CheckoutIdentity struct {
+	Project    string           `json:"project"`
+	Path       string           `json:"path"`
+	Common     string           `json:"common"`
+	GitDir     string           `json:"git_dir"`
+	Repository core.DirectoryID `json:"repository"`
+	Parent     core.DirectoryID `json:"parent"`
+	Directory  core.DirectoryID `json:"directory"`
+	Admin      core.DirectoryID `json:"admin"`
+}
+
+func checkoutKey(id protocol.WorktreeID) string {
+	return "sailry.worktree.checkout." + id.String()
+}
+
+func recordCheckout(ctx context.Context, db *sql.Conn, id protocol.WorktreeID, checkout CheckoutIdentity) error {
+	body, err := encode(checkout)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "INSERT INTO agent_state(owner,key,body) VALUES('node',?1,?2)", checkoutKey(id), body)
+	return err
+}
+
+func (capture *WorkspaceGitCapture) decodeCheckout(body []byte) error {
+	var checkout CheckoutIdentity
+	var empty core.DirectoryID
+	if err := json.Unmarshal(body, &checkout); err != nil || checkout.Path != capture.Worktree.Path || checkout.Project != capture.Project.Path ||
+		!filepath.IsAbs(checkout.Common) || !filepath.IsAbs(checkout.GitDir) || checkout.GitDir == checkout.Common ||
+		checkout.Repository == empty || checkout.Parent == empty || checkout.Directory == empty || checkout.Admin == empty {
+		return fault(protocol.ErrorCodeConflict, "worktree checkout identity is missing or inconsistent")
+	}
+	capture.Checkout = &checkout
+	return nil
+}
 
 // WorkspaceGitCapture contains only durable resource identity. Filesystem and
 // Git observations belong to the service after leaving the writer transaction.
 type WorkspaceGitCapture struct {
 	Worktree protocol.Worktree
 	Project  protocol.Project
+	Checkout *CheckoutIdentity
 }
 
 func ReadWorkspaceGitCapture(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) (WorkspaceGitCapture, error) {
@@ -53,15 +95,30 @@ func PrepareWorkspaceWorktreeRemoval(ctx context.Context, db *sql.Conn, id proto
 	if busy {
 		return value, fault(protocol.ErrorCodeBusy, "worktree has active or queued resources")
 	}
-	return value, nil
+	var body []byte
+	err = db.QueryRowContext(ctx, "SELECT body FROM agent_state WHERE owner='node' AND key=?1", checkoutKey(id)).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Older registrations predate checkout identities. The caller still
+		// captures the checkout before inspection and rechecks before removal.
+		return value, nil
+	}
+	if err != nil {
+		return value, err
+	}
+	err = value.decodeCheckout(body)
+	return value, err
 }
 
 // PreparePendingWorktreeRemoval validates a previously marked managed worktree
 // removal during startup or sweep recovery.
 func PreparePendingWorktreeRemoval(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) (WorkspaceGitCapture, bool, error) {
-	var inState, inRemoved bool
-	err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?1), EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=?2)", pendingRemovedWorktreeKey(id), id.String()).Scan(&inState, &inRemoved)
-	if err != nil || !inState {
+	var body []byte
+	var inRemoved bool
+	err := db.QueryRowContext(ctx, "SELECT body, EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=?2) FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(id), id.String()).Scan(&body, &inRemoved)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkspaceGitCapture{}, false, nil
+	}
+	if err != nil {
 		return WorkspaceGitCapture{}, false, err
 	}
 	if !inRemoved {
@@ -96,5 +153,8 @@ func PreparePendingWorktreeRemoval(ctx context.Context, db *sql.Conn, id protoco
 	if !unused {
 		return result, true, fault(protocol.ErrorCodeBusy, "worktree has active or retained references")
 	}
-	return result, true, nil
+	// Unlike a legacy registration, a legacy pending marker cannot establish
+	// which checkout was selected before the previous process stopped.
+	err = result.decodeCheckout(body)
+	return result, true, err
 }

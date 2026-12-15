@@ -110,6 +110,13 @@ func TestBackgroundCallbackSettlesFrozenBatch(t *testing.T) {
 			return fmt.Errorf("mixed results were not reserved as one notice: %v", err)
 		}
 		notice = claimed.Run.Turn
+		var marked bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?1)", historyInputKey(notice)).Scan(&marked); err != nil {
+			return err
+		}
+		if marked {
+			return errors.New("background notice was marked as direct user input")
+		}
 		for i, id := range frozen {
 			if claimed.Run.Notices[i].ID != id {
 				return fmt.Errorf("reservation %d is %q, want %q", i, claimed.Run.Notices[i].ID, id)

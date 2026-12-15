@@ -534,7 +534,14 @@ func (x *conversationActions) Retry(turn string) {
 	}) {
 		return
 	}
-	x.turn(protocol.Command{Kind: "submit_turn", Data: protocol.CommandSubmitTurnPayload{Session: s.ID, ExpectedRevision: s.Revision, Message: sentInput(state.Page, id)}}, nil)
+	payload := protocol.CommandSubmitTurnPayload{Session: s.ID, ExpectedRevision: s.Revision, Message: sentInput(state.Page, id)}
+	for _, ref := range payload.Message.References {
+		if ref.Target.Kind == "session" {
+			payload.RetryOf = &id
+			break
+		}
+	}
+	x.turn(protocol.Command{Kind: "submit_turn", Data: payload}, nil)
 }
 
 // conversationEdit is a sent message being edited in its bubble: the turn,
@@ -699,6 +706,7 @@ func (x *conversationActions) turn(command protocol.Command, done func(protocol.
 			delete(x.r.turnRetries, id)
 		}
 		if err != nil && command.Kind == "compact_context" {
+			x.r.rememberDiagnostic(err)
 			reportCompactCommand(c, err)
 		} else if code := faultCode(err); err != nil && x.restore != nil && x.restoreDraft != composerFingerprint(x.comp) && code != protocol.ErrorCodeOutcomeUnknown {
 			x.restoreFailedDraft(c, err)

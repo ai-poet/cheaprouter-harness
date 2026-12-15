@@ -19,17 +19,19 @@ const (
 
 // Projection reduces one Node's committed updates for one subscription generation.
 type Projection struct {
-	node          protocol.NodeID
-	generation    uint64
-	snapshot      *protocol.Snapshot
-	recovery      bool
-	changes       pluginChangeCursors
-	admissions    map[chan protocol.TurnSummary]protocol.RequestID
-	credential    uint64
-	resources     uint64
-	directory     uint64
-	taskInventory uint64
-	taskBoards    map[protocol.ProjectID]uint64
+	node                protocol.NodeID
+	generation          uint64
+	snapshot            *protocol.Snapshot
+	recovery            bool
+	changes             pluginChangeCursors
+	admissions          map[chan protocol.TurnSummary]protocol.RequestID
+	credential          uint64
+	telemetry           uint64
+	telemetryGeneration uint64
+	resources           uint64
+	directory           uint64
+	taskInventory       uint64
+	taskBoards          map[protocol.ProjectID]uint64
 }
 
 func NewProjection(node protocol.NodeID, generation uint64) *Projection {
@@ -49,6 +51,7 @@ func (projection *Projection) Reconnect(generation uint64) error {
 		return fault(protocol.ErrorCodeInvalidRequest, "connection generation must increase")
 	}
 	projection.generation, projection.recovery = generation, true
+	projection.telemetryGeneration++
 	return nil
 }
 
@@ -59,6 +62,7 @@ func (projection *Projection) ReconnectResume(generation uint64) error {
 		return fault(protocol.ErrorCodeInvalidRequest, "connection generation must increase")
 	}
 	projection.generation = generation
+	projection.telemetryGeneration++
 	projection.recovery = projection.snapshot == nil
 	return nil
 }
@@ -143,6 +147,10 @@ func (projection *Projection) Apply(generation uint64, update protocol.Update) (
 		}
 		projection.snapshot, projection.recovery = &snapshot, false
 		projection.credential++
+		// Consent is absent from snapshots. A replacement can skip every
+		// consent event, even on the same subscription.
+		projection.telemetryGeneration++
+		projection.telemetry = 0
 		projection.taskInventory++
 		return Applied, nil
 	case "event":
@@ -411,6 +419,12 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 			return false, err
 		}
 		snapshot.Notifications = slices.DeleteFunc(snapshot.Notifications, func(item protocol.NotificationNotice) bool { return slices.Contains(change.IDs, item.ID) })
+	case "telemetry_settings_changed":
+		change, err := payload[protocol.EventTelemetrySettingsChangedPayload](event.Data)
+		if err != nil {
+			return false, err
+		}
+		projection.telemetry = change.Revision
 	case "power_settings_changed":
 		change, err := payload[protocol.EventPowerSettingsChangedPayload](event.Data)
 		if err != nil {
@@ -562,7 +576,7 @@ func (projection *Projection) reduce(event protocol.Event) (bool, error) {
 		}
 		// This authenticated Node may hold runtime credentials owned by its
 		// controller. The event invalidates feature reads and carries no secret.
-	case "knowledge_collections_changed", "resource_catalog_changed", "telemetry_settings_changed", "backup_settings_changed", "python_settings_changed", "plugin_values_changed", "dispatch_changed", "tools_completed", "configuration_follow_changed", "connections_changed":
+	case "knowledge_collections_changed", "resource_catalog_changed", "backup_settings_changed", "python_settings_changed", "plugin_values_changed", "dispatch_changed", "tools_completed", "configuration_follow_changed", "connections_changed":
 		// These invalidate feature reads; they do not replace a Snapshot field.
 	default:
 		// An event a newer Node of this protocol version declares and this

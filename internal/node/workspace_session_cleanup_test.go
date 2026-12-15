@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/core"
+	workspacegit "github.com/ai-poet/cheaprouter-harness/internal/node/git"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/process"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"lukechampine.com/blake3"
@@ -227,16 +229,21 @@ func TestWorkspaceSessionCleanupRechecksSessionReferencesAfterTakingPathLock(t *
 	t.Fatal("newly assigned worktree missing from catalog")
 }
 
-func setupManagedWorktreeFixture(t *testing.T, profile string) (*Node, protocol.Project, string, string, func(branch string) protocol.Worktree) {
+func setupManagedWorktreeFixture(t *testing.T, profile string, bounded bool) (*Node, protocol.Project, string, string, func(branch string) protocol.Worktree) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("Git executable is required")
 	}
-	node, err := startFixtureNode(context.Background(), profile)
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	environment := process.NewEnvironment([]string{"PATH=/usr/bin:/bin"})
+	options := Options{Environment: &environment, MCP: fixtureMCPOptions()}
+	if bounded {
+		options.ProjectRoot = root
+	}
+	node, err := StartWithOptions(context.Background(), profile, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +343,7 @@ func hasPendingWorktreeMarker(t *testing.T, node *Node, id protocol.WorktreeID) 
 
 func TestWorkspaceSessionCleanupTwoPhaseFailureAndCommitRecovery(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "profile")
-	node, project, _, _, createManaged := setupManagedWorktreeFixture(t, profile)
+	node, project, _, _, createManaged := setupManagedWorktreeFixture(t, profile, false)
 	t.Cleanup(func() { _ = node.Stop(context.Background()) })
 
 	// 1. Git removal failure releases the exclusive marker so the worktree stays
@@ -450,7 +457,7 @@ func TestWorkspaceSessionCleanupTwoPhaseFailureAndCommitRecovery(t *testing.T) {
 
 func TestWorkspaceSessionCleanupStartupRecoveryPendingMarkers(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "profile")
-	node, project, root, commit, createManaged := setupManagedWorktreeFixture(t, profile)
+	node, project, root, commit, createManaged := setupManagedWorktreeFixture(t, profile, false)
 	stopped := false
 	t.Cleanup(func() {
 		if !stopped {
@@ -474,8 +481,11 @@ func TestWorkspaceSessionCleanupStartupRecoveryPendingMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Remove alreadyGone on disk via Git, then preset pending markers for all four
-	// before stopping the Node to simulate a crash mid-cleanup.
+	// Reserve all four before Git runs, then simulate a crash between the
+	// deletion of alreadyGone and its completion transaction.
+	for _, target := range []protocol.Worktree{existingClean, existingDirty, alreadyGone, unmanaged} {
+		markCheckoutPending(t, node, target)
+	}
 	status, err := node.git.Status(context.Background(), alreadyGone.Path)
 	if err != nil || status.Head == nil || status.Branch == nil {
 		t.Fatalf("git status alreadyGone: %v", err)
@@ -483,21 +493,6 @@ func TestWorkspaceSessionCleanupStartupRecoveryPendingMarkers(t *testing.T) {
 	if err := node.git.RemoveWorktree(context.Background(), alreadyGone.Path, *status.Head, *status.Branch); err != nil {
 		t.Fatalf("git remove alreadyGone: %v", err)
 	}
-	if err := node.profile.Store.Node.Write(context.Background(), func(db *sql.Conn) error {
-		for _, target := range []protocol.Worktree{existingClean, existingDirty, alreadyGone, unmanaged} {
-			marked, err := store.BeginManagedWorktreeRemoval(context.Background(), db, target)
-			if err != nil {
-				return err
-			}
-			if !marked {
-				return fmt.Errorf("failed to mark %s", target.ID)
-			}
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-
 	stopped = true
 	if err := node.Stop(context.Background()); err != nil {
 		t.Fatal(err)
@@ -553,7 +548,7 @@ func TestWorkspaceSessionCleanupStartupRecoveryPendingMarkers(t *testing.T) {
 
 func TestWorkspaceSessionCleanupTerminalReferenceAndLaunchRace(t *testing.T) {
 	profile := filepath.Join(t.TempDir(), "profile")
-	node, _, _, _, createManaged := setupManagedWorktreeFixture(t, profile)
+	node, _, _, _, createManaged := setupManagedWorktreeFixture(t, profile, false)
 	t.Cleanup(func() { _ = node.Stop(context.Background()) })
 
 	withTerminal := createManaged("with-terminal")
@@ -640,5 +635,322 @@ func TestWorkspaceSessionCleanupTerminalReferenceAndLaunchRace(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("concurrent create_terminal blocked")
+	}
+}
+
+func markCheckoutPending(t *testing.T, node *Node, tree protocol.Worktree) {
+	t.Helper()
+	var capture store.WorkspaceGitCapture
+	if err := node.profile.Store.Node.Read(t.Context(), func(db *sql.Conn) error {
+		var err error
+		capture, err = store.PrepareWorkspaceWorktreeRemoval(t.Context(), db, tree.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	checkout, err := node.inspectCheckout(t.Context(), capture.Project.Path, tree.Path, capture.Checkout)
+	if err != nil || checkout == nil {
+		t.Fatalf("capture checkout: %v", err)
+	}
+	if err := node.profile.Store.Node.Write(t.Context(), func(db *sql.Conn) error {
+		ok, err := store.BeginManagedWorktreeRemoval(t.Context(), db, tree, *checkout)
+		if err == nil && !ok {
+			return errors.New("checkout was not reserved")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkspaceSessionCleanupBoundedRecovery(t *testing.T) {
+	node, project, root, commit, create := setupManagedWorktreeFixture(t, filepath.Join(t.TempDir(), "profile"), true)
+	defer node.Stop(context.Background())
+	tree := create("bounded-recovery")
+	node.keptWorktrees.setBeforeComplete(func(protocol.WorktreeID) error { return errors.New("rollback completion") })
+	if node.removeUnusedWorktree(tree) {
+		t.Fatal("reported success after rollback")
+	}
+	node.keptWorktrees.setBeforeComplete(nil)
+	if _, err := os.Lstat(tree.Path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected absent leaf after Git removal: %v", err)
+	}
+	requirePending := func() {
+		t.Helper()
+		if !hasPendingWorktreeMarker(t, node, tree.ID) || worktreeRegisteredInSnapshot(t, node, tree.ID) || countWorktreeRemovedEvents(t, node, tree.ID) != 0 {
+			t.Fatal("uncertain outcome lost the reservation or published a removal")
+		}
+	}
+	requirePending()
+	// Even explicit creation cannot overwrite a pending removal.
+	resp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{Kind: "create_worktree",
+		Data: protocol.CommandCreateWorktreePayload{Project: project.ID, Path: tree.Path, Branch: "replacement", Commit: commit}}))
+	if resp.Fault == nil || resp.Fault.Code != protocol.ErrorCodeConflict {
+		t.Fatalf("creation at pending path: %+v", resp)
+	}
+	for _, path := range []string{filepath.Join(root, ".git"), filepath.Dir(tree.Path)} {
+		if err := os.Rename(path, path+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		if node.recoverPendingManagedWorktree(t.Context(), tree) {
+			t.Fatalf("completed while %s was unavailable", path)
+		}
+		requirePending()
+		if err := os.Rename(path+".saved", path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !node.recoverPendingManagedWorktree(t.Context(), tree) || hasPendingWorktreeMarker(t, node, tree.ID) ||
+		worktreeRegisteredInSnapshot(t, node, tree.ID) || countWorktreeRemovedEvents(t, node, tree.ID) != 1 {
+		t.Fatal("absent leaf under the restored trusted parent was not finalized exactly once")
+	}
+}
+
+func TestWorkspaceSessionCleanupRejectsRedirectAndForeignCheckout(t *testing.T) {
+	node, _, root, _, create := setupManagedWorktreeFixture(t, filepath.Join(t.TempDir(), "profile"), true)
+	defer node.Stop(context.Background())
+	target, victim := create("target"), create("victim")
+	if err := os.Rename(target.Path, target.Path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim.Path, target.Path); err != nil {
+		t.Skip("symbolic links unavailable:", err)
+	}
+	check := func(pending bool) {
+		t.Helper()
+		if node.cleanupManagedWorktree(t.Context(), target, pending) || hasPendingWorktreeMarker(t, node, target.ID) != pending ||
+			worktreeRegisteredInSnapshot(t, node, target.ID) == pending || countWorktreeRemovedEvents(t, node, target.ID) != 0 {
+			t.Fatal("cleanup changed an unverified registration")
+		}
+		for _, path := range []string{victim.Path, target.Path} {
+			if _, err := os.Stat(filepath.Join(path, "README.md")); err != nil {
+				t.Fatalf("lost checkout at %s: %v", path, err)
+			}
+		}
+	}
+	check(false)
+	if err := os.Remove(target.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(target.Path+".saved", target.Path); err != nil {
+		t.Fatal(err)
+	}
+	markCheckoutPending(t, node, target)
+	if err := os.Rename(target.Path, target.Path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim.Path, target.Path); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	if err := os.Remove(target.Path); err != nil {
+		t.Fatal(err)
+	}
+	// A real clean linked checkout at the exact path, but in another repo.
+	foreign := filepath.Join(root, "foreign")
+	for _, args := range [][]string{{"clone", "--local", root, foreign}, {"-C", foreign, "worktree", "add", "-b", "foreign", target.Path}} {
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %s: %v: %s", args[0], err, out)
+		}
+	}
+	check(true)
+}
+
+func TestWorkspaceSessionCleanupPinsCheckout(t *testing.T) {
+	node, _, root, commit, create := setupManagedWorktreeFixture(t, filepath.Join(t.TempDir(), "profile"), true)
+	defer node.Stop(context.Background())
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "worktree"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git worktree %v: %v: %s", args, err, out)
+		}
+	}
+	requireKept := func(tree protocol.Worktree, pending bool) {
+		t.Helper()
+		if hasPendingWorktreeMarker(t, node, tree.ID) != pending || worktreeRegisteredInSnapshot(t, node, tree.ID) == pending ||
+			countWorktreeRemovedEvents(t, node, tree.ID) != 0 {
+			t.Fatal("unverified removal changed registration or recovery state")
+		}
+		if body, err := os.ReadFile(filepath.Join(tree.Path, "README.md")); err != nil || string(body) != "fixture\n" {
+			t.Fatalf("checkout was not preserved: %q, %v", body, err)
+		}
+	}
+
+	for _, scenario := range []string{"pending", "commit-failed", "manual"} {
+		t.Run(scenario, func(t *testing.T) {
+			tree := create(scenario)
+			branch := scenario + "-replacement"
+			replacement := filepath.Join(root, branch)
+			git("add", "-b", branch, replacement, commit)
+			if scenario == "commit-failed" {
+				node.keptWorktrees.setBeforeComplete(func(protocol.WorktreeID) error { return errors.New("rollback completion") })
+				if node.removeUnusedWorktree(tree) {
+					t.Fatal("reported success after rollback")
+				}
+				node.keptWorktrees.setBeforeComplete(nil)
+			} else {
+				if scenario == "pending" {
+					markCheckoutPending(t, node, tree)
+				}
+				git("move", tree.Path, tree.Path+".saved")
+			}
+			git("move", replacement, tree.Path)
+			if scenario == "manual" {
+				// Even the replacement's current branch and HEAD do not identify
+				// it as the registered checkout.
+				resp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{
+					Kind: "remove_worktree", Data: protocol.CommandRemoveWorktreePayload{
+						Worktree: tree.ID, ExpectedHead: commit, ExpectedBranch: branch,
+					},
+				}))
+				if resp.Fault == nil || resp.Fault.Code != protocol.ErrorCodeConflict {
+					t.Fatalf("manual removal accepted replacement: %+v", resp)
+				}
+			} else if node.recoverPendingManagedWorktree(t.Context(), tree) {
+				t.Fatal("recovery removed a different checkout in the same repository")
+			}
+			requireKept(tree, scenario != "manual")
+		})
+	}
+	t.Run("legacy pending", func(t *testing.T) {
+		tree := create("legacy")
+		markCheckoutPending(t, node, tree)
+		if err := node.profile.Store.Node.Write(t.Context(), func(db *sql.Conn) error {
+			_, err := db.ExecContext(t.Context(), "UPDATE agent_state SET body='1' WHERE owner='node' AND key=?1", "sailry.worktree.removing."+tree.ID.String())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if removed := node.sweepUnusedManagedWorktrees(t.Context()); removed != 0 {
+			t.Fatalf("sweep removed %d unverified checkouts", removed)
+		}
+		requireKept(tree, true)
+	})
+}
+
+func TestWorkspaceSessionCleanupRegistrationWhileRemoving(t *testing.T) {
+	node, project, _, _, create := setupManagedWorktreeFixture(t, filepath.Join(t.TempDir(), "profile"), false)
+	defer node.Stop(context.Background())
+	tree := create("wait-registration")
+	register := func(tree protocol.Worktree) protocol.Request {
+		return protocol.NewRequest(node.ID(), protocol.Command{Kind: "register_worktree", Data: protocol.CommandRegisterWorktreePayload{
+			Project: project.ID, Path: tree.Path,
+		}})
+	}
+	release := sync.OnceFunc(node.locks.change(tree.Path))
+	defer release()
+	job, err := node.Dispatch(t.Context(), node.ID(), register(tree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// While we hold a read lock, TryRLock fails only once the registration
+	// writer is queued, after its first path observation.
+	deadline := time.Now().Add(5 * time.Second)
+	for node.locks.registry.TryRLock() {
+		node.locks.registry.RUnlock()
+		if time.Now().After(deadline) {
+			t.Fatal("registration did not wait for cleanup")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := os.Rename(tree.Path, tree.Path+".gone"); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if resp := <-job.Completion; resp.Fault == nil {
+		t.Fatal("registration accepted a vanished path")
+	}
+	if err := os.Rename(tree.Path+".gone", tree.Path); err != nil {
+		t.Fatal(err)
+	}
+	markCheckoutPending(t, node, tree)
+	reject := func() {
+		t.Helper()
+		resp := dispatchFixture(t, node, node.ID(), register(tree))
+		if resp.Fault == nil || resp.Fault.Code != protocol.ErrorCodeConflict || worktreeRegisteredInSnapshot(t, node, tree.ID) {
+			t.Fatalf("registration reopened a reserved checkout: %+v", resp)
+		}
+	}
+	reject()
+	if !hasPendingWorktreeMarker(t, node, tree.ID) {
+		t.Fatal("registration erased the recovery marker")
+	}
+	tree = create("removed-registration")
+	if err := node.profile.Store.Node.Write(t.Context(), func(db *sql.Conn) error {
+		_, err := db.ExecContext(t.Context(), "INSERT INTO removed_worktrees(worktree) VALUES(?1)", tree.ID.String())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reject()
+}
+
+func TestWorkspaceSessionCleanupRollbackPublishesWithoutBlockingGit(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "profile")
+	node, _, root, _, create := setupManagedWorktreeFixture(t, profile, false)
+	tree := create("rollback-projection")
+	if err := node.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	entered, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	var once sync.Once
+	run := func(ctx context.Context, dir string, args []string, _ []byte) (workspacegit.CommandResult, error) {
+		if dir == tree.Path {
+			once.Do(func() { close(entered) })
+			select {
+			case <-ctx.Done():
+			case <-resume:
+			}
+		}
+		return workspacegit.CommandResult{}, errors.New("Git inspection refused")
+	}
+	environment := process.NewEnvironment([]string{"PATH=/usr/bin:/bin"})
+	restarted, err := StartWithOptions(context.Background(), profile, Options{
+		ProjectRoot: root, Environment: &environment, MCP: fixtureMCPOptions(), Git: workspacegit.Options{Run: run},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Stop(context.Background())
+	defer release()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup did not reach Git")
+	}
+	available := make(chan struct{})
+	go func() {
+		unlock := restarted.agent.LockPublication()
+		unlock()
+		close(available)
+	}()
+	select {
+	case <-available:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Git held the publication lock")
+	}
+	snapshot := snapshotFixture(t, restarted)
+	for _, item := range snapshot.Worktrees {
+		if item.ID == tree.ID {
+			t.Fatal("snapshot exposed a reserved checkout")
+		}
+	}
+	release()
+	restarted.locks.roots(tree.Path)()
+	if !worktreeRegisteredInSnapshot(t, restarted, tree.ID) || hasPendingWorktreeMarker(t, restarted, tree.ID) {
+		t.Fatal("rollback did not restore the visible checkout")
+	}
+	var count int
+	if err := restarted.profile.Store.Node.Read(t.Context(), func(db *sql.Conn) error {
+		return db.QueryRowContext(t.Context(), `SELECT count(*) FROM events WHERE cursor>?1
+ AND json_extract(body,'$.kind')='worktree_registered' AND json_extract(body,'$.data.id')=?2
+ AND json_extract(body,'$.data.path')=?3`, snapshot.Cursor, tree.ID.String(), tree.Path).Scan(&count)
+	}); err != nil || count != 1 {
+		t.Fatalf("missing registration after the in-flight snapshot: count=%d err=%v", count, err)
 	}
 }

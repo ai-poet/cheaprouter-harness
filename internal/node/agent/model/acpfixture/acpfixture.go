@@ -25,6 +25,7 @@ import (
 //   - compact: sessions advertise a /compact command, which answers without
 //     taking a scripted reply
 //   - compact-hang: /compact answers only when it is cancelled
+//   - ignore-cancel: accept session/cancel but never answer a hung prompt
 //   - freeze-stdin-once: the first started program stops reading standard
 //     input right before its first prompt so pipe writes block
 const Variable = "SAILRY_ACP_FIXTURE"
@@ -251,7 +252,7 @@ func Serve(scenario string) {
 			}
 			answer(reply)
 		case "session/cancel":
-			if pending != nil {
+			if pending != nil && !has("ignore-cancel") {
 				send(map[string]any{"id": pending, "result": map[string]any{"stopReason": "cancelled"}})
 				pending = nil
 			}

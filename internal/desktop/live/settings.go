@@ -43,6 +43,7 @@ func (r *Runtime) readPower() {
 				err = fmt.Errorf("unexpected power settings response")
 			}
 			if err != nil {
+				r.rememberDiagnostic(err)
 				settings.Report(c, kit.Failed, settings.PowerMessages)
 				return
 			}
@@ -54,34 +55,36 @@ func (r *Runtime) readPower() {
 	})
 }
 func (r *Runtime) readTelemetry() {
-	if r == nil || r.App == nil || r.App.Settings == nil || r.controller == nil || r.isClosed() || r.localRuntime().isClosed() {
+	if r == nil || r.App == nil || r.App.Settings == nil || r.controller == nil || r.parent != nil || r.isClosed() {
 		return
 	}
 	m := &r.App.Settings.Telemetry
 	if m.Pending {
 		return
 	}
+	at := r.observeTelemetry()
+	if at.generation == 0 {
+		return
+	}
 	m.Pending = true
+	r.telemetryObserved = at
 	if !r.async(func() {
 		output, err := r.controller.Do(r.ctx, protocol.Command{Kind: "read_telemetry_settings"})
 		r.enqueue(func(c *ui.Context) {
 			m.Pending = false
+			if r.observeTelemetry().telemetryBinding != at.telemetryBinding {
+				return
+			}
 			value, ok := detail[protocol.TelemetrySettings](output.Data)
 			if err == nil && (output.Kind != "telemetry_settings" || !ok) {
 				err = fmt.Errorf("unexpected telemetry settings response")
 			}
 			if err != nil {
+				r.rememberDiagnostic(err)
 				settings.Report(c, kit.Failed, settings.TelemetryMessages)
 				return
 			}
-			draft := settings.Telemetry{Errors: value.Errors, Metrics: value.Metrics}
-			if m.Draft == m.Saved {
-				m.Draft = draft
-			}
-			m.Saved, m.Revision = draft, value.Revision
-			if !value.Errors {
-				r.clearRecentDiagnostic()
-			}
+			r.acceptTelemetry(at.telemetryBinding, value)
 		})
 	}) {
 		m.Pending = false
@@ -135,7 +138,7 @@ func (r *Runtime) savePower() {
 	})
 }
 func (r *Runtime) saveTelemetry() {
-	if r == nil || r.App == nil || r.App.Settings == nil || r.controller == nil || r.isClosed() || r.localRuntime().isClosed() {
+	if r == nil || r.App == nil || r.App.Settings == nil || r.controller == nil || r.parent != nil || r.isClosed() {
 		return
 	}
 	m := &r.App.Settings.Telemetry
@@ -143,6 +146,7 @@ func (r *Runtime) saveTelemetry() {
 		return
 	}
 	m.Pending = true
+	source := r.observeTelemetry().telemetryBinding
 	request := protocol.TelemetryUpdate{Revision: m.Revision, Errors: m.Draft.Errors, Metrics: m.Draft.Metrics}
 	if !r.trySaveSettingRetry(protocol.Command{Kind: "save_telemetry_settings", Data: request}, settings.TelemetryMessages, r.readTelemetry, r.saveTelemetry, func(output protocol.Output, ok bool) {
 		m.Pending = false
@@ -150,10 +154,7 @@ func (r *Runtime) saveTelemetry() {
 			return
 		}
 		if value, valid := detail[protocol.TelemetrySettings](output.Data); valid && output.Kind == "telemetry_settings" {
-			m.Saved, m.Revision = settings.Telemetry{Errors: value.Errors, Metrics: value.Metrics}, value.Revision
-			if !value.Errors {
-				r.clearRecentDiagnostic()
-			}
+			r.acceptTelemetry(source, value)
 		}
 	}) {
 		m.Pending = false
@@ -194,6 +195,7 @@ func (r *Runtime) trySaveSettingRetry(command protocol.Command, messages setting
 				outcome = kit.Uncertain
 			}
 		}
+		r.rememberDiagnostic(err)
 		settings.ReportRetry(c, outcome, messages, again)
 		done(output, err == nil)
 	})

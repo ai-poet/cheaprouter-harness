@@ -77,10 +77,14 @@ extension _HistoryActions on _LiveConversationPageState {
         });
       case 'retry':
         if (!['failed', 'interrupted'].contains(run['status'])) return;
+        final inheritsSessions = objects(input['references']).any(
+          (ref) => object(ref['target'])['kind'] == 'session',
+        );
         await _historyCommand('submit_turn', {
           'session': widget.sessionId,
           'expected_revision': sessionRevision,
           'message': input,
+          if (inheritsSessions) 'retry_of': turn,
         });
       case 'edit':
         await pushPage(

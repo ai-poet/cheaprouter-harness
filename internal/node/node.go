@@ -598,7 +598,7 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		return accepted, err
 	}
 	if pluginCommand(request.Command.Kind) {
-		return node.dispatchPlugins(ctx, caller, request, encoded)
+		return node.dispatchPlugins(ctx, caller, request, encoded, trace)
 	}
 	if workspaceCommand(request.Command.Kind) {
 		return node.dispatchWorkspace(ctx, caller, request, encoded)
@@ -647,7 +647,11 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		if err := node.begin(); err != nil {
 			return link.Admission{}, err
 		}
-		go func() { defer node.work.Done(); defer close(completion); completion <- node.read(ctx, caller, request) }()
+		go func() {
+			defer node.work.Done()
+			defer close(completion)
+			completion <- node.read(ctx, caller, request, trace)
+		}()
 		return accepted, nil
 	}
 	node.admitting.Lock()
@@ -788,7 +792,7 @@ func supportedCommand(kind string) bool {
 	}
 }
 
-func (node *Node) read(ctx context.Context, caller protocol.NodeID, request protocol.Request) link.Response {
+func (node *Node) read(ctx context.Context, caller protocol.NodeID, request protocol.Request, trace *commandTrace) link.Response {
 	var accessErr error
 	ctx, accessErr = node.authorizeCommand(ctx, caller, request)
 	if accessErr != nil {
@@ -943,6 +947,9 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 			return &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "command is unavailable"}
 		}
 	})
+	if request.Command.Kind == "read_queued_turn" {
+		trace.capture("command_execute", err)
+	}
 	switch history := output.Data.(type) {
 	case protocol.ConversationHistory:
 		history.Sequence = sequence
@@ -970,7 +977,10 @@ func (node *Node) run(lane *commandLane) {
 			continue
 		}
 		var prepared store.PreparedPaths
-		if prepareErr == nil {
+		registerTree := job.request.Command.Kind == "register_worktree"
+		if prepareErr == nil && registerTree {
+			prepared, prepareErr = store.PreparePaths(job.request.Command)
+		} else if prepareErr == nil {
 			prepared, prepareErr = node.prepare(ctx, job.request.Command)
 		}
 		if prepareErr == nil && job.request.Command.Kind == "remove_project" {
@@ -995,6 +1005,15 @@ func (node *Node) run(lane *commandLane) {
 		registered := func() {}
 		if projectEffect {
 			registered = node.locks.registration()
+		}
+		if registerTree && prepareErr == nil {
+			// A checkout may have disappeared or been redirected while waiting
+			// for a removal. Verify membership here, before entering the writer.
+			original := prepared.Path
+			prepared, prepareErr = node.prepare(ctx, job.request.Command)
+			if prepareErr == nil && prepared.Path != original {
+				prepareErr = &protocol.Fault{Code: protocol.ErrorCodeConflict, Message: "worktree path changed during registration"}
+			}
 		}
 		var result link.Response
 		var err error

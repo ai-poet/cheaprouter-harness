@@ -15,7 +15,7 @@ import (
 // Keep the failed step and the original stack in process. The receipt still
 // holds only the protocol fault, never a database error or a private path.
 type commandFailure struct {
-	stage, cause string
+	stage, cause, queueReason, queueOperation string
 	error
 }
 
@@ -32,6 +32,31 @@ func commandFailed(stage string, err error) error {
 func CommandFailureStage(err error) string {
 	if e, ok := errors.AsType[*commandFailure](err); ok {
 		return e.stage
+	}
+	return ""
+}
+
+// QueueConflictReason stays on the executing dispatch, never on the wire
+// fault or its receipt. A replay is not a second queue race.
+func QueueConflictReason(err error) string {
+	if e, ok := errors.AsType[*commandFailure](err); ok {
+		return e.queueReason
+	}
+	return ""
+}
+
+// Attribute wrapped plugin operations at the implementing command, not
+// from a plugin-supplied operation name or fault text.
+func queueOperation(operation string, err error) error {
+	if e, ok := errors.AsType[*commandFailure](err); ok && e.queueReason != "" {
+		e.queueOperation = operation
+	}
+	return err
+}
+
+func QueueConflictOperation(err error) string {
+	if e, ok := errors.AsType[*commandFailure](err); ok {
+		return e.queueOperation
 	}
 	return ""
 }

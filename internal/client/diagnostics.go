@@ -8,6 +8,7 @@ import (
 
 type deliveredFault struct {
 	error
+	target  protocol.NodeID
 	ref     string
 	owned   bool
 	command string
@@ -44,7 +45,7 @@ func nodeCommandFailure(request protocol.Request, err error) error {
 	if ref == "" && cmd == "" {
 		return err
 	}
-	return &deliveredFault{error: err, ref: ref, owned: owned, command: cmd}
+	return &deliveredFault{error: err, target: request.Target, ref: ref, owned: owned, command: cmd}
 }
 
 // WithCommand attaches the originating command name to a local failure before
@@ -83,6 +84,15 @@ func DeliveredReport(err error) (ref string, owned bool) {
 		}
 	}
 	return "", false
+}
+
+// DeliveredTarget identifies the Node that received the command, which can
+// differ from the Node whose resources a Desktop view is displaying.
+func DeliveredTarget(err error) protocol.NodeID {
+	if delivered, ok := errors.AsType[*deliveredFault](err); ok {
+		return delivered.target
+	}
+	return protocol.NodeID{}
 }
 
 // DeliveredCommand returns the safe command operation name that produced err

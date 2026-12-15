@@ -378,3 +378,17 @@ func TestLogPrivacyFilter(t *testing.T) {
 		}
 	})
 }
+
+func TestQueueConflictReasonPrivacy(t *testing.T) {
+	for _, test := range []struct{ operation, code, reason string }{
+		{"guide_queued_turn", "conflict", "private_plugin_token"},
+		{"edit_queued_turn", "revision_conflict", "private reason text"},
+		{"plugin_command", "conflict", "recipient_stopping"},
+		{"move_queued_turn", "internal", "queue_revision_changed"},
+	} {
+		safe := Remote(Fields{"area": "command", "phase": Failed, "operation": test.operation, "code": test.code, "reason_code": test.reason})
+		if safe["reason_code"] != nil {
+			t.Fatalf("unclassified refusal leaked reason: %v", safe)
+		}
+	}
+}
