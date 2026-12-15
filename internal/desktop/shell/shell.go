@@ -197,6 +197,12 @@ type App struct {
 	// previewOrder is the preview's session order in that file, kept likewise.
 	previewOrder string
 	more         bool // the rail's More popover
+	// railHeldSince and railHints are the modifier-held rail position hints:
+	// while Cmd is held past railHintDelay, each pinned feature and More show
+	// their digit. panelHint is the right-sidebar toggle's badge.
+	railHeldSince time.Time
+	railHints     [10]string
+	panelHint     string
 	search       search
 	activity     bool // the activity centre's popover
 	reading      *reading

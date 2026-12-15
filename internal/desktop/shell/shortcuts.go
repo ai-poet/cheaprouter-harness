@@ -90,6 +90,7 @@ func (a *App) shortcuts(c *ui.Context) {
 		// recording ends with it rather than taking the window's keys.
 		a.Settings.Keys.Cancel()
 	}
+	a.railShortcuts(c)
 	if a.Settings.Keys.Recording() {
 		for _, id := range sent {
 			if s, ok := shortcutOf(id); ok {
