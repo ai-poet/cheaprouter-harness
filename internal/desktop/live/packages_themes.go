@@ -2,14 +2,15 @@ package live
 
 import (
 	"errors"
+	"path/filepath"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (r *Runtime) readInstalledThemes() {
@@ -252,4 +253,50 @@ func (r *Runtime) themeReport(c *ui.Context, err error, succeeded, failed, unkno
 		err = fileActionFault(protocol.ErrorCodeOutcomeUnknown, "theme publication could not be confirmed")
 	}
 	r.reportKeys(c, err, failed, failed, unknown)
+}
+
+func (r *Runtime) pickCustomBackground() {
+	if r.attachments == nil || r.attachments.native.PickFiles == nil || r.packages == nil || r.packages.profile == nil {
+		return
+	}
+	profileDir := filepath.Dir(r.packages.profile.Root)
+	r.attachments.native.PickFiles(func(paths []string) {
+		if len(paths) == 0 {
+			return
+		}
+		selected := paths[0]
+		r.packages.bgGen++
+		gen := r.packages.bgGen
+		r.async(func() {
+			name, err := theme.ImportCustomBackground(r.ctx, profileDir, selected)
+			r.enqueue(func(c *ui.Context) {
+				if r.packages.bgGen != gen {
+					return
+				}
+				if err != nil {
+					kit.Toast(c, kit.Failed, i18n.T(c, "appearance_background_invalid"))
+					return
+				}
+				bg := r.App.CustomBackground
+				if bg.File == "" && bg.Opacity == 0 && !bg.AutoDim && bg.Dim == 0 {
+					bg = theme.DefaultCustomBackground
+				}
+				bg.File = name
+				r.App.CustomBackground = bg.Normalized()
+				kit.Toast(c, kit.Done, i18n.T(c, "appearance_background_saved"))
+			})
+		})
+	})
+}
+
+func (r *Runtime) clearCustomBackground() {
+	if r.packages == nil || r.packages.profile == nil {
+		return
+	}
+	r.packages.bgGen++
+	r.App.CustomBackground.File = ""
+	profileDir := filepath.Dir(r.packages.profile.Root)
+	r.async(func() {
+		theme.ClearCustomBackground(profileDir)
+	})
 }

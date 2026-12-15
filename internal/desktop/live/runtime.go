@@ -22,6 +22,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -129,6 +130,7 @@ type Runtime struct {
 	draftsShown               map[string]bool // those a pane showed this frame
 	lastPreferences           string
 	lastMaterials             [3]float32
+	lastCustomBackground      theme.CustomBackground
 	lastFeatures              string
 	lastKeys                  string
 	welcomeApplied            bool

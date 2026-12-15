@@ -5,7 +5,6 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preferences"
@@ -15,6 +14,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/updater"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
+	"github.com/egoist/mygo/ui"
 )
 
 var updateChannels = []string{"stable", "experience"}
@@ -59,6 +59,12 @@ func (r *Runtime) applyPreferences() {
 	if a.Theme == "builtin" {
 		a.Theme = ""
 	}
+	a.ColorScheme = ""
+	if d.ColorScheme != nil && theme.ValidColorScheme(*d.ColorScheme) {
+		a.ColorScheme = *d.ColorScheme
+	}
+	a.CustomBackground = d.Background()
+	r.lastCustomBackground = a.CustomBackground
 	switch d.Appearance.Mode {
 	case "light":
 		a.Mode = theme.Light
@@ -171,6 +177,23 @@ func (r *Runtime) capturePreferences() (uint64, []byte, error, bool) {
 		packageID = "builtin"
 	}
 	d.Appearance = preferences.Selection{Package: packageID, Mode: []string{"system", "light", "dark"}[min(max(int(a.Mode), 0), 2)]}
+	setChoice(&d.ColorScheme, a.ColorScheme, "")
+	if bg := a.CustomBackground.Normalized(); bg != r.lastCustomBackground {
+		if bg.File == "" && bg == theme.DefaultCustomBackground {
+			d.CustomBackground = nil
+		} else {
+			autoDim := bg.AutoDim
+			dim := bg.Dim * 100
+			opacity := bg.Opacity * 100
+			d.CustomBackground = &preferences.CustomBackground{
+				File:    bg.File,
+				AutoDim: &autoDim,
+				Dim:     &dim,
+				Opacity: &opacity,
+			}
+		}
+		r.lastCustomBackground = bg
+	}
 	setChoice(&d.ThemeEffects, a.Effects, true)
 	setChoice(&d.WelcomeSeen, a.Welcome.Seen, true)
 	now := [3]float32{a.Surfaces.Main, a.Surfaces.Sidebar, a.Surfaces.Blur}

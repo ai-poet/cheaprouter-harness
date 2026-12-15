@@ -52,12 +52,14 @@ type SkillSelection struct {
 }
 
 type AppearanceActions struct {
-	Installed    func(string) bool
-	CheckUpdates func()
-	Import       func()
-	Export       func(*theme.Package)
-	Uninstall    func(*theme.Package, func(bool))
-	Preview      *ThemeImport
+	Installed        func(string) bool
+	CheckUpdates     func()
+	Import           func()
+	Export           func(*theme.Package)
+	Uninstall        func(*theme.Package, func(bool))
+	ChooseBackground func()
+	ClearBackground  func()
+	Preview          *ThemeImport
 }
 
 type ThemeImport struct {
