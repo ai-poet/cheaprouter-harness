@@ -273,11 +273,8 @@ func replaceConversationTurn(ctx context.Context, db *sql.Conn, node, caller pro
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
-	// Only now has the replacement inherited its trusted targets. Keep
-	// records still shared by a fork or rewind backup.
-	if _, err = db.ExecContext(ctx, `DELETE FROM agent_state WHERE owner='node' AND key IN
-		(SELECT ?1 || id FROM turns t WHERE session=?2 AND NOT EXISTS
-		(SELECT 1 FROM conversation_turns WHERE turn=t.id))`, historyInputPrefix, input.Session.String()); err != nil {
+	// Only now has the replacement inherited its trusted targets.
+	if err = pruneHistoryInputs(ctx, db); err != nil {
 		return protocol.Output{}, nil, err
 	}
 	if err = bindAgentAttachments(ctx, db, turn.ID, current.Worktree, input.Message.Attachments); err != nil {

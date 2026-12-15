@@ -816,6 +816,44 @@ func TestWorkspaceSessionCleanupPinsCheckout(t *testing.T) {
 			requireKept(tree, scenario != "manual")
 		})
 	}
+	t.Run("legacy registration", func(t *testing.T) {
+		tree := create("legacy-registered")
+		git("move", tree.Path, tree.Path+".saved")
+		git("add", "-b", "legacy-replacement", tree.Path, commit)
+		if err := node.profile.Store.Node.Write(t.Context(), func(db *sql.Conn) error {
+			_, err := db.ExecContext(t.Context(), "DELETE FROM agent_state WHERE owner='node' AND key=?1", "sailry.worktree.checkout."+tree.ID.String())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if removed := node.sweepUnusedManagedWorktrees(t.Context()); removed != 0 {
+			t.Fatalf("sweep removed %d unverified checkouts", removed)
+		}
+		requireKept(tree, false)
+		resp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{
+			Kind: "remove_worktree", Data: protocol.CommandRemoveWorktreePayload{
+				Worktree: tree.ID, ExpectedHead: commit, ExpectedBranch: "legacy-replacement",
+			},
+		}))
+		if resp.Fault == nil || resp.Fault.Code != protocol.ErrorCodeConflict || !strings.Contains(resp.Fault.Message, "identity") {
+			t.Fatalf("expected missing identity conflict, got %+v", resp)
+		}
+		requireKept(tree, false)
+	})
+	t.Run("reservation without registration identity", func(t *testing.T) {
+		tree := create("legacy-reserved")
+		markCheckoutPending(t, node, tree)
+		if err := node.profile.Store.Node.Write(t.Context(), func(db *sql.Conn) error {
+			_, err := db.ExecContext(t.Context(), "DELETE FROM agent_state WHERE owner='node' AND key=?1", "sailry.worktree.checkout."+tree.ID.String())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if node.recoverPendingManagedWorktree(t.Context(), tree) {
+			t.Fatal("a reservation alone authorized removal")
+		}
+		requireKept(tree, true)
+	})
 	t.Run("legacy pending", func(t *testing.T) {
 		tree := create("legacy")
 		markCheckoutPending(t, node, tree)
@@ -830,6 +868,90 @@ func TestWorkspaceSessionCleanupPinsCheckout(t *testing.T) {
 		}
 		requireKept(tree, true)
 	})
+}
+
+func TestLinkedProjectManagedCheckout(t *testing.T) {
+	node, _, root, commit, _ := setupManagedWorktreeFixture(t, filepath.Join(t.TempDir(), "profile"), true)
+	defer node.Stop(context.Background())
+	linked, err := node.git.CreateWorktree(t.Context(), root, filepath.Join(root, "linked"), "linked", commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := commandFixture(t, node, protocol.Command{Kind: "register_project", Data: protocol.CommandRegisterProjectPayload{
+		Name: "Linked", Path: linked,
+	}}).Data.(protocol.Project)
+	var source protocol.WorktreeID
+	for _, tree := range snapshotFixture(t, node).Worktrees {
+		if tree.Path == linked && tree.Main {
+			source = tree.ID
+		}
+	}
+	create := func(branch string) protocol.Worktree {
+		t.Helper()
+		return commandFixture(t, node, protocol.Command{Kind: "create_managed_worktree", Data: protocol.CommandCreateManagedWorktreePayload{
+			Project: project.ID, Source: source, Branch: branch, Base: &commit,
+		}}).Data.(protocol.Worktree)
+	}
+	tree := create("manual-child")
+	remove := protocol.Command{Kind: "remove_worktree", Data: protocol.CommandRemoveWorktreePayload{
+		Worktree: tree.ID, ExpectedHead: commit, ExpectedBranch: "manual-child",
+	}}
+	// Repoint the project to another repository without changing the child.
+	marker := filepath.Join(linked, ".git")
+	original, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreign, _ := createGitWorktreeFixture(t, "")
+	if err := os.WriteFile(marker, []byte("gitdir: "+filepath.Join(foreign, ".git")+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), remove))
+	if resp.Fault == nil || resp.Fault.Code != protocol.ErrorCodeConflict || node.removeUnusedWorktree(tree) {
+		t.Fatalf("foreign project did not block removal: %+v", resp)
+	}
+	if err := os.WriteFile(marker, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	commandFixture(t, node, remove)
+	auto := create("auto-child")
+	if !node.removeUnusedWorktree(auto) {
+		t.Fatal("automatic removal failed for a linked project")
+	}
+	for _, child := range []protocol.Worktree{tree, auto} {
+		if _, err := os.Lstat(child.Path); !os.IsNotExist(err) || countWorktreeRemovedEvents(t, node, child.ID) != 1 {
+			t.Fatalf("child %s was not removed exactly once: %v", child.ID, err)
+		}
+	}
+}
+
+func TestProjectPathPinnedUntilCheckoutRemoval(t *testing.T) {
+	node, project, root, commit, create := setupManagedWorktreeFixture(t, filepath.Join(t.TempDir(), "profile"), false)
+	defer node.Stop(context.Background())
+	next, err := node.git.CreateWorktree(t.Context(), root, filepath.Join(root, "next"), "next", commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	move := protocol.Command{Kind: "update_project", Data: protocol.CommandUpdateProjectPayload{
+		Expected: project, Name: project.Name, Appearance: project.Appearance, Path: next,
+	}}
+	requirePinned := func() {
+		t.Helper()
+		resp := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), move))
+		if resp.Fault == nil || resp.Fault.Code != protocol.ErrorCodeConflict {
+			t.Fatalf("project relocation was not refused: %+v", resp)
+		}
+	}
+	tree := create("pinned")
+	requirePinned()
+	markCheckoutPending(t, node, tree)
+	requirePinned()
+	if !node.recoverPendingManagedWorktree(t.Context(), tree) {
+		t.Fatal("refused move broke checkout recovery")
+	}
+	if got := commandFixture(t, node, move).Data.(protocol.Project); got.Path != next {
+		t.Fatalf("project path after removal = %s", got.Path)
+	}
 }
 
 func TestWorkspaceSessionCleanupRegistrationWhileRemoving(t *testing.T) {

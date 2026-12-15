@@ -702,6 +702,20 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 	root.packages = newPackageState()
 	root.packages.terminals = map[string]*liveTerminal{}
 	worktree := protocol.WorktreeID{1}
+	shareFailure := func() {
+		root.connections = &connectionState{shareGeneration: 2}
+		change, err := root.prepareConnectionShare(t.Context(), protocol.NetworkSelection{Kind: "iroh"}, nil)
+		if err == nil {
+			t.Fatal("expected network settings failure")
+		}
+		root.enqueue(func(c *ui.Context) {
+			root.reportShareFailure(c, 1, change, err)
+			if app.Settings.RecentDiagnostic != nil {
+				t.Error("superseded share selected an incident")
+			}
+			root.reportShareFailure(c, 2, change, err)
+		})
+	}
 	for _, tc := range []struct {
 		kind    string
 		handler *telemetryTestHandler
@@ -719,6 +733,8 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 		{"read_power_settings", localHandler, root.readPower},
 		{"read_telemetry_settings", localHandler, root.readTelemetry},
 		{"read_terminal_settings", localHandler, root.readTerminalSettings},
+		{"read_network_settings", localHandler, shareFailure},
+		{"save_network_settings", localHandler, shareFailure},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			root.clearRecentDiagnostic()
@@ -732,10 +748,17 @@ func TestDeliveredFailureDisplayPathsSelectIncidentDiagnostics(t *testing.T) {
 				if req.Command.Kind == "send_diagnostics" {
 					return protocol.Output{Kind: "diagnostics_sent"}, nil
 				}
+				if tc.kind == "save_network_settings" && req.Command.Kind == "read_network_settings" {
+					return protocol.Output{Kind: "network_settings", Data: protocol.NetworkSettings{Revision: 1}}, nil
+				}
 				if req.Command.Kind != tc.kind {
 					t.Errorf("unexpected command %s", req.Command.Kind)
 				}
-				return protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeInternal, Message: "storage failure", ReportRef: createRef, ReportOwned: true, ReportIncident: true}
+				code := protocol.ErrorCodeInternal
+				if tc.kind == "read_network_settings" {
+					code = protocol.ErrorCodeUnavailable
+				}
+				return protocol.Output{}, &protocol.Fault{Code: code, Message: "storage failure", ReportRef: createRef, ReportOwned: true, ReportIncident: true}
 			}
 			tc.run()
 			pump()
@@ -832,6 +855,16 @@ func TestTelemetryConsentAcrossWindows(t *testing.T) {
 	if !ma.Saved.Errors || ma.Saved.InstallationID == [16]byte{} || ma.Saved != mb.Saved {
 		t.Fatal("missing shared initial consent")
 	}
+	waitRevision := func(revision uint64) {
+		t.Helper()
+		for controller.TelemetrySettingsRevision() < revision {
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				t.Fatal("consent event did not arrive")
+			}
+		}
+	}
 	for _, reset := range []bool{true, false} {
 		remote.command(protocol.Command{Kind: "read_power_settings"}, "session_changed", nil)
 		pump()
@@ -861,13 +894,7 @@ func TestTelemetryConsentAcrossWindows(t *testing.T) {
 		if (mb.Saved.InstallationID != old) != reset || mb.Revision <= ma.Revision {
 			t.Fatal("wrong identity or consent generation")
 		}
-		for controller.TelemetrySettingsRevision() < mb.Revision {
-			select {
-			case <-changed:
-			case <-ctx.Done():
-				t.Fatal("consent event did not arrive")
-			}
-		}
+		waitRevision(mb.Revision)
 		checkStale := func() {
 			t.Helper()
 			if at, action := show(); !at.IsZero() || action != nil {
@@ -886,6 +913,52 @@ func TestTelemetryConsentAcrossWindows(t *testing.T) {
 			t.Fatal("window did not adopt new consent")
 		}
 		checkStale()
+	}
+
+	// A's Metrics-only edit conflicts with B's revocation. The automatic
+	// refresh must keep that edit without treating Errors as edited too.
+	metrics := !ma.Saved.Metrics
+	ma.Draft.Metrics = metrics
+	mb.Draft.Errors = false
+	b.saveTelemetry()
+	pump()
+	if mb.Saved.Errors || mb.Revision <= ma.Revision {
+		t.Fatal("window B did not revoke consent")
+	}
+	a.saveTelemetry()
+	pump()
+	if ma.Pending || ma.Revision >= mb.Revision || ma.Draft.Metrics != metrics {
+		t.Fatal("conflicting save did not retain window A's draft")
+	}
+	waitRevision(mb.Revision)
+	a.followTelemetry()
+	pump()
+	if ma.Revision != mb.Revision || ma.Saved != mb.Saved || ma.Draft.Errors || ma.Draft.Metrics != metrics {
+		t.Fatalf("refresh mixed consent with a Metrics edit: %+v", ma)
+	}
+	a.saveTelemetry()
+	pump()
+	b.readTelemetry()
+	pump()
+	if ma.Revision != mb.Revision || ma.Saved != mb.Saved || mb.Saved.Errors || mb.Saved.Metrics != metrics {
+		t.Fatalf("retry lost Metrics or restored revoked consent: %+v", mb)
+	}
+
+	// A explicitly enables Errors. The save completes, but a later
+	// revocation reaches the stream before A processes its success reply.
+	ma.Draft.Errors = true
+	a.saveTelemetry()
+	a.workers.Wait()
+	revoke := protocol.TelemetryUpdate{Revision: ma.Revision + 1, Errors: false, Metrics: metrics}
+	if _, err := controller.Do(ctx, protocol.Command{Kind: "save_telemetry_settings", Data: revoke}); err != nil {
+		t.Fatal(err)
+	}
+	waitRevision(revoke.Revision + 1)
+	pump()
+	a.followTelemetry()
+	pump()
+	if ma.Revision != revoke.Revision+1 || ma.Saved.Errors || ma.Draft != ma.Saved {
+		t.Fatalf("completed edit survived a newer revocation: %+v", ma)
 	}
 }
 

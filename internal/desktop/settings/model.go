@@ -84,6 +84,19 @@ type Telemetry struct {
 	InstallationID  uuid.UUID
 }
 
+// Rebase keeps only switches edited against the previous saved value.
+// A switch matching the new value is clean on the next refresh. Installation
+// identity is never editable.
+func (draft *Telemetry) Rebase(previous, saved Telemetry) {
+	if draft.Errors == previous.Errors {
+		draft.Errors = saved.Errors
+	}
+	if draft.Metrics == previous.Metrics {
+		draft.Metrics = saved.Metrics
+	}
+	draft.InstallationID = saved.InstallationID
+}
+
 // TerminalHost is a host's terminal settings: its environment and the shell,
 // an index of Shells.
 type TerminalHost struct {

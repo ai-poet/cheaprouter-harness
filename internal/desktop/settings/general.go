@@ -60,22 +60,20 @@ func general(c *ui.Context, m *Model) {
 func telemetry(c *ui.Context, m *Model) {
 	p := theme.Of(c)
 	t := &m.Telemetry
+	edit := func(key, title, description string, field *bool) {
+		if !settingSwitch(c, key, i18n.T(c, title), i18n.T(c, description), field, t.Pending) {
+			return
+		}
+		if m.SaveTelemetry != nil {
+			m.SaveTelemetry()
+		} else {
+			report(c, t.Commit(), telemetryMessages)
+		}
+	}
 	kit.Group(c, "telemetry", i18n.T(c, "telemetry_title"), "", nil, func() {
 		kit.Card(c, func() {
-			if settingSwitch(c, "errors", i18n.T(c, "telemetry_errors"), i18n.T(c, "telemetry_errors_description"), &t.Draft.Errors, t.Pending) {
-				if m.SaveTelemetry != nil {
-					m.SaveTelemetry()
-				} else {
-					report(c, t.Commit(), telemetryMessages)
-				}
-			}
-			if settingSwitch(c, "metrics", i18n.T(c, "telemetry_metrics"), i18n.T(c, "telemetry_metrics_description"), &t.Draft.Metrics, t.Pending) {
-				if m.SaveTelemetry != nil {
-					m.SaveTelemetry()
-				} else {
-					report(c, t.Commit(), telemetryMessages)
-				}
-			}
+			edit("errors", "telemetry_errors", "telemetry_errors_description", &t.Draft.Errors)
+			edit("metrics", "telemetry_metrics", "telemetry_metrics_description", &t.Draft.Metrics)
 			kit.Row(c, "identity", i18n.T(c, "telemetry_identity"), "", func() {
 				kit.SecondaryBusy(c.Key("reset"), i18n.T(c, "telemetry_reset_action"), m.Busy[BusyTelemetry]).Height(28).PaddingX(10).Disabled(m.Live && (m.ResetTelemetry == nil || t.Pending)).OnClick(func() {
 					if m.ResetTelemetry != nil {

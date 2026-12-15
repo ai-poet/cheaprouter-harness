@@ -260,11 +260,10 @@ func (node *Node) cleanupManagedWorktree(ctx context.Context, tree protocol.Work
 		if before == nil {
 			return false
 		}
-		capture.Checkout = before
 		unlock := node.agent.LockPublication()
 		err = node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
 			var err error
-			reserved, err = store.BeginManagedWorktreeRemoval(ctx, db, tree, *before)
+			reserved, err = store.BeginManagedWorktreeRemoval(ctx, db, tree, *capture.Checkout)
 			return err
 		})
 		unlock()
@@ -303,10 +302,15 @@ func (node *Node) removeUnusedCheckout(ctx context.Context, checkout store.Check
 
 func (node *Node) removeVerifiedCheckout(ctx context.Context, checkout store.CheckoutIdentity, head, branch string) error {
 	return node.git.RemoveWorktreeChecked(ctx, checkout.Path, head, branch, func(main string) error {
+		// The project itself can be linked. Git runs removal from its main
+		// checkout, which must share the project's recorded repository.
 		if main != checkout.Project {
-			return checkoutChanged()
+			common, err := gitCommon(main)
+			if err != nil || common != checkout.Common {
+				return checkoutChanged()
+			}
 		}
-		current, err := node.inspectCheckout(ctx, main, checkout.Path, &checkout)
+		current, err := node.inspectCheckout(ctx, checkout.Project, checkout.Path, &checkout)
 		if err != nil {
 			return err
 		}

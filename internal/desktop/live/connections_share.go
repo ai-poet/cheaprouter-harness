@@ -81,24 +81,7 @@ func (r *Runtime) startConnectionShare(delay time.Duration) {
 		}
 		if err != nil {
 			r.enqueue(func(c *ui.Context) {
-				if state.shareGeneration != generation {
-					return
-				}
-				state.shareCancel = nil
-				r.App.Settings.Share = settings.ShareState{Kind: "failed"}
-				state.shareChange = nil
-				if faultCode(err) == protocol.ErrorCodeOutcomeUnknown {
-					state.shareChange = change
-				}
-				key := "pairing_relay_failed"
-				if faultCode(err) == protocol.ErrorCodeInvalidRequest {
-					key = "pairing_relay_invalid"
-				}
-				if faultCode(err) == protocol.ErrorCodeUnavailable {
-					kit.Toast(c, kit.Uncertain, i18n.T(c, "host_network_unknown"))
-					return
-				}
-				r.reportConnection(c, err, key)
+				r.reportShareFailure(c, generation, change, err)
 			})
 			return
 		}
@@ -162,6 +145,28 @@ func (r *Runtime) startConnectionShare(delay time.Duration) {
 			})
 		}
 	})
+}
+
+func (r *Runtime) reportShareFailure(c *ui.Context, generation uint64, change *connectionNetworkChange, err error) {
+	state := r.connections
+	if state == nil || state.shareGeneration != generation {
+		return
+	}
+	state.shareCancel = nil
+	r.App.Settings.Share = settings.ShareState{Kind: "failed"}
+	state.shareChange = nil
+	key := "pairing_relay_failed"
+	switch faultCode(err) {
+	case protocol.ErrorCodeOutcomeUnknown:
+		state.shareChange = change
+	case protocol.ErrorCodeInvalidRequest:
+		key = "pairing_relay_invalid"
+	case protocol.ErrorCodeUnavailable:
+		r.rememberDiagnostic(err)
+		kit.Toast(c, kit.Uncertain, i18n.T(c, "host_network_unknown"))
+		return
+	}
+	r.reportConnection(c, err, key)
 }
 
 func (r *Runtime) prepareConnectionShare(ctx context.Context, selected protocol.NetworkSelection, previous *connectionNetworkChange) (*connectionNetworkChange, error) {

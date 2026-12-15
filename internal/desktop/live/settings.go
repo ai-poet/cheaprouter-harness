@@ -154,6 +154,9 @@ func (r *Runtime) saveTelemetry() {
 			return
 		}
 		if value, valid := detail[protocol.TelemetrySettings](output.Data); valid && output.Kind == "telemetry_settings" {
+			// Both switches were locked and submitted. Even if a newer
+			// event superseded this reply, neither edit is still pending.
+			m.Draft = m.Saved
 			r.acceptTelemetry(source, value)
 		}
 	}) {

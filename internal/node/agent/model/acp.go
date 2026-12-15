@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -134,9 +136,10 @@ type acpThought struct {
 // each through its own agent session (acpSlot), as far as the package's
 // declared concurrency allows.
 type acpAgent struct {
-	conn    *acp.Connection
-	process *program.Process
-	images  bool
+	conn        *acp.Connection
+	process     *program.Process
+	writeFailed atomic.Bool
+	images      bool
 	// resume, load and close are the session methods the agent offers.
 	resume, load, close bool
 	// metaSystem: the agent takes the system text in `session/new`.
@@ -526,7 +529,7 @@ func (model *acpModel) start(ctx context.Context, spec program.Spec, identity st
 		return nil, nil, &Failure{Kind: Unavailable, Message: fmt.Sprintf("%s could not be started", spec.Command)}
 	}
 	agent := &acpAgent{process: process, identity: identity, slots: map[protocol.SessionID]*acpSlot{}, sinks: map[string]func(bool, string){}}
-	agent.conn = acp.NewConnection(agent.handle, acpInput{agent}, process.Stdout)
+	agent.conn = acp.NewConnection(agent.handle, &acpInput{agent: agent, timeout: acpSettle}, process.Stdout)
 	initialized, err := acpCall[acpInitialized](ctx, agent, acp.AgentMethodInitialize, map[string]any{
 		"protocolVersion": 1,
 		"clientInfo":      map[string]any{"name": "sailry", "title": "Sailry", "version": model.capture.Version},
@@ -569,6 +572,11 @@ func (model *acpModel) failure(ctx context.Context, agent *acpAgent, err error) 
 	var failed *acp.RequestError
 	if !errors.As(err, &failed) {
 		return &Failure{Kind: Unavailable, Message: command + " did not answer"}
+	}
+	// The SDK wraps write errors as internal errors before its reader
+	// necessarily observes the disconnect. Other RPC codes are still replies.
+	if failed.Code == -32603 && agent.writeFailed.Load() {
+		return &Failure{Kind: Network, Message: command + " connection write failed"}
 	}
 	detail := failed.Message
 	if data, _ := json.Marshal(failed.Data); len(data) > 0 && string(data) != "null" {
@@ -839,16 +847,52 @@ func (model *acpModel) discard(ctx context.Context, agent *acpAgent, session str
 // The SDK serializes writes, not request preparation. It passes one complete
 // JSON-RPC frame to Write, so this is where a cancellation can safely overtake
 // the reply wait, but never the prompt itself.
-type acpInput struct{ agent *acpAgent }
+type acpInput struct {
+	agent   *acpAgent
+	timeout time.Duration
+}
 
-func (input acpInput) Write(frame []byte) (int, error) {
-	agent := input.agent
-	n, err := agent.process.Stdin.Write(frame)
-	if err != nil {
-		return n, err
+// The SDK also writes replies and asynchronous $/cancel_request frames, with
+// no caller left to interrupt a blocked write. Bound every frame on this pipe.
+func (input *acpInput) writeFrame(frame []byte) (int, error) {
+	stdin := input.agent.process.Stdin
+	if pipe, ok := stdin.(*os.File); ok && pipe.SetWriteDeadline(time.Now().Add(input.timeout)) == nil {
+		return pipe.Write(frame)
 	}
-	if n != len(frame) {
-		return n, io.ErrShortWrite
+	// Some pipes do not support deadlines. Use a private copy because the
+	// write may still be unwinding after the SDK gets its timeout.
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func(data []byte) {
+		n, err := stdin.Write(data)
+		done <- result{n, err}
+	}(slices.Clone(frame))
+	select {
+	case written := <-done:
+		return written.n, written.err
+	case <-time.After(input.timeout):
+		return 0, os.ErrDeadlineExceeded
+	}
+}
+
+func (input *acpInput) Write(frame []byte) (int, error) {
+	agent := input.agent
+	if agent.writeFailed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	n, err := input.writeFrame(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		// Reject queued writes immediately. Closing stdout fails all pending
+		// requests; do not hold the SDK lock while waiting for the child.
+		agent.writeFailed.Store(true)
+		go agent.process.Kill()
+		return n, err
 	}
 	var message struct {
 		Method string `json:"method"`

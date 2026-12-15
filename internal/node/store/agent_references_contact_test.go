@@ -750,3 +750,113 @@ func TestAgentHistoryContactBoundaryInputProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTrustedHistoryInputsFollowLiveForks(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		replaceSource, replaceFork bool
+	}{
+		{"replace source then remove fork", true, false},
+		{"remove source then remove fork", false, false},
+		{"remove source then replace in fork", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			storage, node, target, first, now := agentHistoryFixture(t, protocol.WorkModeCode)
+			ctx := t.Context()
+			if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+				local, err := CallerUser(ctx, db, node, node)
+				if err != nil {
+					return err
+				}
+				ctx := WithUser(ctx, local)
+				if err = queueFixtureInput(ctx, db, target.ID, first, now); err != nil {
+					return err
+				}
+				if _, _, err = FinishTurn(ctx, db, first, protocol.ConversationStatusCompleted, nil, now); err != nil {
+					return err
+				}
+				out, _, err := createSession(ctx, db, node, storage.Profile, protocol.CommandCreateSessionPayload{Config: &target.Config})
+				if err != nil {
+					return err
+				}
+				source := out.Data.(protocol.Session)
+				message := protocol.ConversationInput{Text: "Fixture input", References: []protocol.ConversationReference{{
+					Label: "Target", Target: protocol.ConversationReferenceTarget{Kind: "session", Data: target.ID},
+				}}}
+				out, err = queueFixtureCommand(ctx, db, storage, node, "submit_turn", &protocol.CommandSubmitTurnPayload{
+					Session: source.ID, ExpectedRevision: source.Revision, Message: message,
+				}, now)
+				if err != nil {
+					return err
+				}
+				turn := out.Data.(protocol.QueuedTurn).ID
+				if inv, _, err := ClaimNext(ctx, db, now); err != nil || inv == nil || inv.Run.Turn != turn {
+					return fmt.Errorf("trusted turn was not claimed: %v", err)
+				}
+				if err = queueFixtureInput(ctx, db, source.ID, turn, now); err != nil {
+					return err
+				}
+				if _, _, err = FinishTurn(ctx, db, turn, protocol.ConversationStatusCompleted, nil, now); err != nil {
+					return err
+				}
+				fork, _, err := forkConversation(ctx, db, protocol.CommandForkConversationPayload{
+					Session: source.ID, Through: turn, ExpectedRevision: source.Revision,
+				})
+				if err != nil {
+					return err
+				}
+				var replacement protocol.TurnID
+				change := func(session protocol.Session, replace bool) error {
+					if !replace {
+						_, _, err := removeSession(ctx, db, session.ID, session.Revision)
+						return err
+					}
+					revision, err := historyRevision(ctx, db, session.ID)
+					if err != nil {
+						return err
+					}
+					message.Text = "Edited input"
+					out, err := queueFixtureCommand(ctx, db, storage, node, "replace_turn", &protocol.CommandReplaceTurnPayload{
+						Session: session.ID, Turn: turn, ExpectedHead: turn, ExpectedHistoryRevision: revision,
+						ExpectedRevision: session.Revision, Message: message,
+					}, now)
+					if err != nil {
+						return err
+					}
+					replacement = out.Data.(protocol.OutputTurnReplacedPayload).Turn.ID
+					return nil
+				}
+				check := func(id protocol.TurnID) error {
+					targets, err := trustedHistoryTargets(ctx, db, id)
+					if err != nil || len(targets) != 1 || targets[0] != target.ID {
+						return fmt.Errorf("lost trusted targets for %s: %v %v", id, targets, err)
+					}
+					return nil
+				}
+				if err = change(source, tc.replaceSource); err != nil {
+					return err
+				}
+				if err = check(turn); err != nil {
+					return err
+				}
+				if err = change(fork, tc.replaceFork); err != nil {
+					return err
+				}
+				var present bool
+				if err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?1)", historyInputKey(turn)).Scan(&present); err != nil {
+					return err
+				}
+				if present {
+					return errors.New("unreachable turn retained a trusted input marker")
+				}
+				if replacement != (protocol.TurnID{}) {
+					return check(replacement)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

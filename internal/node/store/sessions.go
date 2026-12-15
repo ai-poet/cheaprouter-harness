@@ -682,10 +682,6 @@ func removeSessionTrees(ctx context.Context, db *sql.Conn, ids []protocol.Sessio
 		if _, err := db.ExecContext(ctx, "UPDATE sessions SET state='removed' WHERE id=?1", id.String()); err != nil {
 			return protocol.Output{}, nil, err
 		}
-		if _, err := db.ExecContext(ctx, `DELETE FROM agent_state WHERE owner='node' AND key IN
-			(SELECT ?1 || id FROM turns WHERE session=?2)`, historyInputPrefix, id.String()); err != nil {
-			return protocol.Output{}, nil, err
-		}
 		clearRefusedDelivery(id)
 	}
 	if err := removePrivateProviders(ctx, db, private); err != nil {

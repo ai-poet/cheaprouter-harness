@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -98,9 +99,8 @@ func PrepareWorkspaceWorktreeRemoval(ctx context.Context, db *sql.Conn, id proto
 	var body []byte
 	err = db.QueryRowContext(ctx, "SELECT body FROM agent_state WHERE owner='node' AND key=?1", checkoutKey(id)).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		// Older registrations predate checkout identities. The caller still
-		// captures the checkout before inspection and rechecks before removal.
-		return value, nil
+		// Today's occupant cannot establish which checkout was registered.
+		return value, fault(protocol.ErrorCodeConflict, "cannot remove worktree without a registered checkout identity")
 	}
 	if err != nil {
 		return value, err
@@ -112,9 +112,11 @@ func PrepareWorkspaceWorktreeRemoval(ctx context.Context, db *sql.Conn, id proto
 // PreparePendingWorktreeRemoval validates a previously marked managed worktree
 // removal during startup or sweep recovery.
 func PreparePendingWorktreeRemoval(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) (WorkspaceGitCapture, bool, error) {
-	var body []byte
+	var body, registered []byte
 	var inRemoved bool
-	err := db.QueryRowContext(ctx, "SELECT body, EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=?2) FROM agent_state WHERE owner='node' AND key=?1", pendingRemovedWorktreeKey(id), id.String()).Scan(&body, &inRemoved)
+	err := db.QueryRowContext(ctx, `SELECT body, EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=?2),
+		(SELECT body FROM agent_state WHERE owner='node' AND key=?3)
+		FROM agent_state WHERE owner='node' AND key=?1`, pendingRemovedWorktreeKey(id), id.String(), checkoutKey(id)).Scan(&body, &inRemoved, &registered)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WorkspaceGitCapture{}, false, nil
 	}
@@ -153,8 +155,11 @@ func PreparePendingWorktreeRemoval(ctx context.Context, db *sql.Conn, id protoco
 	if !unused {
 		return result, true, fault(protocol.ErrorCodeBusy, "worktree has active or retained references")
 	}
-	// Unlike a legacy registration, a legacy pending marker cannot establish
-	// which checkout was selected before the previous process stopped.
+	// An older sweep could have reserved the current occupant without a
+	// registration identity. Such a reservation is not proof of ownership.
+	if !bytes.Equal(body, registered) {
+		return result, true, fault(protocol.ErrorCodeConflict, "worktree reservation does not match the registered checkout identity")
+	}
 	err = result.decodeCheckout(body)
 	return result, true, err
 }

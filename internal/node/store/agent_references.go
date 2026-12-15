@@ -229,6 +229,17 @@ func forgetHistoryInput(ctx context.Context, db *sql.Conn, turn protocol.TurnID)
 	return err
 }
 
+// Forks and rewind backups share the original turn. Removed sessions retain
+// their history rows, but only a live history can still inherit trusted targets.
+func pruneHistoryInputs(ctx context.Context, db *sql.Conn) error {
+	_, err := db.ExecContext(ctx, `DELETE FROM agent_state
+		WHERE owner='node' AND substr(key,1,length(?1))=?1 AND key NOT IN (
+			SELECT ?1 || h.turn FROM conversation_turns h JOIN sessions s ON s.id=h.session
+			WHERE s.state!='removed'
+		)`, historyInputPrefix)
+	return err
+}
+
 // Read the previous input before an edit overwrites either the pending
 // request or the captured message. A text-only edit is not consent to
 // references supplied by a plugin, even when the labels have changed.

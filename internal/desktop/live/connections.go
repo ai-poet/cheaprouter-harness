@@ -452,6 +452,9 @@ func connectionFault(code protocol.ErrorCode, message string) error {
 }
 
 func (r *Runtime) reportConnection(c *ui.Context, err error, fallback string) {
+	if r != nil {
+		r.rememberDiagnostic(err)
+	}
 	outcome, key := kit.Failed, fallback
 	switch faultCode(err) {
 	case protocol.ErrorCodeConflict, protocol.ErrorCodeRevisionConflict:

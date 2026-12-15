@@ -87,12 +87,7 @@ func (r *Runtime) acceptTelemetry(source telemetryBinding, value protocol.Teleme
 	if r.telemetryAccepted != source || m.Saved != saved || m.Revision != value.Revision || !value.Errors {
 		r.clearRecentDiagnostic()
 	}
-	if m.Draft == m.Saved {
-		m.Draft = saved
-	} else {
-		// Installation identity is never part of an editable draft.
-		m.Draft.InstallationID = value.InstallationID
-	}
+	m.Draft.Rebase(m.Saved, saved)
 	r.telemetryAccepted = source
 	m.Saved, m.Revision = saved, value.Revision
 	return true

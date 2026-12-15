@@ -51,8 +51,10 @@ presentation of an eligible failure selects its reference and detail. Desktop
 binds that action to the local installation, consent revision, settings target
 and uninterrupted Client observations. Reconnects and replacement snapshots
 invalidate the action even if they skip consent events. All active administrators
-receive machine consent changes. Desktop checks local consent directly with
-the local Node again before sending an incident, including a remote incident.
+receive machine consent changes. A refresh keeps only locally edited switches
+and adopts the Node's other values and revision. Desktop checks local consent
+directly with the local Node again before sending an incident, including a
+remote incident.
 Desktop first sends use separate session creation and turn admission. While
 creation is uncertain, Desktop checks the original creation receipt at its
 receiving Node before it can send the captured turn. Only the entry Node's
@@ -213,7 +215,8 @@ Editing a task's original input updates the visible history and admits its
 replacement turn in the same session atomically. Notice turns cannot be edited.
 Consumed guidance belongs to its recipient task and cannot be replaced
 independently. Original records remain stored. Explicit forks and rewind backups
-copy history into a separate session.
+copy history into a separate session. A shared turn retains its trusted input
+targets until the last live session drops it from its history.
 History boundaries follow recorded execution order and retain consumed guidance
 with its recipient turn. Queue admission order remains the public history-head
 concurrency token; it does not determine which messages a history action retains.
@@ -445,16 +448,18 @@ files and configuration are independent. Worktree code indexes live under
 readers, parser memory and syntax query work. It reports partial results and
 drains idle parser arenas after high-allocation batches and when a query ends.
 
-Managed checkouts use the main worktree's `.sailry/worktrees/<id>` directory,
-excluded through Git's `info/exclude`. Node records the linked Git directory,
-common repository, canonical paths and native directory identities at
+Managed checkouts use the registered project's `.sailry/worktrees/<id>` directory,
+excluded through Git's `info/exclude`. The project can itself be a linked
+checkout. Registered and pending child checkouts pin the project path.
+Node records the linked Git directory, common repository, canonical paths
+and native directory identities at
 registration and in the automatic cleanup reservation. Manual and automatic
 removal check the checkout again under the workspace lock, outside the writer
 and publication lock. A refused removal of a verified checkout republishes its
 registration. Recovery finalizes an absent checkout only below the recorded
-parent in the same repository. Replacements and legacy reservations without
-identity remain reserved. Ordinary registration cannot reclaim pending or
-removed entries.
+parent in the same repository. Neither removal path infers a missing
+registration identity from the current occupant. Unverified reservations
+remain pending. Ordinary registration cannot reclaim pending or removed entries.
 
 Command, browser and transfer staging uses
 the profile's `tmp` directory, cleared after acquiring the profile lock at startup.
@@ -700,10 +705,11 @@ prompt leaves its agent session unknown, so the next request of that Sailry
 session opens a new one. Cancellation waits for the complete prompt write
 for that agent session. If a session ignores a delivered cancellation,
 the program accepts no further leases and retires after other requests finish.
-A failed or blocked write of either message during cancellation invalidates
-the shared stream: Node closes the parent pipes and terminates the process
-group and direct child so pending calls fail
-without waiting for descendants to close inherited descriptors.
+Every frame, including an SDK-generated `$/cancel_request`, has a write
+deadline. A failed or timed-out write invalidates the shared stream:
+Node closes the parent pipes and terminates the process group and direct
+child so pending calls fail without waiting for descendants to close
+inherited descriptors.
 
 Automatic compaction on these routes uses the ordinary threshold. When the
 session advertised a `compact` command (`available_commands_update`), the saved
