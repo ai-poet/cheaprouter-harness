@@ -231,6 +231,9 @@ func (r *Runtime) executeCreation(scope string, command protocol.Command, finish
 }
 
 func (r *Runtime) reportCreation(c *ui.Context, err error) {
+	if err != nil {
+		r.rememberDiagnostic(err)
+	}
 	if f := commandFault(err); f != nil && f.Code == protocol.ErrorCodeNotConfigured {
 		key := "chat_selected_model_unavailable"
 		switch f.ConfigurationReason() {

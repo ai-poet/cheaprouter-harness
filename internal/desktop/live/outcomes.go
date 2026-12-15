@@ -19,6 +19,7 @@ func (r *Runtime) reportKeysRetry(c *ui.Context, err error, failed, conflict, un
 	if err == nil {
 		return
 	}
+	r.rememberDiagnostic(err)
 	outcome, key := outcomeKey(err, failed, conflict, unknown)
 	title := i18n.T(c, key)
 	if outcome == kit.Failed && key == failed {

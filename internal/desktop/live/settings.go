@@ -54,12 +54,15 @@ func (r *Runtime) readPower() {
 	})
 }
 func (r *Runtime) readTelemetry() {
+	if r == nil || r.App == nil || r.App.Settings == nil || r.controller == nil || r.isClosed() || r.localRuntime().isClosed() {
+		return
+	}
 	m := &r.App.Settings.Telemetry
 	if m.Pending {
 		return
 	}
 	m.Pending = true
-	r.async(func() {
+	if !r.async(func() {
 		output, err := r.controller.Do(r.ctx, protocol.Command{Kind: "read_telemetry_settings"})
 		r.enqueue(func(c *ui.Context) {
 			m.Pending = false
@@ -76,8 +79,13 @@ func (r *Runtime) readTelemetry() {
 				m.Draft = draft
 			}
 			m.Saved, m.Revision = draft, value.Revision
+			if !value.Errors {
+				r.clearRecentDiagnostic()
+			}
 		})
-	})
+	}) {
+		m.Pending = false
+	}
 }
 
 func (r *Runtime) savePower() {
@@ -127,13 +135,16 @@ func (r *Runtime) savePower() {
 	})
 }
 func (r *Runtime) saveTelemetry() {
+	if r == nil || r.App == nil || r.App.Settings == nil || r.controller == nil || r.isClosed() || r.localRuntime().isClosed() {
+		return
+	}
 	m := &r.App.Settings.Telemetry
 	if m.Pending {
 		return
 	}
 	m.Pending = true
 	request := protocol.TelemetryUpdate{Revision: m.Revision, Errors: m.Draft.Errors, Metrics: m.Draft.Metrics}
-	r.saveSettingRetry(protocol.Command{Kind: "save_telemetry_settings", Data: request}, settings.TelemetryMessages, r.readTelemetry, r.saveTelemetry, func(output protocol.Output, ok bool) {
+	if !r.trySaveSettingRetry(protocol.Command{Kind: "save_telemetry_settings", Data: request}, settings.TelemetryMessages, r.readTelemetry, r.saveTelemetry, func(output protocol.Output, ok bool) {
 		m.Pending = false
 		if !ok {
 			return
@@ -141,10 +152,12 @@ func (r *Runtime) saveTelemetry() {
 		if value, valid := detail[protocol.TelemetrySettings](output.Data); valid && output.Kind == "telemetry_settings" {
 			m.Saved, m.Revision = settings.Telemetry{Errors: value.Errors, Metrics: value.Metrics}, value.Revision
 			if !value.Errors {
-				r.App.Settings.RecentDiagnostic = nil
+				r.clearRecentDiagnostic()
 			}
 		}
-	})
+	}) {
+		m.Pending = false
+	}
 }
 
 // saveSetting sends one settings save. The Client confirms an unobserved
@@ -163,7 +176,11 @@ func (r *Runtime) saveSetting(command protocol.Command, messages settings.Messag
 // the section's draft anew, at the revision the page then holds, rather than
 // sending this request again.
 func (r *Runtime) saveSettingRetry(command protocol.Command, messages settings.Messages, reread, again func(), done func(protocol.Output, bool)) {
-	r.execute(command, func(c *ui.Context, output protocol.Output, err error) {
+	_ = r.trySaveSettingRetry(command, messages, reread, again, done)
+}
+
+func (r *Runtime) trySaveSettingRetry(command protocol.Command, messages settings.Messages, reread, again func(), done func(protocol.Output, bool)) bool {
+	return r.tryExecute(command, func(c *ui.Context, output protocol.Output, err error) {
 		if reread != nil && client.Released(err) && faultCode(err) == protocol.ErrorCodeOutcomeUnknown {
 			defer reread()
 		}

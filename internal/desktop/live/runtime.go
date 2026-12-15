@@ -79,11 +79,12 @@ type Runtime struct {
 	knowledgeWanted          string // the citation the knowledge viewer was last asked for
 	// Previously observed directory sessions provide scope for stale links and notices.
 	directorySessions   map[directorySessionKey]viewmodel.DirectoryContact
-	pendingSession      string
-	pendingNode         string
-	pendingSelected     string // the draft pendingSession waits behind
-	transferDialogOwner *Runtime
-	admittedSessions    map[string]protocol.Session
+	pendingSession        string
+	pendingNode           string
+	pendingSelected       string // the draft pendingSession waits behind
+	transferDialogOwner   *Runtime
+	recentDiagnosticOwner *Runtime
+	admittedSessions      map[string]protocol.Session
 
 	// acknowledged is the attention revision each shown session was marked
 	// read at (attentionFrame).
@@ -381,6 +382,16 @@ func (r *Runtime) Report(err error) {
 	r.enqueue(func(c *ui.Context) { r.report(c, err, "session_changed") })
 }
 
+func (r *Runtime) isClosed() bool {
+	if r == nil {
+		return true
+	}
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	return closed
+}
+
 func (r *Runtime) Close() error {
 	r.mu.Lock()
 	if r.closed {
@@ -394,7 +405,9 @@ func (r *Runtime) Close() error {
 		r.backupSettings.scheduleTimer.Stop()
 		r.backupSettings.scheduleTimer = nil
 	}
-	r.cancel()
+	if r.cancel != nil {
+		r.cancel()
+	}
 	if r.updates != nil {
 		// A closing window no longer needs to acknowledge an installation's
 		// read-only frame. The remaining UI frames remove it from the wait.
@@ -432,6 +445,15 @@ func (r *Runtime) Close() error {
 	r.closeWorkspace()
 	r.workers.Wait()
 	r.observers.Wait()
+	if r.parent == nil {
+		r.recentDiagnosticOwner = nil
+		if r.App != nil && r.App.Settings != nil {
+			r.App.Settings.RecentDiagnostic = nil
+			r.App.Settings.Telemetry.Pending = false
+			r.App.Settings.SetBusy(settings.BusyTelemetry, false)
+			r.App.Settings.SetBusy(settings.BusyDiagnostics, false)
+		}
+	}
 	return nil
 }
 
@@ -459,16 +481,23 @@ func (r *Runtime) changed() {
 	r.wake()
 }
 func (r *Runtime) enqueue(f func(*ui.Context)) {
+	_ = r.tryEnqueue(f)
+}
+
+func (r *Runtime) tryEnqueue(f func(*ui.Context)) bool {
 	if r.parent != nil {
-		r.parent.enqueue(f)
-		return
+		return r.parent.tryEnqueue(f)
 	}
 	r.mu.Lock()
-	if !r.closed {
+	ok := !r.closed
+	if ok {
 		r.queue = append(r.queue, f)
 	}
 	r.mu.Unlock()
-	r.wake()
+	if ok {
+		r.wake()
+	}
+	return ok
 }
 
 // drain is called only by App.View on MyGo's UI thread. Background callbacks
@@ -812,29 +841,42 @@ func (r *Runtime) execute(command protocol.Command, finished func(*ui.Context, p
 	r.executeScoped("", command, finished)
 }
 
+func (r *Runtime) tryExecute(command protocol.Command, finished func(*ui.Context, protocol.Output, error)) bool {
+	_, scheduled := r.tryExecuteScoped("", command, finished)
+	return scheduled
+}
+
 func (r *Runtime) executeScoped(scope string, command protocol.Command, finished func(*ui.Context, protocol.Output, error)) protocol.RequestID {
+	id, _ := r.tryExecuteScoped(scope, command, finished)
+	return id
+}
+
+func (r *Runtime) tryExecuteScoped(scope string, command protocol.Command, finished func(*ui.Context, protocol.Output, error)) (protocol.RequestID, bool) {
+	if r == nil || r.controller == nil || r.isClosed() || r.localRuntime().isClosed() {
+		return protocol.RequestID{}, false
+	}
 	if r.parent != nil && !r.controller.Connected() {
-		r.enqueue(func(c *ui.Context) {
+		ok := r.tryEnqueue(func(c *ui.Context) {
 			finished(c, protocol.Output{}, client.WithCommand(command, &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "resource host is offline", Details: &protocol.FaultDetails{Kind: "network"}}))
 		})
-		return protocol.RequestID{}
+		return protocol.RequestID{}, ok
 	}
 	b, err := json.Marshal(command)
 	if err != nil {
 		wrapped := client.WithCommand(command, logging.WrapStack(err))
-		r.enqueue(func(c *ui.Context) { finished(c, protocol.Output{}, wrapped) })
-		return protocol.RequestID{}
+		ok := r.tryEnqueue(func(c *ui.Context) { finished(c, protocol.Output{}, wrapped) })
+		return protocol.RequestID{}, ok
 	}
 	key := scope + "\x00" + string(b)
 	if r.busy[key] {
-		return protocol.RequestID{}
+		return protocol.RequestID{}, false
 	}
 	r.busy[key] = true
 	request, exists := r.uncertain[key]
 	if !exists {
 		request = r.controller.Prepare(command)
 	}
-	r.async(func() {
+	if !r.async(func() {
 		output, err := r.controller.Settle(r.ctx, request)
 		r.enqueue(func(c *ui.Context) {
 			delete(r.busy, key)
@@ -854,8 +896,11 @@ func (r *Runtime) executeScoped(scope string, command protocol.Command, finished
 			}
 			finished(c, output, err)
 		})
-	})
-	return request.ID
+	}) {
+		delete(r.busy, key)
+		return protocol.RequestID{}, false
+	}
+	return request.ID, true
 }
 
 // forgetCommand drops the request kept for an unscoped command whose outcome
@@ -908,6 +953,7 @@ func (r *Runtime) report(c *ui.Context, err error, conflict string) {
 	if err == nil {
 		return
 	}
+	r.rememberDiagnostic(err)
 	o, key := kit.Failed, "chat_action_failed"
 	switch faultCode(err) {
 	case protocol.ErrorCodeConflict, protocol.ErrorCodeRevisionConflict:

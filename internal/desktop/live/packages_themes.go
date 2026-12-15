@@ -277,6 +277,7 @@ func (r *Runtime) themeReport(c *ui.Context, err error, succeeded, failed, unkno
 		r.reportKeys(c, err, failed, failed, unknown)
 		return
 	}
+	r.rememberDiagnostic(err)
 	outcome, key := outcomeKey(err, failed, failed, unknown)
 	kit.Toast(c, outcome, i18n.T(c, key))
 	reason := preferences.FileFailureReason(original)

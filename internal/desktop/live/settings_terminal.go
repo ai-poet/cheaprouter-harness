@@ -210,6 +210,7 @@ func (r *Runtime) saveTerminalSettings() {
 				return
 			}
 			state.stale = true
+			r.rememberDiagnostic(err)
 			outcome := kit.Failed
 			switch faultCode(err) {
 			case protocol.ErrorCodeRevisionConflict, protocol.ErrorCodeConflict:

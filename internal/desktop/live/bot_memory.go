@@ -74,6 +74,7 @@ func (r *Runtime) mutateBotMemory(role protocol.RoleID, expected uint64, command
 		if !current() {
 			return
 		}
+		r.rememberDiagnostic(err)
 		value, ok := detail[protocol.BotMemoryRevision](out.Data)
 		outcome, key := kit.Failed, "bot_note_write_failed"
 		code := faultCode(err)

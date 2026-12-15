@@ -3,13 +3,14 @@ package main
 import (
 	"log"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/telemetry"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // firstFrameGrace covers first-frame GPU shader pipeline compilation (such as
@@ -19,10 +20,12 @@ const firstFrameGrace = 30 * time.Second
 // interfaceReports keeps the interface's crash and hang traces beside the
 // application's log, and reports them while error reports are on.
 type interfaceReports struct {
-	directory string
-	crash     *telemetry.Crash
-	watchdog  *telemetry.Watchdog
-	visible   map[*mygo.Window]bool
+	directory             string
+	crash                 *telemetry.Crash
+	capturing             bool
+	watchdog              *telemetry.Watchdog
+	visible               map[*mygo.Window]bool
+	offSuspend, offResume func()
 }
 
 // catchCrashes runs once the log is installed. MyGo has no hook that
@@ -38,6 +41,8 @@ func catchCrashes() *interfaceReports {
 	var err error
 	if reports.crash, err = telemetry.CatchCrashes(reports.directory); err != nil {
 		log.Printf("crash traces: %v", err)
+	} else {
+		reports.capturing = true
 	}
 	return reports
 }
@@ -49,9 +54,24 @@ func (reports *interfaceReports) start(control *telemetry.Control) {
 		return
 	}
 	control.ReportCrash(reports.crash)
-	reports.watchdog = telemetry.NewWatchdog(telemetry.WatchdogOptions{Ping: mygo.RunOnMain, Directory: reports.directory, Control: control})
-	mygo.Power.OnSuspend(func() { reports.watchdog.Suspended(true) })
-	mygo.Power.OnResume(func() { reports.watchdog.Suspended(false) })
+	reports.crash = nil
+	if reports.offSuspend != nil {
+		reports.offSuspend()
+		reports.offSuspend = nil
+	}
+	if reports.offResume != nil {
+		reports.offResume()
+		reports.offResume = nil
+	}
+	if reports.watchdog != nil {
+		reports.watchdog.Close()
+	}
+	watchdog := telemetry.NewWatchdog(telemetry.WatchdogOptions{
+		Ping: mygo.App.WhenReady, Directory: reports.directory, Control: control,
+	})
+	reports.watchdog = watchdog
+	reports.offSuspend = mygo.Power.OnSuspend(func() { watchdog.Suspended(true) })
+	reports.offResume = mygo.Power.OnResume(func() { watchdog.Suspended(false) })
 }
 
 // watch follows one window: each frame it starts is interface activity, and
@@ -60,21 +80,22 @@ func (reports *interfaceReports) watch(window *mygo.Window, app *shell.App) {
 	if reports == nil || reports.watchdog == nil {
 		return
 	}
+	watchdog := reports.watchdog
 	presented := false
 	var endWarmup func()
 	before := app.Hooks.BeforeFrame
 	app.Hooks.BeforeFrame = func(c *ui.Context) {
 		if !presented {
 			presented = true
-			end := reports.extend(firstFrameGrace)
+			end := watchdog.Extend(firstFrameGrace)
 			endWarmup = end
-			reports.watchdog.Touch()
-			go mygo.RunOnMain(func() {
+			watchdog.Touch()
+			mygo.App.WhenReady(func() {
 				end()
-				reports.watchdog.Touch()
+				watchdog.Touch()
 			})
 		} else {
-			reports.watchdog.Touch()
+			watchdog.Touch()
 		}
 		if before != nil {
 			before(c)
@@ -123,6 +144,9 @@ func callPause(pause func() func()) func() {
 }
 
 func (reports *interfaceReports) apply() {
+	if reports == nil || reports.watchdog == nil {
+		return
+	}
 	visible := false
 	for _, shown := range reports.visible {
 		visible = visible || shown
@@ -131,7 +155,24 @@ func (reports *interfaceReports) apply() {
 }
 
 func (reports *interfaceReports) close() {
-	if reports != nil && reports.watchdog != nil {
+	if reports == nil {
+		return
+	}
+	reports.crash = nil
+	if reports.offSuspend != nil {
+		reports.offSuspend()
+		reports.offSuspend = nil
+	}
+	if reports.offResume != nil {
+		reports.offResume()
+		reports.offResume = nil
+	}
+	if reports.watchdog != nil {
 		reports.watchdog.Close()
+		reports.watchdog = nil
+	}
+	if reports.capturing {
+		reports.capturing = false
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
 	}
 }
