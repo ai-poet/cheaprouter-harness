@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
+	"github.com/egoist/mygo/ui"
 )
 
 // changed counts the pixels inside r that differ between a and b.
@@ -107,8 +107,8 @@ func TestTooltips(t *testing.T) {
 // were named by their place in MyGo's overlay layer, so the context ring's
 // tooltip, built before the model chip, took the model popover's place:
 // the popover replayed its entrance and the tip drew from its old frames.
-// The ring now opens its summary on rest rather than a tip; with another
-// popover open it opens nothing.
+// The ring's summary is click-triggered like the other telemetry chips;
+// resting shows its ordinary tooltip and, with another popover open, nothing.
 func testTooltipKeepsPopover(t *testing.T) {
 	a, tt := newTester(t)
 	m := a.Composer(a.Sidebar.Selected).Chosen(a.Data.Models)
@@ -123,8 +123,8 @@ func testTooltipKeepsPopover(t *testing.T) {
 	r := ring(t, a, tt)
 	hoverStill(t, tt, ui.RolePopup, r.X+10, r.Y+10)
 	snapshot(t, tt, "popover-tooltip")
-	// Closed, resting on the ring opens its summary. The pointer leaves
-	// first, so Escape is seen to close the popover alone.
+	// Closed, resting on the ring shows only its tooltip. A click opens the
+	// summary. The pointer leaves first, so Escape closes the model popover alone.
 	tt.Move(4, 4)
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(time.Second)
@@ -132,8 +132,13 @@ func testTooltipKeepsPopover(t *testing.T) {
 	if len(panels(tt, ui.RolePopup)) != 0 {
 		t.Fatal("Escape left the popover open")
 	}
-	if !restSummary(tt, r.X+10, r.Y+10) {
-		t.Error("resting on the ring does not open its summary once the popover closed")
+	if restSummary(tt, r.X+10, r.Y+10) {
+		t.Error("resting on the ring opened its click-triggered summary")
+	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if len(panels(tt, ui.RolePopup)) != 1 {
+		t.Error("clicking the ring did not open its summary")
 	}
 }
 
@@ -143,9 +148,17 @@ func testTooltipShowsWhenNothingOpen(t *testing.T) {
 	tt.Key(0, ui.KeyEscape) // dismiss the initial question before hovering
 	settle(tt)
 	r := ring(t, a, tt)
-	if !restSummary(tt, r.X+10, r.Y+10) {
-		t.Fatal("resting on the ring does not open its summary")
+	if restSummary(tt, r.X+10, r.Y+10) {
+		t.Fatal("resting on the ring opened its click-triggered summary")
 	}
+	tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	tt.Frame()
+	if len(panels(tt, ui.RolePopup)) != 1 {
+		t.Fatal("clicking the ring did not open its summary")
+	}
+	tt.Move(4, 4)
+	tt.Key(0, ui.KeyEscape)
+	settle(tt)
 	attach, ok := tt.Access(i18n.In("en", "composer_attachment"))
 	if !ok {
 		t.Fatal("no attach button")

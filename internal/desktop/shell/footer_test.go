@@ -120,8 +120,8 @@ func TestContextRingBesideModel(t *testing.T) {
 		t.Fatalf("no model chip for %q", m.Name)
 	}
 	b := chip.Bounds
-	if r.W != kit.RingSize+8 || r.H != 24 {
-		t.Errorf("meter is %vx%v, want the Kit ring with 4 at each side, 24 high", r.W, r.H)
+	if r.W != kit.RingSize+16 || r.H != 24 {
+		t.Errorf("meter is %vx%v, want the 24-high context chip with 8 at each side of the Kit ring", r.W, r.H)
 	}
 	if gap := b.X - (r.X + r.W); gap < 0 || gap > 12 {
 		t.Errorf("ring ends %v before the chip, want it directly left", gap)

@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/preview"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // inkRows is the ink of each device row of img across r, from 6 DIPs above
@@ -224,8 +224,9 @@ func testLoadingMarks(t *testing.T) {
 		}
 		tt.SetScale(2)
 
-		// With nothing pending the phase row shows: thinking, then replying.
-		reply.Blocks = kept[:1]
+		// Before the first output, the model's phase has its own row below
+		// the status: thinking, then replying. Later thinking trails the answer.
+		reply.Blocks = nil
 		for _, phase := range []struct {
 			phase conversation.Phase
 			key   string

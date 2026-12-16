@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +31,22 @@ func TestWaitingChildrenBelowTimedStatusWithoutAnswer(t *testing.T) {
 		}
 		phase, p := tt.Find(i18n.In("en", label, "count", waiting))
 		rowOffset := header.Y - elapsed.Y
-		if !h || !e || !p || rowOffset < -4 || rowOffset > 4 || phase.Y < header.Y+header.H || phase.Y > header.Y+header.H+rowHeight(14) {
-			t.Fatalf("waiting=%d: header %v, elapsed %v, phase %v: %v", waiting, header, elapsed, phase, tt.Texts())
+		// Compare row centres, not text-box tops: LevelSpan aligns the phase
+		// label's capitals while the status uses its centred line box, whose
+		// metrics differ between platform fonts. The phase mark's row is one
+		// 24-DIP row, an 8-DIP gap, a 1-DIP divider and another 8-DIP gap below status.
+		phaseRow := false
+		for _, item := range tt.AccessAll() {
+			b := item.Bounds
+			if item.Role != ui.RoleProgress || item.Offscreen || b.W != 16 || b.H != 16 || b.X+b.W+8 != phase.X {
+				continue
+			}
+			got := float64(b.Y + b.H/2 - (header.Y + header.H/2))
+			want := float64(rowHeight(14) + 17)
+			phaseRow = phaseRow || math.Abs(got-want) < 0.01
+		}
+		if !h || !e || !p || rowOffset < -4 || rowOffset > 4 || phase.Y < header.Y+header.H || !phaseRow {
+			t.Fatalf("waiting=%d: header %v, elapsed %v, phase %v, aligned row %v: %v", waiting, header, elapsed, phase, phaseRow, tt.Texts())
 		}
 	}
 }
