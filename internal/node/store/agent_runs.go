@@ -886,6 +886,7 @@ func restoreUnstartedInput(ctx context.Context, db *sql.Conn, run protocol.Conve
 	err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_pending p JOIN requests r ON r.caller=p.caller AND r.id=p.request
  WHERE p.turn=?1 AND p.recipient IS NULL AND CASE WHEN json_valid(r.body) THEN json_extract(r.body,'$.command.kind') IN ('submit_turn','start_session','queue_turn') ELSE 0 END
  AND NOT EXISTS(SELECT 1 FROM agent_delegations WHERE turn=?1)
+ AND NOT EXISTS(SELECT 1 FROM project_task_cards WHERE turn=?1)
  AND NOT EXISTS(SELECT 1 FROM agent_events WHERE session=?2 AND turn=?1))`, run.Turn.String(), run.Session.String()).Scan(&eligible)
 	if err != nil || !eligible {
 		return false, err
