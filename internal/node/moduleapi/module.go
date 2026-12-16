@@ -4,6 +4,7 @@ package moduleapi
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/engine"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
@@ -20,5 +21,11 @@ type Module interface {
 
 // Assembly selects the native modules for a Node. An empty list adds no modules.
 type Assembly struct {
-	Modules []Module
+	// ProviderTransport optionally wraps the transport for an installed
+	// model package's authorization, named account requests and model calls.
+	// Only inference has a turn ID. Check both package and digest before
+	// granting access, then restrict signing to the intended HTTPS routes.
+	// Returning nil keeps the original transport.
+	ProviderTransport func(name, digest, turnID string, base http.RoundTripper) http.RoundTripper
+	Modules           []Module
 }

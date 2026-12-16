@@ -995,6 +995,12 @@ func (node *Node) run(lane *commandLane) {
 		if prepareErr == nil && store.SupportsProviderCommand(job.request.Command.Kind) {
 			job.provider, prepareErr = node.prepareProvider(ctx, job.caller, job.request)
 		}
+		var finishSignOut func()
+		if prepareErr == nil && job.request.Command.Kind == "put_provider" {
+			if input, ok := dispatchPayload[protocol.CommandPutProviderPayload](job.request.Command.Data); ok && input.DisconnectCredential != nil {
+				finishSignOut, prepareErr = node.prepareProviderSignOut(ctx, job, input)
+			}
+		}
 		if prepareErr == nil && job.request.Command.Kind == "install_role_skill" {
 			job.roleSkill, prepareErr = node.prepareRoleSkillInstall(ctx, job.request.Command.Data.(*protocol.InstallRoleSkill))
 		}
@@ -1023,6 +1029,9 @@ func (node *Node) run(lane *commandLane) {
 			result, err = node.execute(job, prepared, prepareErr)
 		}
 		registered()
+		if finishSignOut != nil {
+			finishSignOut()
+		}
 		if err != nil {
 			result = node.unapplied(job.caller, job.request.ID, err)
 		} else {
