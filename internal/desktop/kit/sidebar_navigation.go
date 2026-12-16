@@ -241,6 +241,9 @@ type SidebarProjectRow struct {
 	Menu                    func(*ui.Menu)
 	Badge                   func() string // draws a mark at the row's end, hidden under the pointer, and returns its accessible description
 	Trailing                func(hovered bool)
+	// HoverTrailing draws sibling actions while the row is hovered or focused,
+	// so activating one does not toggle the disclosure.
+	HoverTrailing func()
 }
 
 func (r SidebarProjectRow) Draw(c *ui.Context, children func()) {
@@ -250,55 +253,71 @@ func (r SidebarProjectRow) Draw(c *ui.Context, children func()) {
 		r.Open = ui.Local(group, "open", func() bool { return true })
 	}
 	group.Children(func() {
-		parts := ui.CollapsibleBase(c, r.Open)
-		b := parts.Trigger
-		hovered := b.Hovered()
-		if r.Select != nil && !r.Selected {
-			b.OnClick(func() {
-				*r.Open = true
-				r.Select()
-			})
-		}
-		b.Label(r.Title).Height(28).PaddingX(8).Gap(8).Radius(p.Radius).Cursor(ui.CursorPointer).Background(p.SidebarItem(r.Selected, hovered)).TextColor(p.SidebarForeground)
-		if r.Selected {
-			b.AccessSelected(true).TextColor(p.SidebarAccentForeground)
-		}
+		var parts ui.CollapsibleParts
+		row := ui.Row(c.Key("header")).Height(28).Radius(p.Radius).AlignItems(ui.Center)
+		hovered := row.Hovered() || row.FocusWithin()
+		row.Background(p.SidebarItem(r.Selected, hovered))
 		if r.Menu != nil {
-			b.ContextMenu(r.Menu)
+			row.ContextMenu(r.Menu)
 		}
-		b.Children(func() {
-			icon := r.Icon
-			if icon == "" {
-				icon = "folder"
+		row.Children(func() {
+			parts = ui.CollapsibleBase(c, r.Open)
+			b := parts.Trigger
+			if r.Select != nil && !r.Selected {
+				b.OnClick(func() {
+					*r.Open = true
+					r.Select()
+				})
 			}
-			ProjectGlyph(c, r.Icon, r.Color, 14).Label(i18n.T(c, "project_icon_"+icon))
-			Level(c, ui.Text(c, r.Title).FontSize(RowFont).SingleLine().Grow(1).Shrink(1), 14, r.Title)
-			if r.Trailing != nil {
-				r.Trailing(hovered)
+			triggerEnd := float32(8)
+			if hovered {
+				triggerEnd = 4
 			}
-			label := "workspace_expand"
-			if *r.Open {
-				label = "workspace_collapse"
+			b.Label(r.Title).Grow(1).Shrink(1).MinWidth(0).Height(28).PaddingStart(8).PaddingEnd(triggerEnd).Gap(8).
+				Radius(p.Radius).AlignItems(ui.Center).Cursor(ui.CursorPointer).TextColor(p.SidebarForeground)
+			if r.Selected {
+				b.AccessSelected(true).TextColor(p.SidebarAccentForeground)
 			}
-			// The row's end holds the chevron under the pointer and the badge
-			// otherwise, which ends where other rows' marks do.
-			ui.Box(c.Key("end")).Size(14, 14).Shrink(0).Children(func() {
-				chevron := ui.Icon(c, icons.ChevronDown).FontSize(14).TextColor(p.MutedForeground).Label(i18n.T(c, label)).Rotate(-90 * (1 - parts.Progress()))
-				if !hovered {
-					chevron.Opacity(0)
+			if r.Menu != nil {
+				b.ContextMenu(r.Menu)
+			}
+			b.Children(func() {
+				icon := r.Icon
+				if icon == "" {
+					icon = "folder"
 				}
-				if r.Badge != nil {
-					badge := ui.Row(c.Key("badge")).Absolute().Top(0).Right(0).Height(14).AlignItems(ui.Center).PassThrough()
-					if hovered {
-						badge.Opacity(0)
+				ProjectGlyph(c, r.Icon, r.Color, 14).Label(i18n.T(c, "project_icon_"+icon))
+				Level(c, ui.Text(c, r.Title).FontSize(RowFont).SingleLine().Grow(1).Shrink(1), 14, r.Title)
+				if r.Trailing != nil {
+					r.Trailing(hovered)
+				}
+				label := "workspace_expand"
+				if *r.Open {
+					label = "workspace_collapse"
+				}
+				// The disclosure's end holds the chevron under the pointer and
+				// the badge otherwise.
+				ui.Box(c.Key("end")).Size(14, 14).Shrink(0).Children(func() {
+					chevron := ui.Icon(c, icons.ChevronDown).FontSize(14).TextColor(p.MutedForeground).Label(i18n.T(c, label)).Rotate(-90 * (1 - parts.Progress()))
+					if !hovered {
+						chevron.Opacity(0)
 					}
-					badge.Children(func() {
-						if description := r.Badge(); description != "" {
-							b.Description(description)
+					if r.Badge != nil {
+						badge := ui.Row(c.Key("badge")).Absolute().Top(0).Right(0).Height(14).AlignItems(ui.Center).PassThrough()
+						if hovered {
+							badge.Opacity(0)
 						}
-					})
-				}
+						badge.Children(func() {
+							if description := r.Badge(); description != "" {
+								b.Description(description)
+							}
+						})
+					}
+				})
 			})
+			if hovered && r.HoverTrailing != nil {
+				r.HoverTrailing()
+			}
 		})
 		parts.Panel(func() { ui.Column(c).Gap(2).Children(children) })
 	})

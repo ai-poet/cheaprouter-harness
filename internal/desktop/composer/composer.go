@@ -94,7 +94,7 @@ type State struct {
 	recovery                draftRecovery
 
 	view              attachmentViewer // the image viewer over the draft's pictures
-	picker            bool                    // the model controls are open
+	picker            bool             // the model controls are open
 	layer             layer
 	member            string // the team member whose model the controls set
 	family            string // the vendor or recent list open in the picker
@@ -578,6 +578,7 @@ func (s *State) toolbar(c *ui.Context, ctx *Context, actions Actions, submit fun
 			}
 			s.renderPluginControls(c, "model", ControlStart)
 			s.indicators(c, ctx, false)
+			s.Meter.Compact = compact
 			if s.Indicator != nil {
 				s.Indicator(c)
 			}

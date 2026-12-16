@@ -409,7 +409,7 @@ func (s *State) queueRow(c *ui.Context, ctx *Context, actions Actions, item Queu
 		if len(item.Attachments) > 0 {
 			ui.Icon(c, icons.File).FontSize(16).Shrink(0)
 		}
-		if !item.Notice && !item.Compaction {
+		if !item.Notice && !item.Compaction && (!item.NoEdit || ctx.Child) {
 			icon, tip := icons.Replace, "queue_edit"
 			if ctx.Child {
 				icon, tip = icons.FileText, "queue_read"

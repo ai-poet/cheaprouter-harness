@@ -401,7 +401,7 @@ func (s *State) project(c *ui.Context, pr *preview.Project) {
 		Color: pr.Color,
 		Open:  s.opened("project/" + pr.ID),
 		Menu:  func(m *ui.Menu) { s.projectMenu(c, m, pr) },
-		Trailing: func(hovered bool) {
+		Trailing: func(bool) {
 			if pr.Offline {
 				badge := ui.Text(c, i18n.T(c, "resource_offline")).FontSize(kit.CaptionFont).TextColor(p.MutedForeground)
 				label := i18n.T(c, "resource_offline_action")
@@ -410,10 +410,10 @@ func (s *State) project(c *ui.Context, pr *preview.Project) {
 				}
 				kit.Tooltip(c, badge, label)
 			}
-			if hovered {
-				kit.IconButton(c.Key("new"), icons.Plus, i18n.T(c, "workspace_new_session"), 20, false).
-					TextColor(p.MutedForeground).OnClick(func() { s.newIn(pr) })
-			}
+		},
+		HoverTrailing: func() {
+			kit.IconButton(c.Key("new"), icons.Plus, i18n.T(c, "workspace_new_session"), 20, false).
+				TextColor(p.MutedForeground).MarginEnd(4).OnClick(func() { s.newIn(pr) })
 		},
 	}
 	row.Draw(c, func() {
