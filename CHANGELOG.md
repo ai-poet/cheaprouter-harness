@@ -3,6 +3,50 @@
 Release entries supply the corresponding GitHub Release notes. A version is
 released only after its entry is here.
 
+## [0.5.10](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.10) — 2026-12-16
+
+同步上游 v0.5.0 的 Persistent 模型传输、流恢复、事故诊断和异步日志轮转。桌面端新增 16 套配色、自定义背景、宽版设置、可拖拽标签与导航快捷键，并改进工具阶段、子代理和生成图布局；另修复 ACP 写超时与取消恢复、分页丢帧和工作树清理保护。
+
+Brings in upstream v0.5.0 Persistent model transport, stream recovery, incident diagnostics and asynchronous log rotation. Desktop adds 16 color schemes, custom backgrounds, a wider settings page, draggable tabs and navigation shortcuts, alongside refined tool phases, subagent rows and generated-image layouts. Also fixes ACP write timeouts and cancellation recovery, dropped pagination frames and worktree cleanup protection.
+
+### 新增 / Added
+
+- 事故诊断链贯通 Node、Client 与 Desktop，支持命令轨迹、故障报告引用和单次诊断上报；异步 gzip 日志轮转与 IncidentTail 保留事故窗口
+
+  Incident diagnostics now span Node, Client and Desktop with command traces, fault report references and single-incident reporting; asynchronous gzip log rotation and IncidentTail preserve the incident window
+
+- 新增 Persistent 无状态 Responses 回放层，保留普通请求字节兼容性，并扩展长任务与缓存读取响应协议
+
+  Adds a Persistent stateless Responses replay layer while preserving ordinary request bytes, and extends the long-task and cache-read response contracts
+
+### 改进 / Improved
+
+- 桌面外观与交互：16 套内置配色、自定义背景、透明边框、宽版设置页、主题资源并发缓存、标签拖拽排序与导航编号快捷键
+
+  Desktop appearance and interaction: 16 built-in color schemes, custom backgrounds, transparent borders, a wider settings page, concurrent theme-resource caching, draggable tabs and numbered navigation shortcuts
+
+- 对话展示重排工具阶段行，子代理行汇总运行状态并采用紧凑布局，多图生成结果使用响应式等宽网格
+
+  Conversation rendering reorders tool phase rows, summarizes subagent states in compact rows and lays out multiple generated images in a responsive equal-width grid
+
+- 模型请求新增 stream idle 看门狗、OAuth 凭据刷新和统一空响应恢复；原生压缩网关失败独立冷却并降级到转录交接，不阻塞主请求
+
+  Model requests add a stream-idle watchdog, OAuth credential refresh and unified empty-response recovery; native compaction gateway failures cool down independently and fall back to transcript handoff without blocking the main request
+
+### 修复 / Fixed
+
+- ACP 帧写入增加期限并稳定归类写失败，取消与异步帧不再长期占用共享写锁；恢复链路保留正确的事故诊断引用
+
+  ACP frame writes now have deadlines and stable failure classification, so cancellation and asynchronous frames no longer hold the shared write lock indefinitely; recovery retains the correct incident reference
+
+- Client 分页保留最新子会话帧，旧分页响应不再清除新缓存；配对码强制六位数字，连接和中继信息展示脱敏
+
+  Client pagination retains the latest child-session frames and stale responses no longer clear newer caches; pairing codes must be six digits, while connection and relay details are redacted
+
+- 工作树清理由持久化 checkout 身份复核归属，无登记身份的旧工作树和旧待删除标记不再触发删除，仍有子工作树时拒绝项目搬迁
+
+  Worktree cleanup verifies ownership against persistent checkout identities, no longer deletes unidentified legacy worktrees or stale pending markers, and rejects project moves while child worktrees remain
+
 ## [0.5.9](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.9) — 2026-12-12
 
 创作台与网页端画布对齐，补齐生成、编辑和局部重绘模式，统一异步任务提交、轮询与取图协议；取消后可继续等待同一任务，并新增复制图片操作。另修复相对图片地址、内联图片和网关受保护输出的下载，增强失败诊断。
