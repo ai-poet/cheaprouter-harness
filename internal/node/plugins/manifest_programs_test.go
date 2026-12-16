@@ -72,6 +72,18 @@ func TestProgramDeclarations(t *testing.T) {
 			extension.ModelAdapters[0].Acp.ModelArgument, extension.ModelAdapters[0].Acp.SystemMeta = true, nil
 			extension.ModelAdapters[0].Acp.AuthMethod = new("vendor_login")
 		}, true},
+		{"agent adapter declaring images capability", func(extension *protocol.PluginExtension) {
+			extension.ModelAdapters[0].Capabilities.Images = true
+		}, false},
+		{"agent adapter declaring image_tool capability", func(extension *protocol.PluginExtension) {
+			extension.ModelAdapters[0].Capabilities.ImageTool = true
+		}, false},
+		{"agent adapter declaring videos capability", func(extension *protocol.PluginExtension) {
+			extension.ModelAdapters[0].Capabilities.Videos = true
+		}, false},
+		{"agent adapter declaring speech capability", func(extension *protocol.PluginExtension) {
+			extension.ModelAdapters[0].Capabilities.Speech = true
+		}, false},
 	} {
 		t.Run(current.name, func(t *testing.T) {
 			var extension protocol.PluginExtension
@@ -95,5 +107,28 @@ func TestProgramDeclarations(t *testing.T) {
 	var adapter protocol.PluginModelAdapterDeclaration
 	if err := json.Unmarshal([]byte(`{"id":"agent","origins":[],"framing":"ndjson","acp":{"program":"agent","replay_bytes":65536,"sign_in":"x","shell":true}}`), &adapter); err == nil {
 		t.Fatalf("unknown member: %v", err)
+	}
+}
+
+func TestAdapterTransportRejectsAgentMediaCapabilities(t *testing.T) {
+	for _, set := range []func(*protocol.PluginModelAdapterCapabilities){
+		func(c *protocol.PluginModelAdapterCapabilities) { c.Images = true },
+		func(c *protocol.PluginModelAdapterCapabilities) { c.ImageTool = true },
+		func(c *protocol.PluginModelAdapterCapabilities) { c.Videos = true },
+		func(c *protocol.PluginModelAdapterCapabilities) { c.Speech = true },
+	} {
+		var extension protocol.PluginExtension
+		if err := json.Unmarshal([]byte(`{
+			"api_version":"v1","scope":"host","actions":["models.provide","process.run"],
+			"programs":[{"id":"agent","command":"agent","args":["acp"]}],
+			"model_adapters":[{"id":"agent","origins":[],"framing":"ndjson","capabilities":{"tools":true},
+				"acp":{"program":"agent","replay_bytes":65536,"sign_in":"Sign in"}}]
+		}`), &extension); err != nil {
+			t.Fatal(err)
+		}
+		set(&extension.ModelAdapters[0].Capabilities)
+		if err := validateAdapterTransport(extension.ModelAdapters[0], extension); err == nil {
+			t.Fatal("agent adapter accepted native HTTP media capability")
+		}
 	}
 }

@@ -4,6 +4,8 @@ package protocol
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 )
 
 // InterruptedExecutionMessage also identifies recovery faults persisted by earlier hosts.
@@ -274,24 +276,79 @@ func (value ConversationProvider) MarshalJSON() ([]byte, error) {
 }
 
 type ConversationModel struct {
-	ID          string  `json:"id"`
-	DisplayName *string `json:"display_name,omitempty"`
-	Platform    string  `json:"platform,omitempty"` // Catalog vendor, independent of the request API.
+	// The last automatic limits let rediscovery distinguish edits independently.
+	// Zero preserves legacy configurations whose provenance is unknown.
+	AutoContext         uint32            `json:"auto_context,omitempty"`
+	AutoOutput          uint32            `json:"auto_output,omitempty"`
+	ID                  string            `json:"id"`
+	DisplayName         *string           `json:"display_name,omitempty"`
+	Platform            string            `json:"platform,omitempty"` // Catalog vendor, independent of the request API.
+	Badge               string            `json:"badge,omitempty"`
+	BadgeTooltip        string            `json:"badge_tooltip,omitempty"`
+	BadgeTooltipLocales map[string]string `json:"badge_tooltip_locales,omitempty"`
 	// Zero limits are unspecified and resolved by the Node.
 	Context          uint32                             `json:"context"`
 	Output           uint32                             `json:"output"`
 	CompactionTokens *uint32                            `json:"compaction_tokens,omitempty"`
 	Capabilities     *ConversationDiscoveryCapabilities `json:"capabilities,omitempty"`
-	Vision           bool                               `json:"vision"`
-	Tools            bool                               `json:"tools"`
-	Reasoning        bool                               `json:"reasoning"`
-	Generates        []MediaGeneration                  `json:"generates"`
+	// A nil list falls back to the legacy text and vision capabilities.
+	Inputs []string `json:"inputs,omitzero"`
+	// Outputs reports native output modalities from the channel's catalog.
+	// Generates identifies callable media services independently.
+	Outputs   []string          `json:"outputs,omitzero"`
+	Vision    bool              `json:"vision"`
+	Tools     bool              `json:"tools"`
+	Reasoning bool              `json:"reasoning"`
+	Generates []MediaGeneration `json:"generates"`
 	// CustomCapabilities marks vision, tools, reasoning and generates as chosen
 	// by the user, so catalog completion and discovery keep them.
 	CustomCapabilities bool     `json:"custom_capabilities,omitempty"`
 	Efforts            []Effort `json:"efforts"`
 	CustomEfforts      bool     `json:"custom_efforts"`
 	DefaultEffort      Effort   `json:"default_effort"`
+}
+
+// DeclaresOutput also recognizes purpose tags from managed model catalogs.
+// Audio alone identifies a modality, not a particular synthesis endpoint.
+func (value ConversationModel) DeclaresOutput(kind string) bool {
+	for _, output := range value.Outputs {
+		if strings.EqualFold(strings.TrimSpace(output), kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// MusicOnly excludes music models from spoken synthesis unless the channel
+// explicitly advertises both purposes.
+func (value ConversationModel) MusicOnly() bool {
+	return value.DeclaresOutput("music") && !value.DeclaresOutput("speech") && !value.DeclaresOutput("tts")
+}
+
+// ValidModelInput reports whether kind is a models.dev v1 input modality.
+func ValidModelInput(kind string) bool {
+	switch kind {
+	case "text", "image", "video", "audio", "pdf":
+		return true
+	}
+	return false
+}
+
+// ValidModelOutput reports whether kind is a supported catalog output modality.
+func ValidModelOutput(kind string) bool {
+	switch kind {
+	case "text", "image", "video", "audio", "music":
+		return true
+	}
+	return false
+}
+
+// AcceptsInput consults explicit inputs before falling back to legacy text and image support.
+func (value ConversationModel) AcceptsInput(kind string) bool {
+	if value.Inputs == nil {
+		return kind == "text" || kind == "image" && value.Vision
+	}
+	return ValidModelInput(kind) && slices.Contains(value.Inputs, kind)
 }
 
 func DefaultConversationModel() ConversationModel {
@@ -312,27 +369,56 @@ func DefaultConversationModel() ConversationModel {
 	}
 }
 func (value *ConversationModel) UnmarshalJSON(data []byte) error {
-	type plain ConversationModel
-	decoded := plain{}
-	decoded.DisplayName = nil
-	decoded.CompactionTokens = nil
-	decoded.Capabilities = nil
-	decoded.Vision = false
-	decoded.Tools = false
-	decoded.Reasoning = false
-	decoded.Generates = []MediaGeneration{}
-	decoded.Efforts = []Effort{}
-	decoded.CustomEfforts = false
-	decoded.DefaultEffort = Effort{Kind: "default"}
+	// The wire pointer accepts null without relaxing the decoder's other slice fields.
+	decoded := struct {
+		AutoContext         uint32                             `json:"auto_context"`
+		AutoOutput          uint32                             `json:"auto_output"`
+		ID                  string                             `json:"id"`
+		DisplayName         *string                            `json:"display_name"`
+		Platform            string                             `json:"platform"`
+		Badge               string                             `json:"badge"`
+		BadgeTooltip        string                             `json:"badge_tooltip,omitempty"`
+		BadgeTooltipLocales map[string]string                  `json:"badge_tooltip_locales,omitempty"`
+		Context             uint32                             `json:"context"`
+		Output              uint32                             `json:"output"`
+		CompactionTokens    *uint32                            `json:"compaction_tokens"`
+		Capabilities        *ConversationDiscoveryCapabilities `json:"capabilities"`
+		Inputs              *[]string                          `json:"inputs"`
+		Outputs             *[]string                          `json:"outputs"`
+		Vision              bool                               `json:"vision"`
+		Tools               bool                               `json:"tools"`
+		Reasoning           bool                               `json:"reasoning"`
+		Generates           []MediaGeneration                  `json:"generates"`
+		CustomCapabilities  bool                               `json:"custom_capabilities"`
+		Efforts             []Effort                           `json:"efforts"`
+		CustomEfforts       bool                               `json:"custom_efforts"`
+		DefaultEffort       Effort                             `json:"default_effort"`
+	}{Generates: []MediaGeneration{}, Efforts: []Effort{}, DefaultEffort: Effort{Kind: "default"}}
 	if err := DecodeObject(data, &decoded, []string{"id", "context", "output"}, false); err != nil {
 		return err
 	}
-	*value = ConversationModel(decoded)
+	*value = ConversationModel{
+		AutoContext: decoded.AutoContext, AutoOutput: decoded.AutoOutput,
+		ID: decoded.ID, DisplayName: decoded.DisplayName, Platform: decoded.Platform,
+		Badge: decoded.Badge, BadgeTooltip: decoded.BadgeTooltip, BadgeTooltipLocales: decoded.BadgeTooltipLocales,
+		Context: decoded.Context, Output: decoded.Output,
+		CompactionTokens: decoded.CompactionTokens, Capabilities: decoded.Capabilities, Vision: decoded.Vision,
+		Tools: decoded.Tools, Reasoning: decoded.Reasoning, Generates: decoded.Generates, CustomCapabilities: decoded.CustomCapabilities,
+		Efforts: decoded.Efforts, CustomEfforts: decoded.CustomEfforts, DefaultEffort: decoded.DefaultEffort,
+	}
+	if decoded.Inputs != nil {
+		value.Inputs = *decoded.Inputs
+		value.Vision = value.AcceptsInput("image")
+	}
+	if decoded.Outputs != nil {
+		value.Outputs = *decoded.Outputs
+	}
 	return nil
 }
 func (value ConversationModel) MarshalJSON() ([]byte, error) {
 	type plain ConversationModel
 	encoded := plain(value)
+	encoded.Vision = value.AcceptsInput("image")
 	encoded.Generates = normalizeCollections(encoded.Generates)
 	encoded.Efforts = normalizeCollections(encoded.Efforts)
 	return json.Marshal(encoded)

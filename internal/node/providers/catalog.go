@@ -14,6 +14,29 @@ import (
 
 const CatalogURL = "https://models.dev/api.json"
 
+// ChannelCatalogNamespace identifies a known offering namespace for a channel.
+func ChannelCatalogNamespace(endpoint string, authentication protocol.Authentication) string {
+	switch authentication {
+	case protocol.AuthenticationChatGpt, protocol.AuthenticationChatGptOAuth:
+		return "openai"
+	case protocol.AuthenticationClaudeOAuth:
+		return "anthropic"
+	case protocol.AuthenticationCopilot:
+		return "github-copilot"
+	}
+	switch strings.TrimRight(endpoint, "/") {
+	case "https://api.openai.com/v1":
+		return "openai"
+	case "https://api.anthropic.com":
+		return "anthropic"
+	case "https://generativelanguage.googleapis.com/v1beta":
+		return "google"
+	case "https://api.deepseek.com", "https://api.deepseek.com/v1":
+		return "deepseek"
+	}
+	return BundledCatalogProvider(endpoint)
+}
+
 type CatalogEntry struct {
 	Provider string
 	ID       string

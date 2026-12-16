@@ -484,7 +484,7 @@ export function decode(input) { return {state:null,deltas:input.events.map(event
 	})
 	t.Run("discovery shares credential boundary and clamps capabilities", func(t *testing.T) {
 		status := 200
-		catalog := `{"endpoint":"https://example.test/v1/","models":[{"id":"fixture","context":4096,"output":1024,"capabilities":{"vision":true,"tools":true,"reasoning":true,"features":[]}}]}`
+		catalog := `{"endpoint":"https://example.test/v1/","models":[{"id":"fixture","context":4096,"output":1024,"capabilities":{"vision":true,"image_tool":true,"tools":true,"reasoning":true,"features":[]}}]}`
 		_, binding, capture := pluginFixture(t, `
 export function prepare_discovery(input){return {method:"GET",url:input.endpoint+"/models"}}
 export function decode_discovery(input){if(input.status!==200)throw Error("failed body decoded");return JSON.parse(input.body)}
@@ -501,7 +501,7 @@ export function decode_discovery(input){if(input.status!==200)throw Error("faile
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(result.Models) != 1 || result.Models[0].Capabilities == nil || *result.Models[0].Capabilities.Vision || *result.Models[0].Capabilities.Tools || *result.Models[0].Capabilities.Reasoning {
+		if len(result.Models) != 1 || result.Models[0].Capabilities == nil || *result.Models[0].Capabilities.Vision || result.Models[0].Capabilities.ImageTool || *result.Models[0].Capabilities.Tools || *result.Models[0].Capabilities.Reasoning {
 			t.Fatalf("discovery elevated declared capability: %+v", result)
 		}
 		// Discovery receives the package settings and keeps what it records

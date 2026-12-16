@@ -28,6 +28,16 @@ func ValidateConfiguration(provider protocol.ConversationProvider) error {
 			return invalid("model configuration is invalid or unsupported")
 		}
 		ids[model.ID] = true
+		for _, input := range model.Inputs {
+			if !protocol.ValidModelInput(input) {
+				return invalid("model input modality is unsupported")
+			}
+		}
+		for _, output := range model.Outputs {
+			if !protocol.ValidModelOutput(output) {
+				return invalid("model output modality is unsupported")
+			}
+		}
 		if model.Reasoning {
 			if len(model.Efforts) > 16 || len(model.Efforts) == 0 && model.DefaultEffort.Kind != "default" {
 				return invalid("reasoning choices must be unique, bounded and include the default")
@@ -180,6 +190,19 @@ func ValidateFeatures(api protocol.ConversationModelApi, model protocol.Conversa
 	var features []protocol.ConversationFeaturesFeature
 	if model.Capabilities != nil {
 		features = model.Capabilities.Features
+		if len(model.Capabilities.Inputs) > 5 || len(model.Capabilities.Outputs) > 5 {
+			return invalid("model modality lists exceed supported limits")
+		}
+		for _, kind := range model.Capabilities.Inputs {
+			if !protocol.ValidModelInput(kind) {
+				return invalid("model input modality is unsupported")
+			}
+		}
+		for _, kind := range model.Capabilities.Outputs {
+			if !protocol.ValidModelOutput(kind) {
+				return invalid("model output modality is unsupported")
+			}
+		}
 	}
 	ids := map[string]bool{}
 	if model.Capabilities != nil {
