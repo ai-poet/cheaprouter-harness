@@ -25,9 +25,9 @@ func avatarBody(t *testing.T, avatar string) (float32, float32, color.RGBA) {
 		t.Fatalf("not a legacy seed: %q", avatar)
 	}
 	const side = 48
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func(c *ui.Context) {
 		kit.RoleAvatar(c, "", avatar, side)
-	}, side, side)
+	}, side, side, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Frame()
 	return 0.5, 0.5, tt.Image().RGBAAt(side/2, side/2)
 }
@@ -43,7 +43,7 @@ func near(a, b color.RGBA) bool {
 func TestRoleAvatars(t *testing.T) {
 	en := func(key string) string { return i18n.In("en", key) }
 	page := func(m *Model) *ui.Tester {
-		tt := ui.NewTesterWith(func(c *ui.Context) { teams(c, m) }, 1100, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true}})
+		tt := ui.NewTesterWith(func(c *ui.Context) { teams(c, m) }, 1100, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceTransparency: true, ReduceMotion: true}})
 		tt.SetLocale("en")
 		tt.Frame()
 		tt.Advance(time.Second)
@@ -242,7 +242,7 @@ func TestRoleAvatars(t *testing.T) {
 
 	t.Run("bot roster", func(t *testing.T) {
 		m := NewModel(preview.SettingsData())
-		tt := ui.NewTester(func(c *ui.Context) { bots(c, m) }, 1100, 900)
+		tt := ui.NewTesterWith(func(c *ui.Context) { bots(c, m) }, 1100, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.SetLocale("en")
 		settle(tt)
 		if !mark(t, tt, "Tester", "T") || !tile(t, tt, "Reviewer", "avatar-panda") {
