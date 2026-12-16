@@ -183,14 +183,15 @@ type Block struct {
 	Kind BlockKind
 	Text string
 	// SourceTurn identifies the run that produced reply Markdown, even for joined runs.
-	SourceTurn string      `json:",omitempty"`
-	Label      string      // ErrorBlock: its localized title
-	Fields     [][2]string // ErrorBlock: diagnostic fields in display order
-	Calls      []Call
-	Question   *Question
-	Children   []Child
-	Steps      []Step
-	Images     []Image
+	SourceTurn   string      `json:",omitempty"`
+	Label        string      // ErrorBlock: its localized title
+	RecoveryHint string      `json:",omitempty"`
+	Fields       [][2]string // ErrorBlock: diagnostic fields in display order
+	Calls        []Call
+	Question     *Question
+	Children     []Child
+	Steps        []Step
+	Images       []Image
 	// Generated marks Images produced by image generation, laid out as a
 	// responsive grid instead of plain thumbnails.
 	Generated bool
@@ -672,9 +673,10 @@ const (
 // Diagnostic is a failure the session reports in detail: its heading, the
 // fields of the error in order, and the raw message.
 type Diagnostic struct {
-	Title  string
-	Fields [][2]string
-	Detail string
+	RecoveryHint string `json:",omitempty"`
+	Title        string
+	Fields       [][2]string
+	Detail       string
 }
 
 // Usage is the session's metrics in the composer's context bar

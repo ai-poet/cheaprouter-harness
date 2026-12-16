@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 )
 
+// InterruptedExecutionMessage also identifies recovery faults persisted by earlier hosts.
+const InterruptedExecutionMessage = "execution was interrupted; model and tool calls were not replayed"
+
 type ConversationExecution string
 
 const (

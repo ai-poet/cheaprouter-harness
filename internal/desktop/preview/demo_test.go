@@ -37,6 +37,8 @@ var unshown = map[string]string{
 	"conversation.Session.Embed":               "resolves references in the worktree captured by a live run",
 	"conversation.Session.OpenTurnFile":        "opens a file from a historical worktree on its owning Node",
 	"conversation.Block.SourceTurn":            "scope of live reply Markdown, even when runs share a row",
+	"conversation.Block.RecoveryHint":          "only a live host restart produces an interrupted execution diagnostic",
+	"conversation.Diagnostic.RecoveryHint":     "the localized explanation of a live interrupted execution",
 	"conversation.Session.ResolveImage":        "loads images from the live conversation's Node; demo uses embedded images",
 	"conversation.Call.Load":                   "a live disclosure's request",
 	"conversation.Call.TrackLoad":              "tracks an active live disclosure's observation",

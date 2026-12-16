@@ -5,13 +5,13 @@ import (
 	"path"
 	"sort"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/transfers"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type workspaceTransfer struct {
@@ -39,7 +39,7 @@ func (p *workspaceProject) startWorkspaceTransfer(c *ui.Context, commands []prot
 	if len(commands) == 0 {
 		return
 	}
-	if p.runtime.transferModalBusy(true) {
+	if p.runtime.transferModalBusy() {
 		p.workspaceError(c, protocol.ErrorCodeBusy, "another file transfer dialog is open")
 		return
 	}
@@ -193,7 +193,7 @@ func (p *workspaceProject) pendingWorkspaceOperations() []panel.PendingOperation
 			continue
 		}
 		result = append(result, panel.PendingOperation{Label: transfer.view.Destination, Run: func(c *ui.Context) {
-			if p.runtime.transferModalBusy(true) {
+			if p.runtime.transferModalBusy() {
 				p.workspaceError(c, protocol.ErrorCodeBusy, "another file transfer dialog is open")
 				return
 			}

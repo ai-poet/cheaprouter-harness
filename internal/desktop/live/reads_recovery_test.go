@@ -21,10 +21,11 @@ import (
 
 type readRecoveryTransport struct {
 	conversationTestTransport
-	reject  bool
-	counts  map[string]int
-	streams map[string]*readRecoverySubscription
-	image   []byte
+	reject    bool
+	counts    map[string]int
+	streams   map[string]*readRecoverySubscription
+	image     []byte
+	openImage func(context.Context, protocol.StreamID) (link.Stream, error)
 }
 
 type readRecoverySubscription struct {
@@ -78,7 +79,10 @@ func (stream *readRecoveryImageStream) Write(data []byte) (int, error) { return 
 func (*readRecoveryImageStream) Close() error                          { return nil }
 func (*readRecoveryImageStream) CloseWrite() error                     { return nil }
 
-func (source *readRecoveryTransport) Open(context.Context, protocol.StreamID) (link.Stream, error) {
+func (source *readRecoveryTransport) Open(ctx context.Context, id protocol.StreamID) (link.Stream, error) {
+	if source.openImage != nil {
+		return source.openImage(ctx, id)
+	}
 	return &readRecoveryImageStream{Reader: bytes.NewReader(source.image)}, nil
 }
 
