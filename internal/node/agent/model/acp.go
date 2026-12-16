@@ -163,6 +163,9 @@ type acpAgent struct {
 	// stale tracks discarded sessions this process may still hold in memory.
 	// Resuming one here could return an outdated copy of the recorded session.
 	stale map[string]bool
+	// useSeq orders idle slots for eviction. A counter, not a clock: Windows
+	// timers step coarsely and ties would leave eviction to map order.
+	useSeq uint64
 }
 
 // acpSlotCapacity bounds the agent sessions one program keeps; the least
@@ -184,7 +187,7 @@ type acpSlot struct {
 	selected string
 	level    string
 	busy     bool
-	used     time.Time
+	usedSeq  uint64
 }
 
 // take reserves the slot of owner for one request: its free stored slot,
@@ -211,7 +214,7 @@ func (agent *acpAgent) take(owner protocol.SessionID) (*acpSlot, []string) {
 	for len(agent.slots) > acpSlotCapacity {
 		var oldest *acpSlot
 		for _, held := range agent.slots {
-			if !held.busy && (oldest == nil || held.used.Before(oldest.used)) {
+			if !held.busy && (oldest == nil || held.usedSeq < oldest.usedSeq) {
 				oldest = held
 			}
 		}
@@ -229,7 +232,8 @@ func (agent *acpAgent) take(owner protocol.SessionID) (*acpSlot, []string) {
 // give returns a slot that take reserved.
 func (agent *acpAgent) give(slot *acpSlot) {
 	agent.mu.Lock()
-	slot.busy, slot.used = false, time.Now()
+	agent.useSeq++
+	slot.busy, slot.usedSeq = false, agent.useSeq
 	agent.mu.Unlock()
 }
 

@@ -51,6 +51,12 @@ var unshown = map[string]string{
 	"composer.Ask.Retry":                       "live question recovery checks the original answer instead of retrying",
 	"composer.QuestionReceipt.Busy":            "a moment while an answer or its status check is on its way",
 	"conversation.Editing.Pending":             "a moment while a message's replacement is on its way",
+	"conversation.Block.Generated":             "marks images produced by image generation in a live reply",
+	"conversation.Call.DetailRevision":         "the live revision used to invalidate a loaded disclosure",
+	"conversation.Output.Copy":                 "reads live retained output from the owning Node",
+	"conversation.Turn.Arriving":               "a message just sent on a live host, entering the transcript",
+	"composer.Attachment.ImageRevision":        "the revision of a draft thumbnail's original on a live Node",
+	"composer.Queued.Summary":                  "an optional muted single-line preview beside a queued continuation marker",
 }
 
 // typeKey names a type or a field as package.Type.
