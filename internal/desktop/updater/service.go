@@ -427,12 +427,6 @@ func (s *Service) install(update *staged, config *Config, installed, root string
 	if err := config.revalidate(update.selection); err != nil {
 		return false, err
 	}
-	if err := verifyArchive(update.archive, release, config.Keys); err != nil {
-		return false, err
-	}
-	if err := validate(filepath.Join(update.directory, "contents", release.Bundle), release); err != nil {
-		return false, err
-	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return false, ioFailure(err)
 	}
@@ -442,6 +436,12 @@ func (s *Service) install(update *staged, config *Config, installed, root string
 	}
 	if runtime.GOOS == "windows" && strings.HasSuffix(release.Target, "-pc-windows-msvc") {
 		return s.installWindows(update, config, installed, root)
+	}
+	if err := verifyArchive(update.archive, release, config.Keys); err != nil {
+		return false, err
+	}
+	if err := validate(filepath.Join(update.directory, "contents", release.Bundle), release); err != nil {
+		return false, err
 	}
 	// The backup is created beside the bundle. Find an unwritable location
 	// before stopping the Node, while running work can still continue.

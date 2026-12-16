@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -148,21 +149,40 @@ func TestRetryWindowsFileOp(t *testing.T) {
 }
 
 func TestReadReceiptCleansWindowsBackup(t *testing.T) {
-	base := t.TempDir()
-	installed := filepath.Join(base, core.WindowsInstallDirName)
-	backup := filepath.Join(base, ".sailry-update-backup-test")
-	if err := os.MkdirAll(installed, 0o700); err != nil {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(backup, core.WindowsInstallDirName), 0o700); err != nil {
-		t.Fatal(err)
+	installed := filepath.Join(base, core.WindowsInstallDirName)
+	backup := filepath.Join(base, ".sailry-update-backup-1234")
+	for _, dir := range []string{installed, filepath.Join(backup, core.WindowsInstallDirName), filepath.Join(backup, "incoming", core.WindowsInstallDirName)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	dir := filepath.Join(base, "updater")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	version := "1.2.3"
-	if err := writeReceipt(filepath.Join(dir, "receipt.json"), receipt{
+	receiptPath := filepath.Join(dir, "receipt.json")
+	plan := windowsInstall{
+		Installed:  installed,
+		Backup:     backup,
+		Receipt:    receiptPath,
+		Bundle:     core.WindowsInstallDirName,
+		Executable: core.WindowsExecutableName,
+		Version:    version,
+	}
+	for _, file := range []string{"build.json", plan.Executable} {
+		if err := os.WriteFile(filepath.Join(backup, plan.Bundle, file), []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := prepareWindowsPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeReceipt(receiptPath, receipt{
 		Version: 1, Result: "success", ApplicationVersion: &version, Backup: &backup,
 	}); err != nil {
 		t.Fatal(err)
@@ -173,5 +193,152 @@ func TestReadReceiptCleansWindowsBackup(t *testing.T) {
 	}
 	if _, err := os.Stat(backup); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Windows backup was not cleaned up: %v", err)
+	}
+}
+
+func TestWindowsBackupLocations(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		parentErr error
+	}{
+		{"sibling", nil},
+		{"child", os.ErrPermission},
+		{"parent error", os.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			installed := filepath.Join(root, "Portable")
+			if err := os.Mkdir(installed, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			backup, err := newWindowsBackup(installed, func(dir, pattern string) (string, error) {
+				if dir == root && tc.parentErr != nil {
+					return "", &os.PathError{Op: "mkdir", Path: dir, Err: tc.parentErr}
+				}
+				return os.MkdirTemp(dir, pattern)
+			})
+			if tc.parentErr == os.ErrInvalid {
+				if !errors.Is(err, tc.parentErr) || backup != "" {
+					t.Fatalf("unexpected fallback: %q %v", backup, err)
+				}
+				return
+			}
+			want := root
+			if tc.parentErr != nil {
+				want = installed
+			}
+			if err != nil || filepath.Dir(backup) != want {
+				t.Fatalf("backup = %q %v", backup, err)
+			}
+			plan := windowsInstall{Installed: installed, Backup: backup, Receipt: filepath.Join(root, "receipt.json"), Bundle: "App", Executable: "App.exe", Version: "2.0.0"}
+			for _, dir := range []string{filepath.Join(backup, "App"), filepath.Join(backup, "incoming", "App")} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			confirmed := func() bool { return confirmedWindowsBackup(backup, installed, "App", plan.Receipt, plan.Version) }
+			if confirmed() {
+				t.Fatal("accepted a user directory without an installation plan")
+			}
+			body, err := json.Marshal(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(backup, "install.json"), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if confirmed() {
+				t.Fatal("accepted a transaction without an original bundle")
+			}
+			for _, file := range []string{"build.json", plan.Executable} {
+				if err := os.WriteFile(filepath.Join(backup, plan.Bundle, file), body, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !confirmed() {
+				t.Fatal("rejected a matching transaction")
+			}
+			if confirmedWindowsBackup(backup, installed, "App", plan.Receipt, "3.0.0") ||
+				confirmedWindowsBackup(backup, installed, "App", filepath.Join(root, "other", "receipt.json"), plan.Version) {
+				t.Fatal("accepted another update's backup")
+			}
+			if err := os.WriteFile(filepath.Join(backup, "notes"), body, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if confirmed() {
+				t.Fatal("would remove unrelated files")
+			}
+			if err := os.Remove(filepath.Join(backup, "notes")); err != nil {
+				t.Fatal(err)
+			}
+			saved := filepath.Join(backup, "App")
+			if err := os.Rename(saved, filepath.Join(installed, "saved")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(installed, saved); err != nil {
+				t.Skipf("cannot create symlink: %v", err)
+			}
+			if confirmed() {
+				t.Fatal("accepted a redirected backup")
+			}
+		})
+	}
+	t.Run("unwritable install", func(t *testing.T) {
+		file := filepath.Join(t.TempDir(), "not-a-directory")
+		if err := os.WriteFile(file, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newWindowsBackup(file, func(string, string) (string, error) {
+			t.Fatal("created a backup before checking the install directory")
+			return "", nil
+		}); err == nil {
+			t.Fatal("ignored the failed installation probe")
+		}
+	})
+}
+
+func TestWindowsPlanPreflight(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(root, ".sailry-update-backup-1234")
+	installed := filepath.Join(root, "Portable")
+	plan := windowsInstall{Installed: installed, Backup: backup, Receipt: filepath.Join(root, "receipt.json"), Bundle: "App", Executable: "App.exe", Version: "2.0.0", Arguments: []string{"--portable"}}
+	for _, dir := range []string{installed, filepath.Join(backup, plan.Bundle), filepath.Join(backup, "incoming", plan.Bundle)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path, digest, err := prepareWindowsPlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := prepareWindowsPlan(plan); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("overwrote an existing plan: %v", err)
+	}
+	if _, err := readWindowsPlan(path, ""); err != nil {
+		t.Fatalf("legacy handoff: %v", err)
+	}
+	plan.Arguments = []string{"--changed"}
+	body, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readWindowsPlan(path, digest); err == nil {
+		t.Fatal("accepted changed restart arguments")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	plan.Receipt = "relative"
+	if _, _, err := prepareWindowsPlan(plan); err == nil {
+		t.Fatal("accepted a plan that the helper cannot use")
 	}
 }

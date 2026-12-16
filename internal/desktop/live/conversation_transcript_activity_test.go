@@ -383,3 +383,35 @@ func TestHiddenDelegationDiagnosticKeepsChildBoundary(t *testing.T) {
 		t.Fatalf("a late diagnostic moved past text or the reused child: %+v", blocks)
 	}
 }
+
+func TestTranscriptAmbiguousCallID(t *testing.T) {
+	id, turn := protocol.SessionID{1}, protocol.TurnID{1}
+	state := client.ConversationState{Connected: true, Snapshot: protocol.DefaultConversationSnapshot()}
+	state.Snapshot.Node = protocol.NodeID{1}
+	page := &state.Snapshot.Page
+	page.Session, page.Revision = id, 1
+	page.Runs = []protocol.ConversationRun{{Turn: turn, Session: id, Worktree: protocol.WorktreeID{1}, Sequence: 1, Revision: 1, Kind: "task", Status: protocol.ConversationStatusRunning}}
+	entry := func(id, author string, part protocol.ConversationPart) {
+		page.Entries = append(page.Entries, protocol.ConversationEntry{ID: id, Turn: turn, Author: author, Sequence: uint64(len(page.Entries) + 1), Parts: []protocol.ConversationPart{part}})
+	}
+	entry("first", "assistant", transcriptTool("reused", "read_fixture"))
+	entry("start", "sailry", protocol.ConversationPart{Kind: "resource", Data: json.RawMessage(`{"type":"tool_started","id":"reused","name":"read_fixture"}`)})
+	entry("second", "assistant", transcriptTool("reused", "read_fixture"))
+	turns, _, _, _, _ := projectTranscript(state, "en")
+	if turns[0].Reply.Phase != conversation.ExecutingTool {
+		t.Fatal("duplicate ID discarded the existing execution")
+	}
+	entry("unpaired", "tool", transcriptResult("reused", "read_fixture"))
+	entry("third", "assistant", transcriptTool("reused", "read_fixture"))
+	paired := transcriptResult("reused", "read_fixture")
+	pairedData := paired.Data.(protocol.ConversationPartToolResultPayload)
+	doneTitle := "done"
+	pairedData.Summary.Title = &doneTitle
+	paired.Data = pairedData
+	entry("paired", "tool", paired)
+	turns, _, _, _, _ = projectTranscript(state, "en")
+	blocks := turns[0].Reply.Blocks
+	if turns[0].Reply.Phase != conversation.AwaitingResponse || len(blocks) != 4 || blocks[0].Calls[0].ID != "first/0" || blocks[1].Calls[0].ID != "second/0" || blocks[2].Calls[0].ID != "unpaired/0" || blocks[3].Calls[0].ID != "third/0" || blocks[3].Calls[0].Label != "done" || blocks[3].Calls[0].Running {
+		t.Fatalf("unexpected pairing after duplicate IDs: %+v", blocks)
+	}
+}
