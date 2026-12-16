@@ -22,8 +22,10 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/sidebar"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
 )
@@ -68,6 +70,8 @@ type Runtime struct {
 	workspaceSettingsOwner   *Runtime
 	settingsShown            *Runtime // the Node the settings pages hold, once settingsGeneration > 0 (settings_target.go)
 	settingsGeneration       uint64
+	telemetryObserved        telemetryObservation
+	telemetryAccepted        telemetryBinding
 	terminalSettings         terminalSettingsState
 	backupSettings           backupSettingsState
 	knowledge                knowledgeState
@@ -81,6 +85,7 @@ type Runtime struct {
 	pendingNode         string
 	pendingSelected     string // the draft pendingSession waits behind
 	transferDialogOwner *Runtime
+	recentDiagnostic    *incidentDiagnostic
 	admittedSessions    map[string]protocol.Session
 
 	// acknowledged is the attention revision each shown session was marked
@@ -129,6 +134,7 @@ type Runtime struct {
 	draftsShown               map[string]bool // those a pane showed this frame
 	lastPreferences           string
 	lastMaterials             [3]float32
+	lastCustomBackground      theme.CustomBackground
 	lastFeatures              string
 	lastKeys                  string
 	welcomeApplied            bool
@@ -378,6 +384,16 @@ func (r *Runtime) Report(err error) {
 	r.enqueue(func(c *ui.Context) { r.report(c, err, "session_changed") })
 }
 
+func (r *Runtime) isClosed() bool {
+	if r == nil {
+		return true
+	}
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	return closed
+}
+
 func (r *Runtime) Close() error {
 	r.mu.Lock()
 	if r.closed {
@@ -391,7 +407,9 @@ func (r *Runtime) Close() error {
 		r.backupSettings.scheduleTimer.Stop()
 		r.backupSettings.scheduleTimer = nil
 	}
-	r.cancel()
+	if r.cancel != nil {
+		r.cancel()
+	}
 	if r.updates != nil {
 		// A closing window no longer needs to acknowledge an installation's
 		// read-only frame. The remaining UI frames remove it from the wait.
@@ -429,6 +447,14 @@ func (r *Runtime) Close() error {
 	r.closeWorkspace()
 	r.workers.Wait()
 	r.observers.Wait()
+	if r.parent == nil {
+		r.clearRecentDiagnostic()
+		if r.App != nil && r.App.Settings != nil {
+			r.App.Settings.Telemetry.Pending = false
+			r.App.Settings.SetBusy(settings.BusyTelemetry, false)
+			r.App.Settings.SetBusy(settings.BusyDiagnostics, false)
+		}
+	}
 	return nil
 }
 
@@ -456,16 +482,23 @@ func (r *Runtime) changed() {
 	r.wake()
 }
 func (r *Runtime) enqueue(f func(*ui.Context)) {
+	_ = r.tryEnqueue(f)
+}
+
+func (r *Runtime) tryEnqueue(f func(*ui.Context)) bool {
 	if r.parent != nil {
-		r.parent.enqueue(f)
-		return
+		return r.parent.tryEnqueue(f)
 	}
 	r.mu.Lock()
-	if !r.closed {
+	ok := !r.closed
+	if ok {
 		r.queue = append(r.queue, f)
 	}
 	r.mu.Unlock()
-	r.wake()
+	if ok {
+		r.wake()
+	}
+	return ok
 }
 
 // drain is called only by App.View on MyGo's UI thread. Background callbacks
@@ -809,28 +842,42 @@ func (r *Runtime) execute(command protocol.Command, finished func(*ui.Context, p
 	r.executeScoped("", command, finished)
 }
 
+func (r *Runtime) tryExecute(command protocol.Command, finished func(*ui.Context, protocol.Output, error)) bool {
+	_, scheduled := r.tryExecuteScoped("", command, finished)
+	return scheduled
+}
+
 func (r *Runtime) executeScoped(scope string, command protocol.Command, finished func(*ui.Context, protocol.Output, error)) protocol.RequestID {
+	id, _ := r.tryExecuteScoped(scope, command, finished)
+	return id
+}
+
+func (r *Runtime) tryExecuteScoped(scope string, command protocol.Command, finished func(*ui.Context, protocol.Output, error)) (protocol.RequestID, bool) {
+	if r == nil || r.controller == nil || r.isClosed() || r.localRuntime().isClosed() {
+		return protocol.RequestID{}, false
+	}
 	if r.parent != nil && !r.controller.Connected() {
-		r.enqueue(func(c *ui.Context) {
-			finished(c, protocol.Output{}, &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "resource host is offline", Details: &protocol.FaultDetails{Kind: "network"}})
+		ok := r.tryEnqueue(func(c *ui.Context) {
+			finished(c, protocol.Output{}, client.WithCommand(command, &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: "resource host is offline", Details: &protocol.FaultDetails{Kind: "network"}}))
 		})
-		return protocol.RequestID{}
+		return protocol.RequestID{}, ok
 	}
 	b, err := json.Marshal(command)
 	if err != nil {
-		r.enqueue(func(c *ui.Context) { finished(c, protocol.Output{}, err) })
-		return protocol.RequestID{}
+		wrapped := client.WithCommand(command, logging.WrapStack(err))
+		ok := r.tryEnqueue(func(c *ui.Context) { finished(c, protocol.Output{}, wrapped) })
+		return protocol.RequestID{}, ok
 	}
 	key := scope + "\x00" + string(b)
 	if r.busy[key] {
-		return protocol.RequestID{}
+		return protocol.RequestID{}, false
 	}
 	r.busy[key] = true
 	request, exists := r.uncertain[key]
 	if !exists {
 		request = r.controller.Prepare(command)
 	}
-	r.async(func() {
+	if !r.async(func() {
 		output, err := r.controller.Settle(r.ctx, request)
 		r.enqueue(func(c *ui.Context) {
 			delete(r.busy, key)
@@ -845,10 +892,15 @@ func (r *Runtime) executeScoped(scope string, command protocol.Command, finished
 			} else {
 				delete(r.uncertain, key)
 			}
+			// Only the presentation path may select an incident. Some commands
+			// are silent, or their result no longer belongs to a visible view.
 			finished(c, output, err)
 		})
-	})
-	return request.ID
+	}) {
+		delete(r.busy, key)
+		return protocol.RequestID{}, false
+	}
+	return request.ID, true
 }
 
 // forgetCommand drops the request kept for an unscoped command whose outcome
@@ -877,11 +929,11 @@ func (r *Runtime) command(command protocol.Command, conflict string, done func(p
 
 func commandFault(err error) *protocol.Fault {
 	var fault *link.FaultError
-	if errors.As(err, &fault) {
+	if errors.As(err, &fault) && fault != nil {
 		return &fault.Fault
 	}
 	var pointer *protocol.Fault
-	if errors.As(err, &pointer) {
+	if errors.As(err, &pointer) && pointer != nil {
 		return pointer
 	}
 	var direct protocol.Fault
@@ -901,6 +953,7 @@ func (r *Runtime) report(c *ui.Context, err error, conflict string) {
 	if err == nil {
 		return
 	}
+	r.rememberDiagnostic(err)
 	o, key := kit.Failed, "chat_action_failed"
 	switch faultCode(err) {
 	case protocol.ErrorCodeConflict, protocol.ErrorCodeRevisionConflict:
@@ -912,6 +965,7 @@ func (r *Runtime) report(c *ui.Context, err error, conflict string) {
 		key = "resource_offline_action"
 	}
 	kit.Toast(c, o, i18n.T(c, key))
+	kit.RecordFailure("desktop", "chat_action_failed", o, err)
 }
 
 func (r *Runtime) rename(cv *viewmodel.Conversation, title string, done func(bool)) {
@@ -1033,6 +1087,7 @@ func (r *Runtime) removeProject(p *viewmodel.Project) {
 			return
 		}
 		outcome, key := projectRemovalFailure(err)
+		r.rememberDiagnostic(err)
 		kit.Toast(c, outcome, i18n.T(c, key))
 		root.App.Sidebar.AskRemove(c, p)
 	})
@@ -1134,6 +1189,7 @@ func (r *Runtime) saveProject(e sidebar.Editor, host string, done func(bool)) {
 			case clone:
 				key = "project_clone_failed"
 			}
+			r.rememberDiagnostic(err)
 			kit.Toast(c, outcome, i18n.T(c, key))
 			done(false)
 			return

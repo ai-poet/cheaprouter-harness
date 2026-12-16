@@ -367,6 +367,7 @@ func (r *Runtime) readBackupSettings() {
 			s.reading = false
 			if err != nil {
 				s.failed = true
+				r.rememberDiagnostic(err)
 				outcome, key := backupFailure(err)
 				kit.Toast(c, outcome, i18n.T(c, key))
 				return
@@ -439,6 +440,7 @@ func (r *Runtime) submitBackup(command protocol.Command, done string, failure fu
 			outcome, key = failure(err)
 		}
 		if key != "" {
+			r.rememberDiagnostic(err)
 			kit.Toast(c, outcome, i18n.T(c, key))
 		}
 		if finished != nil {
@@ -664,6 +666,7 @@ func (r *Runtime) listBackups() {
 		r.enqueue(func(c *ui.Context) {
 			s.listing = false
 			if err != nil {
+				r.rememberDiagnostic(err)
 				outcome, key := backupFailure(err)
 				kit.Toast(c, outcome, i18n.T(c, key))
 				return
@@ -683,6 +686,7 @@ func (r *Runtime) backupTransferEnded(c *ui.Context, err error, done string) {
 		}
 	case errors.Is(err, context.Canceled) || faultCode(err) == protocol.ErrorCodeCancelled:
 	default:
+		r.rememberDiagnostic(err)
 		outcome, key := backupFailure(err)
 		kit.Toast(c, outcome, i18n.T(c, key))
 	}

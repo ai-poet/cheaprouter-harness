@@ -12,6 +12,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/google/uuid"
 )
 
 // File, remote and diagnostic records share this single field policy. Local
@@ -33,8 +34,8 @@ var fields = []struct {
 	{"turn", local}, {"worktree", local}, {"role", local}, {"provider", local}, {"provider_name", local}, {"model", local},
 	{"package", local}, {"digest", local}, {"settings_revision", local}, {"handler", local}, {"invocation", local},
 	{"call", local}, {"artifact_id", local}, {"attachment_id", local}, {"revision", local}, {"command", local},
-	{"operation", public}, {"stage", local}, {"detail", local}, {"source_kind", local}, {"reason", local},
-	{"command_stage", local}, {"configuration_reason", local},
+	{"operation", public}, {"origin_operation", local}, {"stage", local}, {"detail", local}, {"source_kind", local}, {"reason", local},
+	{"command_stage", local}, {"configuration_reason", local}, {"report_ref", local},
 	{"cause_code", public}, {"cause_component", local}, {"cause_category", local}, {"upstream_status", local},
 	{"websocket_close_code", local}, {"attempt", local}, {"limit", local}, {"request_mode", local}, {"transport", local},
 	{"connection_reused", local}, {"communication_outcome", local}, {"execution_outcome", local},
@@ -46,6 +47,8 @@ var fields = []struct {
 	{"duration_us", public}, {"first_token_us", local}, {"bytes", local}, {"count", public}, {"durable", local},
 	{"elapsed_us", public}, {"last_content_us", local},
 	{"retry_outcome", local}, {"reason_code", local}, {"attempts", local}, {"http_status", local},
+	{"response_format", local}, {"upstream_error_class", local}, {"output_bytes_bucket", local},
+	{"has_fence", local}, {"has_brace", local}, {"has_heading", local},
 	{"auth_flow", local}, {"auth_interface", local}, {"gateway_matches_login", local}, {"disable_succeeded", local},
 }
 
@@ -70,17 +73,21 @@ func collect(record slog.Record) Fields {
 		}
 		switch value := attr.Value.Resolve(); value.Kind() {
 		case slog.KindString:
-			text := []rune(strings.Map(func(r rune) rune {
+			// Do not allocate a rune slice proportional to a provider's error body.
+			var text [256]rune
+			n := 0
+			for _, r := range value.String() {
 				if unicode.IsControl(r) {
-					return -1
+					continue
 				}
-				return r
-			}, value.String()))
-			if len(text) > 256 {
-				text = text[:256]
+				text[n] = r
+				n++
+				if n == len(text) {
+					break
+				}
 			}
-			if len(text) > 0 {
-				out[attr.Key] = string(text)
+			if n > 0 {
+				out[attr.Key] = string(text[:n])
 			}
 		case slog.KindInt64:
 			out[attr.Key] = value.Int64()
@@ -165,6 +172,37 @@ func token(value string) bool {
 	return true
 }
 
+// ValidReportRef accepts only canonical, random v4 references. In particular
+// a request's timestamped v7 identifier is not a report reference.
+func ValidReportRef(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	id, err := uuid.Parse(s)
+	return err == nil && id.Version() == 4 && id.Variant() == uuid.RFC4122 && id.String() == s
+}
+
+// QueueConflict limits expected command races to Node-defined categories.
+func QueueConflict(operation, origin, code, reason string) bool {
+	switch operation {
+	case "plugin_command":
+		return origin == "read_queued_turn" && reason == "queue_item_not_pending" && code == string(protocol.ErrorCodeConflict)
+	case "plugin_transaction":
+		return origin == "set_queue_paused" && reason == "queue_revision_changed" && code == string(protocol.ErrorCodeRevisionConflict)
+	case "start_queued_turn", "read_queued_turn", "edit_queued_turn", "remove_queued_turn", "send_queued_turn",
+		"guide_queued_turn", "guide_turn", "withdraw_guidance", "move_queued_turn", "set_queue_paused":
+	default:
+		return false
+	}
+	switch reason {
+	case "queue_revision_changed":
+		return code == string(protocol.ErrorCodeRevisionConflict)
+	case "queue_item_not_pending", "queue_input_consumed", "recipient_stopping", "recipient_not_running":
+		return code == string(protocol.ErrorCodeConflict)
+	}
+	return false
+}
+
 // Remote is the part of a record that may leave the process: public tokens
 // and counters, a valid application version, and a package only as
 // "third_party". Configuration reasons and command stages use closed lists.
@@ -188,6 +226,70 @@ func Remote(values Fields) Fields {
 		case int64, uint64, bool:
 			if field.disclosure == public {
 				safe[field.name] = value
+			}
+		}
+	}
+	if ref, _ := values["report_ref"].(string); safe["phase"] == Failed && ValidReportRef(ref) {
+		safe["report_ref"] = ref
+	}
+	if safe["phase"] == Failed && safe["area"] == "desktop" {
+		stage, _ := values["stage"].(string)
+		if safe["operation"] == "appearance_save_failed" {
+			reason, _ := values["reason"].(string)
+			if themeInstallDiagnostic(stage, reason) && safe["code"] != string(protocol.ErrorCodeCancelled) {
+				safe["stage"], safe["reason"] = stage, reason
+			}
+		} else {
+			switch stage {
+			case "preflight", "map_selection", "workspace_mutation", "file_search":
+				safe["stage"] = stage
+			}
+		}
+		switch reason, _ := values["reason_code"].(string); reason {
+		case "draft_not_saveable", "selection_unmapped":
+			safe["reason_code"] = reason
+		}
+		if origin, _ := values["origin_operation"].(string); token(origin) {
+			safe["origin_operation"] = origin
+		}
+	}
+	if safe["phase"] == Failed && safe["area"] == "command" && safe["code"] != string(protocol.ErrorCodeCancelled) {
+		stage, _ := values["stage"].(string)
+		if safe["operation"] == "plugin_command" {
+			// Only fixed service categories leave the process, never a plugin
+			// name, handler, action string or arbitrary source kind.
+			switch values["source_kind"] {
+			case "request_plugin_http", "request_provider_http":
+				safe["stage"] = "plugin_http"
+			case "read_plugin_view", "read_plugin_settings", "read_plugin_mcp", "read_plugin_connection":
+				safe["stage"] = "plugin_resources"
+			case "generate_plugin_text", "resolve_plugin_model":
+				safe["stage"] = "plugin_model"
+			case "read_plugin_secret", "list_plugin_keys", "search_plugin_values":
+				safe["stage"] = "plugin_storage"
+			}
+			// A retry has only the normalized category.
+			switch stage {
+			case "plugin_http", "plugin_resources", "plugin_model", "plugin_storage":
+				safe["stage"] = stage
+			}
+		}
+		operation, _ := safe["operation"].(string)
+		code, _ := safe["code"].(string)
+		reason, _ := values["reason_code"].(string)
+		origin, _ := values["origin_operation"].(string)
+		if QueueConflict(operation, origin, code, reason) {
+			if operation == "plugin_command" || operation == "plugin_transaction" {
+				safe["origin_operation"] = origin
+			}
+			safe["reason_code"] = reason
+		}
+		switch stage {
+		case "authorization", "receipt_lookup", "receipt_admit", "transaction", "record_events", "receipt_complete", "command_execute":
+			safe["stage"] = stage
+		case "session_roles", "session_config", "session_create", "session_association", "session_attachments", "session_queue", "session_read", "session_rename", "session_prepare":
+			if safe["operation"] == "start_session" || safe["operation"] == "start_project_task" {
+				safe["stage"] = stage
 			}
 		}
 	}
@@ -281,6 +383,23 @@ func boundedInteger(value any, minimum, maximum uint64) (uint64, bool) {
 	return number, number >= minimum && number <= maximum
 }
 
+func themeInstallDiagnostic(stage, reason string) bool {
+	switch stage {
+	case "validate_selection", "validate_manifest", "validate_snapshot":
+		return reason == "invalid_package"
+	case "verify_digest":
+		return reason == "checksum_mismatch"
+	case "download":
+		return reason == "source_unavailable" || reason == "timeout"
+	case "create_profile", "open_profile", "create_staging", "write", "backup", "publish", "restore":
+		switch reason {
+		case "permission_denied", "not_found", "already_exists", "no_space", "file_locked", "other":
+			return true
+		}
+	}
+	return false
+}
+
 const (
 	tailLines  = 500
 	tailWindow = 1024 * 1024
@@ -290,6 +409,19 @@ const (
 // final mebibyte, each reduced by Remote, one JSON object per line. An empty
 // path gives an empty attachment.
 func Tail(path string) ([]byte, error) {
+	return tail(path, "", time.Time{})
+}
+
+// IncidentTail includes only a short window surrounding a specific error the
+// user chose. Never fall back to sending the full log if the record expired.
+func IncidentTail(path, ref string, since time.Time) ([]byte, error) {
+	if !ValidReportRef(ref) || path == "" {
+		return nil, ErrUnavailable
+	}
+	return tail(path, ref, since)
+}
+
+func tail(path, ref string, since time.Time) ([]byte, error) {
 	if path == "" {
 		return []byte{}, nil
 	}
@@ -303,24 +435,53 @@ func Tail(path string) ([]byte, error) {
 		return nil, err
 	}
 	start := max(info.Size()-tailWindow, 0)
-	if _, err = file.Seek(start, io.SeekStart); err != nil {
+	readStart := start
+	if start > 0 {
+		// Read one byte before the window so a record beginning exactly at
+		// start stays complete; only a partial leading record is discarded.
+		readStart--
+	}
+	if _, err = file.Seek(readStart, io.SeekStart); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, tailWindow))
+	data, err := io.ReadAll(io.LimitReader(file, tailWindow+(start-readStart)))
 	if err != nil {
 		return nil, err
 	}
 	text := strings.ToValidUTF8(string(data), "\uFFFD")
 	if start > 0 {
-		_, text, _ = strings.Cut(text, "\n")
+		if len(data) > 0 && data[0] == '\n' {
+			text = strings.TrimPrefix(text, "\n")
+		} else {
+			_, text, _ = strings.Cut(text, "\n")
+		}
 	}
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if len(lines) > tailLines {
+	if ref != "" {
+		found := false
+		for i := len(lines) - 1; i >= 0; i-- {
+			if !strings.Contains(lines[i], ref) {
+				continue
+			}
+			row, ok := parse(strings.TrimSuffix(lines[i], "\r"), since)
+			if !ok || row["level"] != "ERROR" || row["report_ref"] != ref || row["area"] != "command" {
+				continue
+			}
+			lines = lines[max(0, i-50):min(len(lines), i+21)]
+			found = true
+			break
+		}
+		if !found {
+			return nil, ErrUnavailable
+		}
+	} else if len(lines) > tailLines {
 		lines = lines[len(lines)-tailLines:]
 	}
 	out := []byte{}
 	for _, entry := range lines {
-		if values, valid := parse(strings.TrimSuffix(entry, "\r")); valid {
+		if values, valid := parse(strings.TrimSuffix(entry, "\r"), since); valid {
+			// The selected reference belongs to the report context only.
+			delete(values, "report_ref")
 			encoded, err := json.Marshal(values)
 			if err != nil {
 				continue
@@ -332,12 +493,12 @@ func Tail(path string) ([]byte, error) {
 }
 
 // parse reads a line this package wrote. Anything else is not a record.
-func parse(entry string) (Fields, bool) {
+func parse(entry string, since time.Time) (Fields, bool) {
 	header := strings.SplitN(entry, " ", 4)
 	if len(header) < 3 {
 		return nil, false
 	}
-	if _, err := time.Parse(time.RFC3339Nano, header[0]); err != nil {
+	if at, err := time.Parse(time.RFC3339Nano, header[0]); err != nil || at.Before(since) {
 		return nil, false
 	}
 	level := header[1]

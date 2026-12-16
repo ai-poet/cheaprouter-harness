@@ -98,7 +98,7 @@ func TestStartupIsolatesUnavailablePlugin(t *testing.T) {
 				t.Fatalf("unavailable callback: %+v", response)
 			}
 			turn := commandFixture(t, restarted, queue).Data.(protocol.QueuedTurn)
-			if slices.Contains(turn.Plugins, reference) || !slices.ContainsFunc(turn.Plugins, func(p protocol.PluginReference) bool { return p.Name == "goals" }) {
+			if slices.Contains(turn.Plugins, reference) || !slices.ContainsFunc(turn.Plugins, func(p protocol.PluginReference) bool { return p.Name == "memory" }) {
 				t.Fatal("new turn did not isolate the broken package")
 			}
 			readQueued := protocol.Command{Kind: "read_queued_turn", Data: protocol.CommandReadQueuedTurnPayload{Turn: original.ID}}
@@ -164,7 +164,7 @@ func TestStartupRestoresExactBundledPackages(t *testing.T) {
 	ctx := t.Context()
 	owner := nodeFixture(t)
 	profile := owner.profile.Ownership.Path
-	const missing, changed, removed, olderName = "goals", "memory", "brief", "files"
+	const missing, changed, removed, olderName = "workbuddy", "memory", "brief", "files"
 	olderSource := t.TempDir()
 	if err := os.WriteFile(filepath.Join(olderSource, "plugin.json"), []byte(`{"$schema":"`+plugins.ManifestSchema+`","name":"`+olderName+`","version":"0.0.0"}`), 0o600); err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestStartupRestoresExactBundledPackages(t *testing.T) {
 			case missing:
 				configured, err = store.SavePluginSettings(ctx, db, protocol.CommandSavePluginSettingsPayload{
 					Package: plugins.PackageReference(*info), Values: map[string]json.RawMessage{
-						"turn_limit": json.RawMessage(`17`), "token_budget": json.RawMessage(`3`), "time_limit": json.RawMessage(`5`),
+						"checkin_enabled": json.RawMessage(`true`), "checkin_time": json.RawMessage(`"10:15"`),
 					},
 				})
 				if err != nil {

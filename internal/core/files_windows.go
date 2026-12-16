@@ -136,6 +136,8 @@ func renameFileBetween(source *os.Root, from string, target *os.Root, to string)
 	length := len(name) - 1
 	buffer := make([]byte, int(unsafe.Offsetof(layout.FileName))+2*length)
 	information := (*renameInformation)(unsafe.Pointer(&buffer[0]))
+	// Publication is exclusive: never replace a destination created after
+	// the caller checked it was vacant.
 	information.ReplaceIfExists = 0
 	information.RootDirectory = windows.Handle(targetDirectory.Fd())
 	information.FileNameLength = uint32(2 * length)

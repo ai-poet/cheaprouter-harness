@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -18,9 +19,23 @@ import (
 // its start on standard output, then echoes lines until its input closes.
 func TestMain(suite *testing.M) {
 	if mode, fixture := os.LookupEnv("PROGRAM_FIXTURE"); fixture {
+		if mode == "inherit" {
+			child := exec.CommandContext(context.Background(), os.Args[0])
+			child.Env = []string{"PROGRAM_FIXTURE=hold"}
+			child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+			if _, err := StartGroup(child); err != nil {
+				os.Exit(2)
+			}
+			_ = child.Wait()
+			return
+		}
 		directory, _ := os.Getwd()
 		fmt.Fprintf(os.Stdout, "%d|%s|%s|%s\n", os.Getpid(), directory, strings.Join(os.Args[1:], " "), os.Getenv("PROGRAM_LEAK"))
 		fmt.Fprintln(os.Stderr, "fixture diagnostic")
+		if mode == "hold" {
+			time.Sleep(30 * time.Second)
+			return
+		}
 		if mode == "exit" {
 			os.Exit(3)
 		}
@@ -323,5 +338,50 @@ func TestKillAfterExit(t *testing.T) {
 	process.Kill()
 	if killed != 0 {
 		t.Fatal("Kill signalled the group of a program that had exited")
+	}
+}
+
+func TestKillWithInheritedPipesOutsideGroup(t *testing.T) {
+	process, err := Start(fixtureSpec(t, "inherit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer process.Kill()
+	pid, reader, _ := started(t, process)
+	child, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer child.Kill()
+	read, wrote, killed := make(chan error, 1), make(chan error, 1), make(chan struct{})
+	go func() {
+		_, err := reader.ReadByte()
+		read <- err
+	}()
+	go func() {
+		_, err := process.Stdin.Write(make([]byte, 4<<20))
+		wrote <- err
+	}()
+	go func() {
+		process.Kill()
+		close(killed)
+	}()
+	select {
+	case <-killed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Kill waited for an escaped descendant to close stderr")
+	}
+	for stream, result := range map[string]<-chan error{"stdin": wrote, "stdout": read} {
+		select {
+		case err := <-result:
+			if err == nil {
+				t.Fatalf("%s remained open", stream)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("blocked on %s after Kill", stream)
+		}
+	}
+	if !alive(pid) {
+		t.Fatal("the descendant did not outlive the program")
 	}
 }

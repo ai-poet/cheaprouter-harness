@@ -390,8 +390,12 @@ func (a *App) headerSide(c *ui.Context, f frame, end float32) {
 		if a.pluginDetails() && a.PluginDetailsLabel != "" {
 			label = a.PluginDetailsLabel
 		}
-		kit.IconButtonHint(c.Key("details"), icons.PanelRight, label, a.hint("panel.toggle"), HeaderButton, f.showsPanel).
-			Disabled(!f.fitted || !a.hasDetails()).OnClick(a.togglePanel)
+		button := kit.IconButtonHint(c.Key("details"), icons.PanelRight, label, a.hint("panel.toggle"), HeaderButton, f.showsPanel).
+			Disabled(!f.fitted || !a.hasDetails())
+		if a.panelHint != "" {
+			kit.ShortcutBadge(c, button, a.panelHint)
+		}
+		button.OnClick(a.togglePanel)
 	})
 }
 

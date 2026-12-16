@@ -219,15 +219,23 @@ type retiredLook struct {
 // registry is the themes in use. It is replaced whole, never changed, so
 // every window's frame reads one consistent set.
 type registry struct {
-	packages []*Package
-	looks    map[key]look
-	byWidget map[*ui.Theme]*Palette
+	packages    []*Package
+	looks       map[key]look
+	schemeLooks map[key]look
+	byWidget    map[*ui.Theme]*Palette
 	// neutral is, by a look's widget theme, the one Neutral returns for it.
 	neutral map[*ui.Theme]*ui.Theme
 }
 
 func (r *registry) appearance(id string, dark bool) look {
 	if selected, ok := r.looks[key{id, dark}]; ok {
+		return selected
+	}
+	return r.looks[key{BuiltinID, dark}]
+}
+
+func (r *registry) schemeAppearance(schemeID string, dark bool) look {
+	if selected, ok := r.schemeLooks[key{schemeID, dark}]; ok {
 		return selected
 	}
 	return r.looks[key{BuiltinID, dark}]
@@ -251,7 +259,7 @@ func Packages() []*Package { return current.Load().packages }
 func SetInstalled(installed []*Package) {
 	changing.Lock()
 	defer changing.Unlock()
-	next := &registry{packages: append([]*Package(nil), embeddedPackages...), looks: map[key]look{}, byWidget: map[*ui.Theme]*Palette{}, neutral: map[*ui.Theme]*ui.Theme{}}
+	next := &registry{packages: append([]*Package(nil), embeddedPackages...), looks: map[key]look{}, schemeLooks: map[key]look{}, byWidget: map[*ui.Theme]*Palette{}, neutral: map[*ui.Theme]*ui.Theme{}}
 	for _, pkg := range installed {
 		replaced := false
 		for index, existing := range next.packages {
@@ -295,6 +303,47 @@ func SetInstalled(installed []*Package) {
 				neutral := previous.neutral[styles.widget]
 				rememberRetired(styles.widget, styles.palette, neutral)
 				rememberRetired(neutral, styles.palette, nil)
+			}
+		}
+	}
+	for _, scheme := range colorSchemes {
+		for _, dark := range []bool{false, true} {
+			id := key{scheme.ID, dark}
+			if scheme.ID == "" {
+				next.schemeLooks[id] = next.looks[key{BuiltinID, dark}]
+				continue
+			}
+			var styles look
+			var neutral *ui.Theme
+			if previous != nil {
+				styles = previous.schemeLooks[id]
+			}
+			if styles.palette == nil {
+				value := paletteForScheme(scheme, dark)
+				styles = look{value, build(value)}
+				alternate := *styles.widget
+				alternate.Accent, alternate.AccentHover, alternate.AccentPressed = value.Selected(), value.Selected(), value.Selected()
+				alternate.InactiveAccent, alternate.AccentText = value.Selected(), value.Foreground
+				neutral = &alternate
+			} else {
+				neutral = previous.neutral[styles.widget]
+			}
+			next.schemeLooks[id] = styles
+			next.byWidget[styles.widget] = styles.palette
+			if neutral != nil {
+				next.byWidget[neutral] = styles.palette
+				next.neutral[styles.widget] = neutral
+			}
+		}
+	}
+	if previous != nil {
+		for id, styles := range previous.schemeLooks {
+			if next.schemeLooks[id].widget != styles.widget {
+				neutral := previous.neutral[styles.widget]
+				rememberRetired(styles.widget, styles.palette, neutral)
+				if neutral != nil {
+					rememberRetired(neutral, styles.palette, nil)
+				}
 			}
 		}
 	}
@@ -364,6 +413,11 @@ func Widget(id string, dark bool) *ui.Theme {
 	return current.Load().appearance(id, dark).widget
 }
 
+// SchemeLook returns the palette of a built-in color scheme in a mode.
+func SchemeLook(schemeID string, dark bool) *Palette {
+	return current.Load().schemeAppearance(schemeID, dark).palette
+}
+
 // IsDark resolves the mode against the system's appearance.
 func IsDark(c *ui.Context, m Mode) bool {
 	switch m {
@@ -380,6 +434,20 @@ func IsDark(c *ui.Context, m Mode) bool {
 // switching either repaints the whole window.
 func Apply(c *ui.Context, id string, m Mode) {
 	c.SetTheme(Widget(id, IsDark(c, m)))
+}
+
+// ApplyWithScheme sets the window's theme to pkgID when an installed package is
+// active, or to the selected built-in color scheme otherwise.
+func ApplyWithScheme(c *ui.Context, pkgID, schemeID string, m Mode) {
+	dark := IsDark(c, m)
+	reg := current.Load()
+	if pkgID != "" {
+		if selected, ok := reg.looks[key{pkgID, dark}]; ok {
+			c.SetTheme(selected.widget)
+			return
+		}
+	}
+	c.SetTheme(reg.schemeAppearance(schemeID, dark).widget)
 }
 
 // SidebarItem is the sidebar row fill.
@@ -426,6 +494,19 @@ func (p *Palette) Selected() ui.Color {
 	return fill
 }
 
+// SelectionAccent returns the unified neutral grayscale fill for checked menu
+// items and selected picker rows, clearly visible in dark mode and subtle in
+// light mode.
+func (p *Palette) SelectionAccent() ui.Color {
+	if p.Dark {
+		if p.Variant == nil {
+			return p.Surface
+		}
+		return p.Foreground.Alpha(0.14)
+	}
+	return p.Foreground.Alpha(0.115)
+}
+
 // Floating is the opaque fill of popovers and dialogs, the package's
 // popover.background at full opacity (DialogStyle::floating_surface).
 func (p *Palette) Floating() ui.Color { return p.Popover.Alpha(1) }
@@ -457,6 +538,12 @@ func (p *Palette) Separator() ui.Color {
 		return p.Border
 	}
 	return p.Border.Alpha(0.5)
+}
+
+// WorkspaceBorder keeps card outlines, tree guides and section dividers
+// at the same low contrast against the shared sidebar fill.
+func (p *Palette) WorkspaceBorder() ui.Color {
+	return p.Sidebar.Mix(p.Border.Over(p.Sidebar), 0.45)
 }
 
 // build maps the palette onto MyGo's widget tokens, so built-in controls

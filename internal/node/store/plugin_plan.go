@@ -26,7 +26,7 @@ func CheckPluginPlanAction(ctx context.Context, db *sql.Conn, request protocol.R
 	case "read_installations", "dismiss_installation", "read_plugin_settings", "list_plugin_models", "guide_turn":
 		allowed = true
 	case "dispatch":
-		input, valid := dispatchValue[protocol.CommandDispatchPayload](request.Command.Data)
+		input, valid := protocol.DataAs[protocol.CommandDispatchPayload](request.Command.Data)
 		if valid {
 			switch input.Action.Kind {
 			case "list_handlers", "list_schedules", "list_jobs", "read_job", "read_result":
@@ -38,7 +38,7 @@ func CheckPluginPlanAction(ctx context.Context, db *sql.Conn, request protocol.R
 	switch request.Command.Kind {
 
 	case "use_browser":
-		input, valid := dispatchValue[protocol.CommandUseBrowserPayload](request.Command.Data)
+		input, valid := protocol.DataAs[protocol.CommandUseBrowserPayload](request.Command.Data)
 		if !valid {
 			return invalid("invalid browser operation")
 		}
@@ -59,7 +59,7 @@ func pluginBrowserRequiresApproval(action protocol.BrowserAction) bool {
 	case "tabs", "read", "navigate", "scroll", "back", "forward", "refresh", "open", "focus", "frame", "wait":
 		return false
 	case "screenshot":
-		input, valid := dispatchValue[protocol.BrowserActionScreenshotPayload](action.Data)
+		input, valid := protocol.DataAs[protocol.BrowserActionScreenshotPayload](action.Data)
 		return !valid || input.Save
 	default:
 		return true

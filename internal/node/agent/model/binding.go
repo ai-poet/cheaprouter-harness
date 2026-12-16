@@ -22,9 +22,14 @@ type Binding struct {
 	Config   protocol.SessionConfig
 	Secret   *protocol.Secret
 	Session  protocol.SessionID
+	Turn     protocol.TurnID
+	// Discussion identifies Bot discussion turns.
+	Discussion bool
 }
 type Tool = fantasy.FunctionTool
 type Request struct {
+	// Persistent selects a one-turn behavior for primary inference only.
+	Persistent      PersistentMode
 	System          string
 	Records         []canonical.Record
 	Tools           []Tool
@@ -37,7 +42,7 @@ type Request struct {
 	// service counts as the agent's own.
 	Delegated bool
 
-	audienceProjected bool
+	projection requestProjection
 }
 type transportConfig struct {
 	Kind, Model, Endpoint, Key string
@@ -409,6 +414,10 @@ func transportBinding(binding Binding) (transportConfig, error) {
 		if provider.Authentication == protocol.AuthenticationChatGptOAuth {
 			config.JSON["store"] = false
 			config.Remove = append(config.Remove, "max_output_tokens", "temperature")
+			if config.Kind == "responses" && binding.Session != (protocol.SessionID{}) {
+				// ChatGPT's Responses route uses its session ID for cache affinity.
+				config.Headers["Session-Id"] = binding.Session.String()
+			}
 		}
 		remove := config.RemoveHeaders[:0]
 		for _, name := range config.RemoveHeaders {

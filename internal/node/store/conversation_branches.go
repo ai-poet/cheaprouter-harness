@@ -273,6 +273,10 @@ func replaceConversationTurn(ctx context.Context, db *sql.Conn, node, caller pro
 	if err != nil {
 		return protocol.Output{}, nil, err
 	}
+	// Only now has the replacement inherited its trusted targets.
+	if err = pruneHistoryInputs(ctx, db); err != nil {
+		return protocol.Output{}, nil, err
+	}
 	if err = bindAgentAttachments(ctx, db, turn.ID, current.Worktree, input.Message.Attachments); err != nil {
 		return protocol.Output{}, nil, err
 	}

@@ -3,13 +3,15 @@ package main
 import (
 	"log"
 	"path/filepath"
+	"runtime/debug"
+	"sync"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/telemetry"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // firstFrameGrace covers first-frame GPU shader pipeline compilation (such as
@@ -20,9 +22,15 @@ const firstFrameGrace = 30 * time.Second
 // application's log, and reports them while error reports are on.
 type interfaceReports struct {
 	directory string
-	crash     *telemetry.Crash
-	watchdog  *telemetry.Watchdog
-	visible   map[*mygo.Window]bool
+
+	// Profile replacement can close the backend off the interface thread.
+	mu                    sync.Mutex
+	visible               map[*mygo.Window]bool
+	closed                bool
+	crash                 *telemetry.Crash
+	capturing             bool
+	watchdog              *telemetry.Watchdog
+	offSuspend, offResume func()
 }
 
 // catchCrashes runs once the log is installed. MyGo has no hook that
@@ -38,6 +46,8 @@ func catchCrashes() *interfaceReports {
 	var err error
 	if reports.crash, err = telemetry.CatchCrashes(reports.directory); err != nil {
 		log.Printf("crash traces: %v", err)
+	} else {
+		reports.capturing = true
 	}
 	return reports
 }
@@ -48,16 +58,41 @@ func (reports *interfaceReports) start(control *telemetry.Control) {
 	if reports == nil {
 		return
 	}
+	reports.mu.Lock()
+	defer reports.mu.Unlock()
+	if reports.closed {
+		return
+	}
+	if reports.watchdog != nil {
+		reports.applyLocked()
+		return
+	}
 	control.ReportCrash(reports.crash)
-	reports.watchdog = telemetry.NewWatchdog(telemetry.WatchdogOptions{Ping: mygo.RunOnMain, Directory: reports.directory, Control: control})
-	mygo.Power.OnSuspend(func() { reports.watchdog.Suspended(true) })
-	mygo.Power.OnResume(func() { reports.watchdog.Suspended(false) })
+	reports.crash = nil
+	watchdog := telemetry.NewWatchdog(telemetry.WatchdogOptions{
+		Ping: mygo.App.WhenReady, Directory: reports.directory, Control: control,
+	})
+	reports.watchdog = watchdog
+	reports.applyLocked()
+	reports.offSuspend = mygo.Power.OnSuspend(func() { watchdog.Suspended(true) })
+	reports.offResume = mygo.Power.OnResume(func() { watchdog.Suspended(false) })
+}
+
+// Watchdog methods remain safe after Close, including delayed frame callbacks.
+func (reports *interfaceReports) currentWatchdog() *telemetry.Watchdog {
+	if reports == nil {
+		return nil
+	}
+	reports.mu.Lock()
+	defer reports.mu.Unlock()
+	return reports.watchdog
 }
 
 // watch follows one window: each frame it starts is interface activity, and
 // a hang counts only while some window is on screen.
 func (reports *interfaceReports) watch(window *mygo.Window, app *shell.App) {
-	if reports == nil || reports.watchdog == nil {
+	watchdog := reports.currentWatchdog()
+	if watchdog == nil {
 		return
 	}
 	presented := false
@@ -66,15 +101,15 @@ func (reports *interfaceReports) watch(window *mygo.Window, app *shell.App) {
 	app.Hooks.BeforeFrame = func(c *ui.Context) {
 		if !presented {
 			presented = true
-			end := reports.extend(firstFrameGrace)
+			end := watchdog.Extend(firstFrameGrace)
 			endWarmup = end
-			reports.watchdog.Touch()
-			go mygo.RunOnMain(func() {
+			watchdog.Touch()
+			mygo.App.WhenReady(func() {
 				end()
-				reports.watchdog.Touch()
+				watchdog.Touch()
 			})
 		} else {
-			reports.watchdog.Touch()
+			watchdog.Touch()
 		}
 		if before != nil {
 			before(c)
@@ -82,12 +117,13 @@ func (reports *interfaceReports) watch(window *mygo.Window, app *shell.App) {
 	}
 	shown := func(visible bool) func() {
 		return func() {
+			reports.mu.Lock()
+			defer reports.mu.Unlock()
 			reports.visible[window] = visible
-			reports.apply()
+			reports.applyLocked()
 		}
 	}
-	reports.visible[window] = true
-	reports.apply()
+	shown(true)()
 	window.OnShow(shown(true))
 	window.OnRestore(shown(true))
 	window.OnHide(shown(false))
@@ -96,23 +132,19 @@ func (reports *interfaceReports) watch(window *mygo.Window, app *shell.App) {
 		if endWarmup != nil {
 			endWarmup()
 		}
+		reports.mu.Lock()
+		defer reports.mu.Unlock()
 		delete(reports.visible, window)
-		reports.apply()
+		reports.applyLocked()
 	})
 }
 
 func (reports *interfaceReports) pause() func() {
-	if reports == nil || reports.watchdog == nil {
-		return func() {}
-	}
-	return reports.watchdog.Pause()
+	return reports.currentWatchdog().Pause()
 }
 
 func (reports *interfaceReports) extend(limit time.Duration) func() {
-	if reports == nil || reports.watchdog == nil {
-		return func() {}
-	}
-	return reports.watchdog.Extend(limit)
+	return reports.currentWatchdog().Extend(limit)
 }
 
 func callPause(pause func() func()) func() {
@@ -122,16 +154,44 @@ func callPause(pause func() func()) func() {
 	return pause()
 }
 
-func (reports *interfaceReports) apply() {
+func (reports *interfaceReports) applyLocked() {
+	watchdog := reports.watchdog
+	if watchdog == nil {
+		return
+	}
 	visible := false
 	for _, shown := range reports.visible {
 		visible = visible || shown
 	}
-	reports.watchdog.Visible(visible)
+	watchdog.Visible(visible)
+}
+
+func (reports *interfaceReports) stopWatchdogLocked() {
+	if reports.offSuspend != nil {
+		reports.offSuspend()
+		reports.offSuspend = nil
+	}
+	if reports.offResume != nil {
+		reports.offResume()
+		reports.offResume = nil
+	}
+	if reports.watchdog != nil {
+		reports.watchdog.Close()
+		reports.watchdog = nil
+	}
 }
 
 func (reports *interfaceReports) close() {
-	if reports != nil && reports.watchdog != nil {
-		reports.watchdog.Close()
+	if reports == nil {
+		return
+	}
+	reports.mu.Lock()
+	defer reports.mu.Unlock()
+	reports.closed = true
+	reports.crash = nil
+	reports.stopWatchdogLocked()
+	if reports.capturing {
+		reports.capturing = false
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
 	}
 }

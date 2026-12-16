@@ -142,18 +142,20 @@ func (a *App) openFeature(c *ui.Context, id string) {
 // settings at the bottom.
 func (a *App) rail(c *ui.Context) {
 	ui.Column(c.Key("rail")).Width(RailWidth).Shrink(0).Padding(8, 0).Gap(8).AlignItems(ui.Center).Children(func() {
-		for _, id := range a.features {
-			f, ok := a.lookupFeature(id)
-			if !ok || a.unpinned[id] {
-				continue
-			}
+		position := 0
+		for f := range a.pinnedFeatures {
 			label := i18n.T(c, f.Label)
-			btn := railChosen(c, kit.IconButton(c.Key(f.ID), f.Icon, label, RailButton, a.feature() == f.ID), a.feature() == f.ID).OnClick(func() { a.openFeature(c, f.ID) })
+			btn := railChosen(c, kit.IconButton(c.Key(f.ID), f.Icon, label, RailButton, a.feature() == f.ID), a.feature() == f.ID)
+			if hint := a.railHint(position); hint != "" {
+				kit.ShortcutBadge(c, btn, hint)
+			}
 			if a.featureUnreadCount(f.ID) > 0 {
 				drawRailDot(c, btn)
 			}
+			btn.OnClick(func() { a.openFeature(c, f.ID) })
+			position++
 		}
-		a.moreButton(c)
+		a.moreButton(c, a.railHint(position))
 		ui.Spacer(c)
 		a.bell(c)
 		if transfers.Visible(a.installs) {
@@ -183,12 +185,15 @@ type featureDrag struct{ id string }
 // moreButton is More: every feature in a popover to its right, each opening
 // it, with a pin that keeps it on the rail; rows drag to reorder, Market
 // staying last.
-func (a *App) moreButton(c *ui.Context) {
+func (a *App) moreButton(c *ui.Context, hint string) {
 	p := theme.Of(c)
 	label := i18n.T(c, "features_all")
 	b := railChosen(c, kit.IconButton(c.Key("more"), icons.Ellipsis, label, RailButton, a.more), a.more).OnClick(func() { a.more = !a.more })
 	if a.moreHasUnread() {
 		drawRailDot(c, b)
+	}
+	if hint != "" {
+		kit.ShortcutBadge(c, b, hint)
 	}
 	b.HasPopup(ui.PopupMenu).Expanded(a.more)
 	panel := kit.Popover(c, b, &a.more, func() {

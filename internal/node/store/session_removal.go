@@ -200,6 +200,9 @@ func PruneRemovedSessions(ctx context.Context, db *sql.Conn) error {
 // those turns. Canonical history stays. It runs in the removing transaction;
 // the files follow after the commit.
 func pruneRemovedSessions(ctx context.Context, db *sql.Conn) error {
+	if err := pruneHistoryInputs(ctx, db); err != nil {
+		return err
+	}
 	if err := pruneRemovedArtifacts(ctx, db); err != nil {
 		return err
 	}

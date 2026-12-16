@@ -48,3 +48,29 @@ func TestUsageSummaryRetainsEntryForIdenticalPositions(t *testing.T) {
 		t.Fatalf("same target request collapsed across entries: %+v %v", summary, err)
 	}
 }
+
+func TestUsageSummaryMergesCacheReadResponses(t *testing.T) {
+	var sources []usageSource
+	for index, metrics := range []protocol.UsageMetrics{
+		{Responses: 2, CacheReadResponses: 1, Tokens: &protocol.ConversationUsage{Input: 4, Output: 3}},
+		{Responses: 1, Tokens: &protocol.ConversationUsage{}},
+		{Responses: 3, CacheReadResponses: 2, Tokens: &protocol.ConversationUsage{Input: 7, Output: 1}},
+	} {
+		node := protocol.NodeID{byte(index + 1)}
+		report := &protocol.UsageReport{
+			Totals: metrics,
+			Days:   []protocol.UsagePoint{{StartMs: 1_700_000_000_000, Metrics: metrics}},
+			Recent: []protocol.UsagePoint{{StartMs: 1_700_000_000_000, Metrics: metrics}},
+		}
+		sources = append(sources, usageSource{Node: node, Entry: node, View: usageView{Report: report}})
+	}
+	summary, err := summarizeUsage(sources)
+	if err != nil || summary == nil || len(summary.Days) != 1 || len(summary.Recent) != 1 {
+		t.Fatalf("unexpected merged usage summary: %+v, %v", summary, err)
+	}
+	if summary.Totals.Responses != 6 || summary.Totals.CacheReadResponses != 3 ||
+		summary.Days[0].Metrics.CacheReadResponses != 3 ||
+		summary.Recent[0].Metrics.CacheReadResponses != 3 {
+		t.Fatalf("merged cache read responses = totals:%+v day:%+v recent:%+v", summary.Totals, summary.Days[0].Metrics, summary.Recent[0].Metrics)
+	}
+}

@@ -17,21 +17,21 @@ func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profi
 	if requestsDirectory(draft.Association) {
 		id, err := prepareContactStart(ctx, db, &draft, draft.ReuseExisting)
 		if err != nil {
-			return protocol.Output{}, nil, err
+			return protocol.Output{}, nil, commandFailed("session_prepare", err)
 		}
 		if id != (protocol.SessionID{}) {
 			session, err = ReadSession(ctx, db, id)
 			if err != nil {
-				return protocol.Output{}, nil, err
+				return protocol.Output{}, nil, commandFailed("session_read", err)
 			}
 		} else {
 			effective, err := startSessionConfig(ctx, db, draft)
 			if err != nil {
-				return protocol.Output{}, nil, err
+				return protocol.Output{}, nil, commandFailed("session_config", err)
 			}
 			session, changes, err = createContactSession(ctx, db, node, profile, draft, effective, nil)
 			if err != nil {
-				return protocol.Output{}, nil, err
+				return protocol.Output{}, nil, commandFailed("session_create", err)
 			}
 		}
 	} else {
@@ -44,21 +44,21 @@ func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profi
 		}
 	}
 	if err = validateAgentInput(draft.Message); err != nil {
-		return protocol.Output{}, nil, err
+		return protocol.Output{}, nil, commandFailed("session_prepare", err)
 	}
 	if err = validateAgentReferences(ctx, db, session, draft.Message, nil); err != nil {
-		return protocol.Output{}, nil, err
+		return protocol.Output{}, nil, commandFailed("session_prepare", err)
 	}
 	turn, err := admitTurn(ctx, db, node, caller, request, session, protocol.ConversationRunKindTask, true, module)
 	if err != nil {
-		return protocol.Output{}, nil, err
+		return protocol.Output{}, nil, commandFailed("session_queue", err)
 	}
 	if err = bindAgentAttachments(ctx, db, turn.ID, session.Worktree, draft.Message.Attachments); err != nil {
-		return protocol.Output{}, nil, err
+		return protocol.Output{}, nil, commandFailed("session_attachments", err)
 	}
 	session, err = ReadSession(ctx, db, session.ID)
 	if err != nil {
-		return protocol.Output{}, nil, err
+		return protocol.Output{}, nil, commandFailed("session_read", err)
 	}
 	return protocol.Output{Kind: "queued_turn", Data: turn}, append(changes, protocol.Event{Kind: "task_started", Data: protocol.EventTaskStartedPayload{Session: &session, Turn: turn}}), nil
 }
@@ -66,32 +66,32 @@ func startSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profi
 func createOrdinaryStartSession(ctx context.Context, db *sql.Conn, node protocol.NodeID, profile string, draft protocol.ConversationStart) (protocol.Session, error) {
 	effective, err := startSessionConfig(ctx, db, draft)
 	if err != nil {
-		return protocol.Session{}, err
+		return protocol.Session{}, commandFailed("session_config", err)
 	}
 	if draft.Association != nil {
 		if err := validateSessionAssociation(*draft.Association); err != nil {
-			return protocol.Session{}, err
+			return protocol.Session{}, commandFailed("session_prepare", err)
 		}
 	}
 	roles, err := captureStartRoles(ctx, db, node, draft)
 	if err != nil {
-		return protocol.Session{}, err
+		return protocol.Session{}, commandFailed("session_roles", err)
 	}
 	output, _, err := createSession(ctx, db, node, profile, protocol.CommandCreateSessionPayload{Project: draft.Project, Worktree: draft.Worktree, Config: &effective}, roles)
 	if err != nil {
-		return protocol.Session{}, err
+		return protocol.Session{}, commandFailed("session_create", err)
 	}
 	session := output.Data.(protocol.Session)
 	if draft.Association != nil {
 		association := *draft.Association
 		association.Directory = ""
 		if err := insertSessionAssociation(ctx, db, session.ID, association); err != nil {
-			return protocol.Session{}, err
+			return protocol.Session{}, commandFailed("session_association", err)
 		}
 	}
 	output, _, err = renameSession(ctx, db, protocol.CommandRenameSessionPayload{Session: session.ID, ExpectedRevision: session.Revision, Title: draft.Title})
 	if err != nil {
-		return protocol.Session{}, err
+		return protocol.Session{}, commandFailed("session_rename", err)
 	}
 	return output.Data.(protocol.Session), nil
 }

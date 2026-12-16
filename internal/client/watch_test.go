@@ -731,3 +731,48 @@ func TestWatchViewIncludesSessionLanesAndSnapshotUnchanged(t *testing.T) {
 		t.Fatalf("unchanged notification view = %+v, want snapshot_unchanged=true with nil snapshot", second)
 	}
 }
+
+func TestRefreshAcceptsAuthoritativeSnapshotAfterRestore(t *testing.T) {
+	t.Parallel()
+	initial := projectionSnapshot(50)
+	initial.Sessions = []protocol.Session{projectionSession(1, 1)}
+	restored := projectionSnapshot(40)
+	failed := &clientSubscription{closed: make(chan struct{}), failure: fault(protocol.ErrorCodePermissionDenied, "denied")}
+	transport := &clientTransport{subscriptions: []*clientSubscription{
+		testSubscription(initial),
+		failed,
+		testSubscription(restored),
+	}}
+	controller := New(transport)
+	t.Cleanup(func() {
+		if err := controller.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := controller.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Snapshot(); !controller.Connected() || got.Cursor != 50 || len(got.Sessions) != 1 {
+		t.Fatalf("initial snapshot = cursor %d sessions %d connected %v", got.Cursor, len(got.Sessions), controller.Connected())
+	}
+	genBeforeFailed := controller.project.generation
+	if err := controller.Refresh(t.Context()); faultCode(err) != protocol.ErrorCodePermissionDenied {
+		t.Fatalf("failed refresh = %v", err)
+	}
+	if controller.project.generation != genBeforeFailed {
+		t.Fatalf("failed Next advanced projection generation: got %d, want %d", controller.project.generation, genBeforeFailed)
+	}
+	if err := controller.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := controller.Snapshot()
+	if !controller.Connected() || got.Cursor != 40 || len(got.Sessions) != 0 {
+		t.Fatalf("restored snapshot: connected=%v cursor=%d sessions=%d", controller.Connected(), got.Cursor, len(got.Sessions))
+	}
+	generation := controller.project.generation
+	for _, late := range []struct{ generation, cursor uint64 }{{generation - 1, 51}, {generation, 39}} {
+		if applied, err := controller.project.Apply(late.generation, protocol.Update{Kind: "snapshot", Data: projectionSnapshot(late.cursor)}); err != nil || applied != Ignored {
+			t.Fatalf("late snapshot %v: %v %v", late, applied, err)
+		}
+	}
+}

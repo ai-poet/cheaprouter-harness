@@ -35,6 +35,7 @@ func (r *Runtime) openInsight(c *ui.Context, p *insightsPage, row protocol.Usage
 				}
 				session, ok := detail[protocol.Session](out.Data)
 				if err != nil || out.Kind != "session" || !ok || session.ID != row.Session {
+					owner.rememberDiagnostic(err)
 					kit.Toast(c, kit.Failed, i18n.T(c, "unavailable"))
 					return
 				}

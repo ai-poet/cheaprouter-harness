@@ -436,6 +436,9 @@ func insertAgentTurn(ctx context.Context, db *sql.Conn, caller protocol.NodeID, 
 	run.Status = protocol.ConversationStatusQueued
 	run.Speaker, run.InputSpeaker = value.Speaker, value.InputSpeaker
 	run.Silent, run.Module, run.TurnOrigin = value.Config.Silent, settings.module, settings.turnOrigin
+	if err = recordHistoryInputSource(ctx, db, caller, request, run, session); err != nil {
+		return value, err
+	}
 	body, err := encode(run)
 	if err != nil {
 		return value, err
@@ -500,6 +503,14 @@ func ClaimNext(ctx context.Context, db *sql.Conn, now time.Time, held ...protoco
 		}
 	}
 }
+
+// IsLongTask is shared by run publication and the execution policy. Long-task
+// execution is not enabled in this baseline, so admitted and claimed runs
+// never advertise long-task capability.
+func (inv *AgentInvocation) IsLongTask() bool {
+	return false
+}
+
 func claimAgentInvocation(ctx context.Context, db *sql.Conn, turn protocol.TurnID, now time.Time) (*AgentInvocation, []protocol.Event, error) {
 	origin, err := OriginalTurnUser(ctx, db, turn)
 	if err != nil {
@@ -659,6 +670,7 @@ func claimAgentInvocation(ctx context.Context, db *sql.Conn, turn protocol.TurnI
 		}
 	}
 	run.Status = protocol.ConversationStatusRunning
+	run.LongTask = inv.IsLongTask()
 	ms := now.UnixMilli()
 	run.StartedMs = &ms
 	inv.Run = run

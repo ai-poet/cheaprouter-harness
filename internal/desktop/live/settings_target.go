@@ -190,6 +190,7 @@ func (r *Runtime) nodeSettingsFrame() {
 	if owner == nil {
 		return
 	}
+	root.followTelemetry()
 	owner.teamsFrame()
 	owner.followConnectorPackages()
 	if owner.snapshot().PowerSettingsRevision != owner.powerObservedRevision && !root.App.Settings.Power.Pending {
@@ -212,6 +213,8 @@ func (r *Runtime) showNodeSettings(owner *Runtime) {
 	}
 	root.settingsShown = owner
 	root.settingsGeneration++
+	root.clearRecentDiagnostic()
+	root.readTelemetry()
 	m := root.App.Settings
 	m.CloseNodeDialogs()
 	// Without a Node the controls wait, as the other host pages do.

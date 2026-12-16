@@ -121,6 +121,7 @@ func (r *Runtime) installMarketBot(id, digest string) {
 	m.SetBusy(busy, true)
 	r.executeScoped("teams/market-bot/"+id, protocol.Command{Kind: "install_market_bot", Data: choice},
 		func(c *ui.Context, _ protocol.Output, err error) {
+			r.rememberDiagnostic(err)
 			outcome, key := teamOutcome(err), "market_installed"
 			switch outcome {
 			case kit.Conflict:

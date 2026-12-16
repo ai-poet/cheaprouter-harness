@@ -14,6 +14,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/google/uuid"
 )
 
 // Command diagnostics: the kind and identifiers of every command that changes
@@ -154,12 +155,12 @@ func (node *Node) attachLogging() {
 	}
 	node.logs = true
 	_ = logging.Retain(node.profile.Ownership.Path)
-	logging.SetReport(node.telemetry.Record)
+	logging.SetReportWithTrace(node.telemetry.RecordWithTrace)
 }
 
 func (node *Node) detachLogging() {
 	if node.logs {
-		logging.SetReport(nil)
+		logging.SetReportWithTrace(nil)
 	}
 }
 
@@ -171,17 +172,23 @@ func (node *Node) commandSpan(caller protocol.NodeID, request protocol.Request) 
 		return nil
 	}
 	class, name := commandObservation(request.Command), request.Command.Kind
+	var sourceKind string
 	switch {
 	case name == "read_plugin_conversation_value":
-		name = "read_conversation_value"
+		sourceKind, name = name, "read_conversation_value"
 	case class == changing || class == traced || class == slow:
 	case request.Plugin != nil:
-		name = "plugin_command"
+		// Only classified reads and other known transient commands reach this
+		// branch. Keep their kind locally without changing remote grouping.
+		sourceKind, name = name, "plugin_command"
 	case class == workspaceRead || class == readOnly || class == transfer:
 	default:
 		return nil
 	}
 	attrs := []slog.Attr{slog.String("command", name), slog.String("operation", name), slog.String("node", node.ID().String()), slog.String("caller", caller.String()), slog.String("request", request.ID.String())}
+	if sourceKind != "" {
+		attrs = append(attrs, slog.String("source_kind", sourceKind))
+	}
 	attrs = append(attrs, commandIdentifiers(request.Command.Data)...)
 	if plugin := request.Plugin; plugin != nil {
 		attrs = append(attrs, slog.String("package", plugin.Package.Name), slog.String("digest", plugin.Package.Digest), slog.Uint64("settings_revision", plugin.Package.SettingsRevision))
@@ -215,10 +222,10 @@ func (node *Node) commandSpan(caller protocol.NodeID, request protocol.Request) 
 // rejectCommand records a refusal. Expected refusals are warnings; a
 // cancelled command, or any refusal of a read whose caller has gone, is the
 // caller's own act and not a failure.
-func rejectCommand(span *logging.Span, kind string, fault *protocol.Fault, abandoned bool) {
+func rejectCommand(span *logging.Span, kind string, fault *protocol.Fault, abandoned bool) *protocol.Fault {
 	if abandoned || fault.Code == protocol.ErrorCodeCancelled {
 		span.Finish(logging.Cancelled, string(protocol.ErrorCodeCancelled), false)
-		return
+		return fault
 	}
 	diagnostic := fault.Details != nil && fault.Details.Kind == "system_diagnostic"
 	if report, found := faultDiagnostic(fault); found {
@@ -253,7 +260,10 @@ func rejectCommand(span *logging.Span, kind string, fault *protocol.Fault, aband
 			expected = true
 		}
 	}
-	span.Finish(logging.Failed, string(fault.Code), expected && !diagnostic)
+	warn := expected && !diagnostic
+	delivered := reportFault(span, fault, !warn)
+	span.Finish(logging.Failed, string(fault.Code), warn)
+	return delivered
 }
 
 func faultDiagnostic(fault *protocol.Fault) (protocol.NotificationSystemSystemDiagnostic, bool) {
@@ -285,24 +295,39 @@ func rememberRoleCapture(ctx context.Context, err error) {
 	}
 }
 
-// Mark only the delivery: stored receipts and shared handler results keep their original fault.
-func classifiedDelivery(original *protocol.Fault) *protocol.Fault {
+// reportFault correlates a single failure delivery, not the durable request.
+// Never modify a fault owned by a stored receipt, shared result or handler.
+func reportFault(span *logging.Span, original *protocol.Fault, incident bool) *protocol.Fault {
 	if original.Code == protocol.ErrorCodeCancelled {
 		return original
 	}
-	fault := *original
-	fault.ReportOwned = true
-	return &fault
+	f := *original
+	f.ReportRef = uuid.NewString()
+	f.ReportOwned = true
+	f.ReportIncident = incident
+	span.Set(slog.String("report_ref", f.ReportRef))
+	if f.Details != nil && f.Details.Kind == "model_request" {
+		if details, ok := protocol.DataAs[protocol.FaultDetailsModelRequestPayload](f.Details.Data); ok {
+			switch details.Reason {
+			case protocol.ModelFailureRequest, protocol.ModelFailureUnauthorized, protocol.ModelFailureRateLimited, protocol.ModelFailureQuota:
+				span.Set(slog.String("cause_category", string(details.Reason)))
+			}
+		}
+	}
+	return &f
 }
 
 // Dispatch admits a command and observes every one that changes data.
 func (node *Node) Dispatch(ctx context.Context, caller protocol.NodeID, request protocol.Request) (link.Admission, error) {
+	kind := request.Command.Kind
 	span := node.commandSpan(caller, request)
+	var trace *commandTrace
 	var record commandLogContext
 	if span != nil {
+		trace = &commandTrace{}
 		ctx = context.WithValue(ctx, roleCaptureLogKey{}, &record)
 	}
-	accepted, err := node.admitCommand(ctx, caller, request)
+	accepted, err := node.admitCommand(ctx, caller, request, trace)
 	if err != nil {
 		var stopped admissionStopped
 		if errors.As(err, &stopped) {
@@ -317,22 +342,23 @@ func (node *Node) Dispatch(ctx context.Context, caller protocol.NodeID, request 
 		return accepted, err
 	}
 	if err != nil {
+		abandoned := !request.Command.Durable() && ctx.Err() != nil
+		span.Set(logging.StackAttr(err))
+		trace.apply(span)
 		var fault *protocol.Fault
 		if !errors.As(err, &fault) || fault == nil {
 			var value protocol.Fault
 			if errors.As(err, &value) {
 				fault = &value
-			} else {
-				fault = nodeFault(err).(*protocol.Fault)
 			}
 		}
-		if request.Command.Durable() || ctx.Err() == nil {
-			if delivered := classifiedDelivery(fault); delivered != fault {
-				fault, err = delivered, delivered
-			}
+		if fault == nil {
+			fault = nodeFault(err).(*protocol.Fault)
 		}
 		span.Set(slog.String("command_stage", "admission"))
-		rejectCommand(span, request.Command.Kind, fault, !request.Command.Durable() && ctx.Err() != nil)
+		if delivered := rejectCommand(span, kind, fault, abandoned); delivered != fault {
+			err = delivered
+		}
 		return accepted, err
 	}
 	span.Set(slog.Bool("durable", accepted.Receipt.Durable))
@@ -352,15 +378,12 @@ func (node *Node) Dispatch(ctx context.Context, caller protocol.NodeID, request 
 			}
 			return
 		case result.Fault != nil:
-			if accepted.Receipt.Durable || ctx.Err() == nil {
-				result.Fault = classifiedDelivery(result.Fault)
-			}
 			if capture := record.capture; capture != nil {
 				span.Set(slog.String("role", capture.Role.String()))
 				span.Set(slog.String("provider", capture.Provider.String()))
 			}
-			span.Set(slog.String("command_stage", "completion"))
-			rejectCommand(span, request.Command.Kind, result.Fault, !accepted.Receipt.Durable && ctx.Err() != nil)
+			abandoned := !accepted.Receipt.Durable && ctx.Err() != nil
+			result.Fault = trace.finishFailure(span, kind, result.Fault, abandoned)
 		default:
 			observeOutput(span, request, result.Output)
 			span.Finish(logging.Completed, "", false)
@@ -368,6 +391,37 @@ func (node *Node) Dispatch(ctx context.Context, caller protocol.NodeID, request 
 		completion <- result
 	}()
 	return accepted, nil
+}
+
+func (trace *commandTrace) finishFailure(span *logging.Span, kind string, fault *protocol.Fault, abandoned bool) *protocol.Fault {
+	span.Set(slog.String("command_stage", "completion"))
+	if !abandoned && fault.Code != protocol.ErrorCodeCancelled {
+		// A read callback can propagate the exact fault already classified by
+		// an inner Dispatch. Keep the reference through the desktop delivery.
+		if kind == "read_plugin_callback" && fault.ReportOwned && logging.ValidReportRef(fault.ReportRef) {
+			span.Set(slog.String("report_ref", fault.ReportRef))
+			span.Finish(logging.Failed, string(fault.Code), true)
+			return fault
+		}
+		if trace.replayed {
+			// Correlate this delivery without offering the replay as a new incident.
+			fault = reportFault(span, fault, false)
+			span.Set(slog.String("stage", "receipt_lookup"))
+			span.Finish(logging.Failed, string(fault.Code), true)
+			return fault
+		}
+		if fault.Details == nil && logging.QueueConflict(kind, trace.queueOperation, string(fault.Code), trace.queueReason) {
+			if trace.queueOperation != "" {
+				span.Set(slog.String("origin_operation", trace.queueOperation))
+			}
+			span.Set(slog.String("reason_code", trace.queueReason))
+			fault = reportFault(span, fault, false)
+			span.Finish(logging.Failed, string(fault.Code), true)
+			return fault
+		}
+	}
+	trace.apply(span)
+	return rejectCommand(span, kind, fault, abandoned)
 }
 
 // observeOutput adds a result's identifiers and status, never its content.

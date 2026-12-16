@@ -588,8 +588,8 @@ func TestAgentManagementTools(t *testing.T) {
 	})
 
 	// An artifact belongs to its conversation and a package's values to the
-	// package: neither asks the user at any permission level. A plain script
-	// handler asks for nothing either. Only the artifact survives Plan mode.
+	// package: neither asks the user at any permission level. Only the artifact
+	// survives Plan mode.
 	for _, level := range []struct {
 		name       string
 		mode       protocol.WorkMode
@@ -610,11 +610,7 @@ func TestAgentManagementTools(t *testing.T) {
 						{"brief", "write_brief", `{"title":"Notes","html":"<p>Outline</p>"}`},
 						{"memory", "save_memory", `{"kind":"user","title":"Editor theme","body":"Prefers a dark theme"}`},
 					}
-					// The goals package offers no writing tool to a planning
-					// turn. Its plain update handler asks for nothing; with no
-					// goal set it answers that, so no goal turns follow.
-					// create_goal declares that it asks and is covered with
-					// the goal loop.
+					// The retired goals package must not handle the call.
 					if level.mode != protocol.WorkModePlan {
 						calls = append(calls, [3]string{"goal", "update_goal", `{"status":"paused"}`})
 					}
@@ -629,11 +625,11 @@ func TestAgentManagementTools(t *testing.T) {
 			if refused := strings.Contains(results["memory"], "planning mode permits read-only tools"); refused != planning {
 				t.Errorf("memory under %s returned %.300q", level.name, results["memory"])
 			}
-			if !planning && (strings.Contains(results["memory"], "permission_denied") || !strings.Contains(results["goal"], "No goal is set")) {
+			if !planning && (strings.Contains(results["memory"], "permission_denied") || !strings.Contains(results["goal"], "This tool call was not handled.")) {
 				t.Errorf("own storage was not reached: %.300q, %.300q", results["memory"], results["goal"])
 			}
 			// The artifact and, outside Plan, the memory transaction record
-			// their storage authority; the plain goal handlers record none.
+			// their storage authority; the unhandled call records none.
 			expected := 2
 			if planning {
 				expected = 1

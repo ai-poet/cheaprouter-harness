@@ -92,6 +92,11 @@ func (node *Node) dispatchCaptured(ctx context.Context, caller protocol.NodeID, 
 }
 
 func (node *Node) authorizeCommand(ctx context.Context, caller protocol.NodeID, request protocol.Request) (context.Context, error) {
+	verified, err := node.authorizeCommandRaw(ctx, caller, request)
+	return verified, nodeFault(err)
+}
+
+func (node *Node) authorizeCommandRaw(ctx context.Context, caller protocol.NodeID, request protocol.Request) (context.Context, error) {
 	var verified context.Context
 	err := node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
 		var user protocol.User
@@ -117,7 +122,7 @@ func (node *Node) authorizeCommand(ctx context.Context, caller protocol.NodeID, 
 		}
 		return node.authorizeCommandDB(verified, db, caller, request)
 	})
-	return verified, nodeFault(err)
+	return verified, err
 }
 
 func (node *Node) authorizeCommandDB(ctx context.Context, db *sql.Conn, caller protocol.NodeID, request protocol.Request) error {

@@ -41,17 +41,18 @@ type Attempt struct {
 	// RetryLimit is the last resend allowed if the current failure streak continues.
 	RetryLimit uint64
 	// RetryDelay is the wait before the next attempt; nil on the last attempt.
-	RetryDelay        *time.Duration
-	Status            *uint16
-	EndKind           *protocol.ConversationObservationEndKind
-	GatewayRequestID  *string
-	ResponseUs        *uint64
-	RequestBytes      *uint64
-	DispatchUs        *uint64
-	RequestSentUs     *uint64
-	Categories        []protocol.ConversationObservationCategory
-	CompleteContext   bool
-	ReasoningStreamed bool
+	RetryDelay         *time.Duration
+	Status             *uint16
+	EndKind            *protocol.ConversationObservationEndKind
+	GatewayRequestID   *string
+	ResponseUs         *uint64
+	RequestBytes       *uint64
+	DispatchUs         *uint64
+	RequestSentUs      *uint64
+	Categories         []protocol.ConversationObservationCategory
+	CompleteContext    bool
+	ReasoningStreamed  bool
+	PersistentFallback bool
 }
 
 func PartUsage(part fantasy.StreamPart) canonical.Usage {
@@ -91,6 +92,27 @@ func mergeUsage(previous, current canonical.Usage) canonical.Usage {
 	return previous
 }
 
+type accountRefreshKey struct{}
+
+type accountRefresh struct {
+	binding   Binding
+	authorize func(context.Context) (Binding, error)
+	build     func(context.Context, Binding) (fantasy.LanguageModel, error)
+}
+
+// WithAccountRefresh rechecks the captured account after backoff or a shared
+// cooldown. Only the transport credentials may change during a request.
+func WithAccountRefresh(ctx context.Context, binding Binding, authorize func(context.Context) (Binding, error), build func(context.Context, Binding) (fantasy.LanguageModel, error)) context.Context {
+	if binding.Provider.Authentication == protocol.AuthenticationApiKey || authorize == nil || build == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, accountRefreshKey{}, accountRefresh{binding, authorize, build})
+}
+
+func sameCredentialRef(a, b *protocol.CredentialRef) bool {
+	return a == nil && b == nil || a != nil && b != nil && *a == *b
+}
+
 // MainRetries bounds resends of one main or summary request. Both also share
 // the request's cumulative wait budget, regardless of the transient cause.
 const MainRetries = 10
@@ -98,6 +120,22 @@ const MainRetries = 10
 // Run uses reset to discard provisional output before replaying an interrupted attempt.
 // Without it, main output that escaped to the consumer cannot be retried safely.
 func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.Call, purpose Purpose, timer clock.Clock, observe func(Attempt) error, yield func(fantasy.StreamPart) bool, reset func()) error {
+	return RunWithRecovery(ctx, languageModel, call, purpose, timer, observe, yield, StreamRecovery{Reset: reset})
+}
+
+// StreamRecovery describes provisional state owned by the stream consumer.
+type StreamRecovery struct {
+	Reset func()
+	// Empty certifies that a completed main response has no usable content
+	// and can be discarded. It is called only when Reset is available.
+	Empty func() bool
+}
+
+// RunWithRecovery keeps transport failures and empty responses within one
+// logical request, including its wait budget, attempts and diagnostics.
+func RunWithRecovery(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.Call, purpose Purpose, timer clock.Clock, observe func(Attempt) error, yield func(fantasy.StreamPart) bool, recovery StreamRecovery) error {
+	reset := recovery.Reset
+	seenStream := false
 	buffered := purpose == SummaryPurpose || purpose == NativePurpose
 	schedule := newRetryPolicy()
 	cooldowns, cooldownKey := cooldownFromContext(ctx)
@@ -108,46 +146,87 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 	tryHTTP1 := sdk != nil && (sdk.preferHTTP1.Load() || defaultHTTP1Origins.preferred(origin, requestStarted))
 	triedHTTP1 := false
 	skipHTTP1 := false
-	var secrets []protocol.Secret
-	if sdk != nil {
-		secrets = append(secrets, sdk.config.Protection...)
-		if sdk.config.Key != "" {
-			secrets = append(secrets, protocol.NewSecret(sdk.config.Key))
-		}
-	}
 	var scope *trace.Scope
-	var protected []string
 	if sdk != nil {
 		scope, _ = call.ProviderOptions[trace.ProviderKey].(*trace.Scope)
-		if scope != nil {
-			for _, secret := range secrets {
-				protected = append(protected, secret.Expose())
+	}
+	sdkSecrets := func() []protocol.Secret {
+		var secrets []protocol.Secret
+		if sdk != nil {
+			secrets = append(secrets, sdk.config.Protection...)
+			if sdk.config.Key != "" {
+				secrets = append(secrets, protocol.NewSecret(sdk.config.Key))
 			}
+		}
+		return secrets
+	}
+	var refresh func() error
+	if account, ok := ctx.Value(accountRefreshKey{}).(accountRefresh); ok {
+		// A key derived from this account follows a renewal to another
+		// credential; any other scope, such as a caller's own key, is kept.
+		followsCredential := cooldownKey != "" && cooldownKey == CredentialCooldownKey(account.binding)
+		refresh = func() error {
+			fresh, err := account.authorize(ctx)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				return err
+			}
+			if fresh.Secret == nil {
+				return &Failure{Kind: Authentication, Message: "The provider account requires sign-in"}
+			}
+			sameSecret := account.binding.Secret != nil && *account.binding.Secret == *fresh.Secret
+			if sameSecret && sameCredentialRef(account.binding.Config.Credential, fresh.Config.Credential) {
+				return nil
+			}
+			account.binding.Secret, account.binding.Config.Credential = fresh.Secret, fresh.Config.Credential
+			updated, err := account.build(ctx, account.binding)
+			if err != nil {
+				return err
+			}
+			languageModel = updated
+			sdk, _ = updated.(*sdkModel)
+			origin = sdk.origin()
+			if followsCredential {
+				cooldownKey = CredentialCooldownKey(account.binding)
+			}
+			return nil
 		}
 	}
 	var failureSequence []string
 	for index := uint64(0); ; index++ {
-		releaseSlot, waitErr := schedule.waitAttemptSlot(ctx, timer, cooldowns, cooldownKey)
+		releaseSlot, waitErr := schedule.waitAttemptSlot(ctx, timer, cooldowns, func() string { return cooldownKey }, index > 0, refresh)
 		if waitErr != nil {
-			return Classify(waitErr)
+			failure := Classify(waitErr)
+			if failure.WaitExhausted {
+				failure.requestObserved = observation.finish(ctx, true)
+			}
+			return failure
 		}
 		attempt := Attempt{RequestID: requestID, RequestStarted: requestStarted, Index: index, Started: timer.Now(), RetryLimit: MainRetries}
 		owner, cancel := context.WithCancel(ctx)
 		firstOutputTimer, replayIdle := schedule.firstOutputTimer(attempt.Started, cancel)
 		outputWaitExhausted := firstOutputTimer == nil && owner.Err() != nil
 		owner, capture := captureAttempt(owner, call, timer, attempt.Started)
+		secrets := sdkSecrets()
 		if scope != nil {
+			var protected []string
+			for _, secret := range secrets {
+				protected = append(protected, secret.Expose())
+			}
 			capture.trace = scope.Begin(requestID, int(index+1), protected...)
 		}
 		owner, largeHTTP1 := withLargeHTTP1State(owner, skipHTTP1)
 		nextModel := languageModel
 		var releaseHTTP1 func()
-		if tryHTTP1 {
+		if tryHTTP1 && sdk != nil {
 			triedHTTP1, tryHTTP1 = true, false
 			if alternative, release := sdk.http1Fallback(); alternative != nil {
 				nextModel, releaseHTTP1 = alternative, release
 			}
 		}
+		idleTimer, idle := streamIdleTimer(owner, cancel)
 		var stream fantasy.StreamResponse
 		err := owner.Err()
 		if err == nil {
@@ -155,9 +234,17 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 		}
 		var pending []fantasy.StreamPart
 		streamed, escaped, finished, released := false, false, false, false
+		var finishReason fantasy.FinishReason
 		if err == nil && stream != nil {
 			var lastOutput time.Time
 			for part := range stream {
+				if idleTimer != nil {
+					// A part racing an expired timer cannot revive this attempt.
+					if !idleTimer.Stop() {
+						break
+					}
+					idleTimer.Reset(idle)
+				}
 				attempt.Usage = mergeUsage(attempt.Usage, PartUsage(part))
 				if metadata, ok := part.ProviderMetadata[UsageMetadataKey].(*UsageMetadata); ok && metadata != nil && metadata.Context != nil && *metadata.Context >= 0 {
 					window := uint64(*metadata.Context)
@@ -204,7 +291,7 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 				}
 				streamed = true
 				if part.Type == fantasy.StreamPartTypeFinish {
-					finished = true
+					finished, finishReason = true, part.FinishReason
 				}
 				if buffered {
 					pending = append(pending, part)
@@ -218,12 +305,17 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 				}
 			}
 		}
+		stalled := idleTimer != nil && !idleTimer.Stop() && !released
 		waitExhausted := (outputWaitExhausted || firstOutputTimer != nil && !firstOutputTimer.Stop()) && !released
-		if err == nil && !finished {
+		// An adapter may signal end-of-stream explicitly instead of ending
+		// its iterator. Neither counts as a response without a finish event.
+		if !finished && (err == nil || err == io.EOF) {
 			err = io.ErrUnexpectedEOF
 		}
 		if ctx.Err() != nil {
 			err, waitExhausted = ctx.Err(), false
+		} else if stalled && !waitExhausted {
+			err = stallError{idle: idle}
 		} else if waitExhausted && schedule.originDeadline.IsZero() {
 			if replayIdle > 0 {
 				// Charge the heartbeat-only replay as a stall and let the
@@ -234,6 +326,15 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 			}
 		}
 		cancel()
+		seenStream = seenStream || streamed
+		discardEmpty := err == nil && purpose == Main && reset != nil && recovery.Empty != nil && finishReason != fantasy.FinishReasonLength && recovery.Empty()
+		if discardEmpty {
+			if finishReason == fantasy.FinishReasonContentFilter {
+				err = &Failure{Kind: InvalidResponse, Message: "The provider filtered the response"}
+			} else {
+				err = &Failure{Kind: InvalidResponse, Message: "The model returned an empty response", EmptyResponse: true}
+			}
+		}
 		attempt.Finished = timer.Now()
 		if releaseHTTP1 != nil {
 			releaseHTTP1()
@@ -273,7 +374,7 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 			if attempt.Failure.status != nil {
 				attempt.Status = attempt.Failure.status
 			}
-			committed := finished && !buffered && yield != nil
+			committed := finished && !buffered && yield != nil && !discardEmpty
 			canReplay := !released && !committed && (!escaped || reset != nil)
 			sharedRetry := attempt.Failure.Retryable()
 			// A protocol rejection can switch routes once even if an earlier HTTP
@@ -298,6 +399,11 @@ func Run(ctx context.Context, languageModel fantasy.LanguageModel, call fantasy.
 					retryDelay = *attempt.RetryDelay
 				}
 				cooldowns.ObserveThrottle(cooldownKey, attempt.Failure, timer.Now(), retryDelay)
+			}
+			if purpose == Main && sdk != nil && !seenStream && attempt.RetryDelay != nil &&
+				attempt.Failure.Kind == InvalidRequest && persistentRejected(call, err) {
+				attempt.PersistentFallback = true
+				call = ManagedPersistentCall(call)
 			}
 		} else if cooldowns != nil && cooldownKey != "" {
 			cooldowns.ObserveSuccess(cooldownKey, timer.Now())

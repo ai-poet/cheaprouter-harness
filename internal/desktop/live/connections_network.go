@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -13,6 +13,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type connectionNetworkEditor struct {
@@ -83,6 +84,7 @@ func (r *Runtime) loadConnectionNetwork(editor *connectionNetworkEditor) {
 		return
 	}
 	editor.controller = controller
+	owner := r.runtimeFor(controller.Target().String())
 	r.async(func() {
 		value, err := readConnectionNetwork(editor.ctx, controller)
 		r.enqueue(func(c *ui.Context) {
@@ -92,6 +94,9 @@ func (r *Runtime) loadConnectionNetwork(editor *connectionNetworkEditor) {
 			editor.model.Loading = false
 			if err != nil {
 				editor.model.Retry = true
+				if owner != nil && owner.controller == controller {
+					owner.rememberDiagnostic(err)
+				}
 				kit.Toast(c, kit.Failed, i18n.T(c, "host_network_load_failed"))
 				return
 			}
@@ -137,6 +142,7 @@ func (r *Runtime) saveConnectionNetwork(model *settings.NetworkEditor) {
 		editor.change = &connectionNetworkChange{controller: editor.controller, previous: *editor.saved, selected: selected, request: editor.controller.Prepare(command)}
 	}
 	change := editor.change
+	owner := r.runtimeFor(change.controller.Target().String())
 	model.Pending, model.Locked = true, true
 	r.async(func() {
 		actual, err := r.applyConnectionNetwork(editor.ctx, change, inspect)
@@ -166,7 +172,12 @@ func (r *Runtime) saveConnectionNetwork(model *settings.NetworkEditor) {
 			if !model.Locked {
 				editor.change = nil
 			}
-			r.reportConnection(c, err, "host_network_failed")
+			// A temporary client may have no live binding. Still show its
+			// failure, but never select it on another client's Runtime.
+			if owner != nil && owner.controller != change.controller {
+				owner = nil
+			}
+			owner.reportConnection(c, err, "host_network_failed")
 		})
 	})
 }
@@ -200,7 +211,7 @@ var errConnectionNetworkUnrecorded = errors.New("host network change has no reco
 
 // recoverConnectionNetwork asks the Node what became of a change whose reply
 // was not observed. It never sends the change again.
-func (r *Runtime) recoverConnectionNetwork(ctx context.Context, change *connectionNetworkChange) (protocol.Output, error) {
+func (r *Runtime) recoverConnectionNetwork(ctx context.Context, change *connectionNetworkChange, delivered error) (protocol.Output, error) {
 	resolution, err := change.controller.Resolve(ctx, change.request)
 	if err != nil && change.controller.Target() != r.controller.Target() {
 		previous, addressErr := connectionNetworkAddress(change.previous, change.controller.Target())
@@ -223,7 +234,16 @@ func (r *Runtime) recoverConnectionNetwork(ctx context.Context, change *connecti
 	case client.RequestApplied:
 		return resolution.Output, nil
 	case client.RequestFailed:
-		return protocol.Output{}, resolution.Fault
+		// The receipt has no delivery metadata. Keep the original report
+		// only when inspection confirms the same failure.
+		stored, original := resolution.Fault, commandFault(delivered)
+		ref, owned := client.DeliveredReport(delivered)
+		if owned && original != nil && original.Code == protocol.ErrorCodeUnavailable &&
+			stored.Code == original.Code && stored.Message == original.Message &&
+			(stored.ReportRef == "" || stored.ReportRef == ref) && reflect.DeepEqual(stored.Details, original.Details) {
+			return protocol.Output{}, delivered
+		}
+		return protocol.Output{}, stored
 	case client.RequestAbsent:
 		return protocol.Output{}, connectionFault(protocol.ErrorCodeInvalidRequest, "network change was not admitted")
 	case client.RequestUnknown:
@@ -252,11 +272,11 @@ func (r *Runtime) applyConnectionNetwork(ctx context.Context, change *connection
 	var output protocol.Output
 	var err error
 	if inspect {
-		output, err = r.recoverConnectionNetwork(ctx, change)
+		output, err = r.recoverConnectionNetwork(ctx, change, nil)
 	} else {
 		output, err = change.controller.Execute(ctx, change.request)
 		if code := faultCode(err); code == protocol.ErrorCodeOutcomeUnknown || code == protocol.ErrorCodeUnavailable {
-			output, err = r.recoverConnectionNetwork(ctx, change)
+			output, err = r.recoverConnectionNetwork(ctx, change, err)
 		}
 	}
 	var applied protocol.NetworkSettings

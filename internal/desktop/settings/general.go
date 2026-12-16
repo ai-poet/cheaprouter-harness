@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"strconv"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
@@ -58,22 +60,20 @@ func general(c *ui.Context, m *Model) {
 func telemetry(c *ui.Context, m *Model) {
 	p := theme.Of(c)
 	t := &m.Telemetry
+	edit := func(key, title, description string, field *bool) {
+		if !settingSwitch(c, key, i18n.T(c, title), i18n.T(c, description), field, t.Pending) {
+			return
+		}
+		if m.SaveTelemetry != nil {
+			m.SaveTelemetry()
+		} else {
+			report(c, t.Commit(), telemetryMessages)
+		}
+	}
 	kit.Group(c, "telemetry", i18n.T(c, "telemetry_title"), "", nil, func() {
 		kit.Card(c, func() {
-			if settingSwitch(c, "errors", i18n.T(c, "telemetry_errors"), i18n.T(c, "telemetry_errors_description"), &t.Draft.Errors, t.Pending) {
-				if m.SaveTelemetry != nil {
-					m.SaveTelemetry()
-				} else {
-					report(c, t.Commit(), telemetryMessages)
-				}
-			}
-			if settingSwitch(c, "metrics", i18n.T(c, "telemetry_metrics"), i18n.T(c, "telemetry_metrics_description"), &t.Draft.Metrics, t.Pending) {
-				if m.SaveTelemetry != nil {
-					m.SaveTelemetry()
-				} else {
-					report(c, t.Commit(), telemetryMessages)
-				}
-			}
+			edit("errors", "telemetry_errors", "telemetry_errors_description", &t.Draft.Errors)
+			edit("metrics", "telemetry_metrics", "telemetry_metrics_description", &t.Draft.Metrics)
 			kit.Row(c, "identity", i18n.T(c, "telemetry_identity"), "", func() {
 				kit.SecondaryBusy(c.Key("reset"), i18n.T(c, "telemetry_reset_action"), m.Busy[BusyTelemetry]).Height(28).PaddingX(10).Disabled(m.Live && (m.ResetTelemetry == nil || t.Pending)).OnClick(func() {
 					if m.ResetTelemetry != nil {
@@ -83,7 +83,17 @@ func telemetry(c *ui.Context, m *Model) {
 					}
 				})
 			})
-			kit.Row(c, "support", i18n.T(c, "telemetry_support"), "", func() {
+			var incident, detail string
+			var send func()
+			if m.RecentDiagnostic != nil && t.Saved.Errors {
+				if at, action := m.RecentDiagnostic(); action != nil {
+					incident, detail, send = at.Format("15:04:05"), m.RecentDiagnosticDetail, action
+				}
+			}
+			kit.Row(c, "support", i18n.T(c, "telemetry_support"), detail, func() {
+				if send != nil {
+					small(c, "incident", i18n.T(c, "telemetry_send_incident", "time", incident)).Disabled(t.Pending).OnClick(send)
+				}
 				kit.SecondaryBusy(c.Key("send"), i18n.T(c, "telemetry_send_action"), m.Busy[BusyDiagnostics]).Height(28).PaddingX(10).Disabled(m.Live && (m.SendDiagnostics == nil || t.Pending)).OnClick(func() {
 					if m.SendDiagnostics != nil {
 						m.SendDiagnostics()
@@ -136,16 +146,21 @@ func choose(c *ui.Context, key any, title, description string, chosen *int, opti
 // pick is a Select of options by index. Its Changed reports a new choice
 // through the element it returns (see picked).
 func pick(c *ui.Context, key any, title string, chosen *int, options []string, disabled bool) picked {
+	// Select by index, not by the localized label: two options can share a
+	// redacted label (for example two relay addresses), and choosing by text
+	// would select the last duplicate or fail to switch between them.
 	cur := ""
 	if *chosen >= 0 && *chosen < len(options) {
-		cur = options[*chosen]
+		cur = strconv.Itoa(*chosen)
 	}
-	b, changed := kit.Select(c.Key(key), "setting-"+title, title, &cur, options, disabled)
+	values := make([]string, len(options))
+	for i := range options {
+		values[i] = strconv.Itoa(i)
+	}
+	b, changed := kit.Select(c.Key(key), "setting-"+title, title, &cur, options, disabled, values)
 	if changed {
-		for i, o := range options {
-			if o == cur {
-				*chosen = i
-			}
+		if index, err := strconv.Atoi(cur); err == nil && index >= 0 && index < len(options) {
+			*chosen = index
 		}
 	}
 	return picked{b, changed}

@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/icons"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // The session around the turns: the first page loading, older pages loading
@@ -362,14 +362,17 @@ func (s *State) selection(c *ui.Context, session string, turn ui.Element, readon
 	// stand over the turn before, which paints under it, not the one after.
 	roomTop, roomBottom := area.Y-box.Y, min(area.Y+area.H-box.Y, box.H)
 	roomLeft, roomRight := max(area.X-box.X, 0), min(area.X+area.W-box.X, box.W)
-	pill := kit.Floating(c, ui.Row(c.Key("selection"))).Absolute().Padding(4).Gap(4).Radius(18)
+	// Keep the floating edge's 1 DIP layout slot without drawing an outer
+	// border: the inner rim and shadow set the surface off, and the pill keeps
+	// its measured size and clearance above the selection.
+	pill := kit.Floating(c, ui.Row(c.Key("selection"))).Absolute().Padding(4).Gap(4).Radius(18).Border(1, ui.Transparent)
 	pill.Children(func() {
 		button := func(key, label string, do func()) ui.Element {
 			return kit.Ghost(c.Key(key), label, false).Height(28).PaddingX(10).Radius(14).
 				OnClick(func() {
-				do()
-				at.hidden = true
-			})
+					do()
+					at.hidden = true
+				})
 		}
 		button("quote", i18n.T(c, "message_quote"), func() { actions.Quote(Quote(text)) }).Disabled(readonly)
 		button("copy", i18n.T(c, "message_copy"), func() {

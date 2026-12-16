@@ -3,13 +3,13 @@ package live
 import (
 	"encoding/hex"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type configurationFollowEditor struct {
@@ -44,7 +44,7 @@ func (r *Runtime) initConfigurationFollowActions() {
 				editor.model.Loading = false
 				editor.model.ReadFailed = err != nil
 				if err != nil {
-					r.reportKeys(c, err, "configuration_follow_failed", "configuration_follow_conflict", "configuration_follow_unknown")
+					editor.owner.reportKeys(c, err, "configuration_follow_failed", "configuration_follow_conflict", "configuration_follow_unknown")
 					return
 				}
 				r.projectConfigurationFollow(editor.model, status)
@@ -85,7 +85,7 @@ func (r *Runtime) initConfigurationFollowActions() {
 						return
 					}
 					if err != nil {
-						r.reportKeys(c, err, "configuration_follow_failed", "configuration_follow_conflict", "configuration_follow_unknown")
+						editor.owner.reportKeys(c, err, "configuration_follow_failed", "configuration_follow_conflict", "configuration_follow_unknown")
 						return
 					}
 					kit.Toast(c, kit.Done, i18n.T(c, "configuration_follow_requested"))

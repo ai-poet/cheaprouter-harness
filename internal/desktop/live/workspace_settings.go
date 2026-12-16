@@ -337,6 +337,7 @@ func (r *Runtime) settleWorkspaceHooks(id protocol.WorktreeID, m *workspaceHookM
 		r.enqueue(func(c *ui.Context) {
 			m.Pending = false
 			m.uncertain = nil
+			r.rememberDiagnostic(err)
 			outcome := kit.Done
 			var again func()
 			value, valid := detail[protocol.HooksState](out.Data)

@@ -223,11 +223,7 @@ func (r *Runtime) creationCommand(project *protocol.ProjectID, worktree *protoco
 // executeCreation sends a creation command: a forwarded one through the
 // local Node's controller, any other through this Node's.
 func (r *Runtime) executeCreation(scope string, command protocol.Command, finished func(*ui.Context, protocol.Output, error)) {
-	if command.Kind == "create_session_at" && r.parent != nil {
-		r.parent.executeScoped(scope, command, finished)
-		return
-	}
-	r.executeScoped(scope, command, finished)
+	r.creationOwner(command).executeScoped(scope, command, finished)
 }
 
 func (r *Runtime) reportCreation(c *ui.Context, err error) {
@@ -328,9 +324,10 @@ func (r *Runtime) resumeCreation(before string, pending conversationCreation, fi
 					delete(r.conversationCreations, before)
 				}
 				if terminal && x.restore != nil && x.restoreDraft != composerFingerprint(x.comp) {
+					owner.rememberDiagnostic(err)
 					x.restoreFailedDraft(c, err)
 				} else {
-					r.reportCreation(c, err)
+					owner.reportCreation(c, err)
 				}
 				return
 			}

@@ -51,6 +51,7 @@ func (p *workspaceProject) searchFiles(query panel.SearchQuery, done func(panel.
 					if faultCode(err) == protocol.ErrorCodeInvalidRequest {
 						key = "file_search_invalid"
 					}
+					p.runtime.rememberDiagnostic(err)
 					kit.Toast(c, kit.Failed, i18n.T(c, key))
 				}
 				done(panel.SearchResult{Failed: true})

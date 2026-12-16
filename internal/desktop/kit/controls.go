@@ -80,6 +80,21 @@ func IconLookPlaced(c *ui.Context, b ui.Element, icon *ui.SVG, label, hint strin
 	return b.Children(func() { ui.Icon(c, icon).FontSize(glyph) })
 }
 
+// ShortcutBadge draws a small key label over button's top-right corner, as
+// the rail shows its modifier-held position hints.
+func ShortcutBadge(c *ui.Context, button ui.Element, label string) {
+	if label == "" {
+		return
+	}
+	p := theme.Of(c)
+	button.Children(func() {
+		ui.Row(c.Key("shortcut-badge")).Absolute().Right(-3).Top(-2).MinWidth(14).Height(14).PaddingX(2).Center().
+			Radius(4).Background(p.Foreground).PassThrough().Children(func() {
+			ui.Text(c, label).SingleLine().FontSize(10).TextColor(p.Background).PassThrough()
+		})
+	})
+}
+
 // Primary is Kit's primary button in the button.primary colors: the
 // neutral foreground fill of the built-in theme.
 func Primary(c *ui.Context, label string, disabled bool) ui.Element {

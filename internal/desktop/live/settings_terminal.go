@@ -121,6 +121,7 @@ func (r *Runtime) readTerminalSettings() {
 			state.reading = false
 			if err != nil {
 				state.failed = true
+				r.rememberDiagnostic(err)
 				settings.Report(c, kit.Failed, settings.TerminalMessages)
 				return
 			}
@@ -210,6 +211,7 @@ func (r *Runtime) saveTerminalSettings() {
 				return
 			}
 			state.stale = true
+			r.rememberDiagnostic(err)
 			outcome := kit.Failed
 			switch faultCode(err) {
 			case protocol.ErrorCodeRevisionConflict, protocol.ErrorCodeConflict:

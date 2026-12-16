@@ -308,7 +308,7 @@ func TestAgentStatistics(t *testing.T) {
 
 func TestAgentStatisticsCacheCoverage(t *testing.T) {
 	t.Parallel()
-	storage, _, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	storage, node, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)
 	ctx := t.Context()
 	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
 		appendUsage := func(usage canonical.Usage) error {
@@ -341,6 +341,63 @@ func TestAgentStatisticsCacheCoverage(t *testing.T) {
 		}
 		if stats.Responses != 2 || stats.Usage == nil || stats.Usage.Input != 150 || stats.Observations.CacheRead != nil {
 			return fmt.Errorf("appended response without cache usage: statistics=%+v", stats)
+		}
+		if err := appendUsage(canonical.Usage{Input: ptr(uint64(12)), Output: ptr(uint64(3)), CacheRead: ptr(uint64(13))}); err != nil {
+			return err
+		}
+		stats, err = ReadAgentStatistics(ctx, db, session.ID)
+		if err != nil {
+			return err
+		}
+		metrics, _, err := agentStatisticsMetrics(ctx, db, session.ID)
+		if err != nil {
+			return err
+		}
+		if stats.Usage.Input != 162 || stats.Usage.CachedInput != 60 || metrics.CacheReadResponses != 1 {
+			return fmt.Errorf("invalid cache read affected usage coverage: %+v", metrics)
+		}
+		query := protocol.DefaultUsageQuery()
+		query.StartMs, query.EndMs, query.Dimension = now.Add(-time.Hour).UnixMilli(), now.Add(time.Hour).UnixMilli(), protocol.UsageDimensionModel
+		output, err := ReadAgentCommand(ctx, db, node, protocol.Command{Kind: "read_usage", Data: &query})
+		if err != nil {
+			return err
+		}
+		report := output.Data.(protocol.UsageReport)
+		wantTokens := protocol.ConversationUsage{Input: 162, Output: 33, CachedInput: 60}
+		if report.Totals.Tokens == nil || *report.Totals.Tokens != wantTokens || report.Totals.CacheReadResponses != 1 {
+			return fmt.Errorf("usage report totals after invalid cache read: %+v", report.Totals)
+		}
+		if len(report.Groups) != 1 || report.Groups[0].Metrics.Tokens == nil || *report.Groups[0].Metrics.Tokens != wantTokens || report.Groups[0].Metrics.CacheReadResponses != 1 {
+			return fmt.Errorf("usage report groups after invalid cache read: %+v", report.Groups)
+		}
+		checkBuckets := func(label string, buckets []protocol.UsagePoint) error {
+			var sumMetrics, sumModels protocol.ConversationUsage
+			var cacheResponses uint64
+			var active int
+			for _, point := range buckets {
+				if point.Metrics.Tokens != nil {
+					active++
+					sumMetrics.Input += point.Metrics.Tokens.Input
+					sumMetrics.Output += point.Metrics.Tokens.Output
+					sumMetrics.CachedInput += point.Metrics.Tokens.CachedInput
+					cacheResponses += point.Metrics.CacheReadResponses
+				}
+				if modelTokens, ok := point.Models["fixture"]; ok {
+					sumModels.Input += modelTokens.Input
+					sumModels.Output += modelTokens.Output
+					sumModels.CachedInput += modelTokens.CachedInput
+				}
+			}
+			if active != 1 || sumMetrics != wantTokens || sumModels != wantTokens || cacheResponses != 1 {
+				return fmt.Errorf("%s buckets mismatched totals: active=%d metrics=%+v models=%+v cacheReadResponses=%d", label, active, sumMetrics, sumModels, cacheResponses)
+			}
+			return nil
+		}
+		if err := checkBuckets("Days", report.Days); err != nil {
+			return err
+		}
+		if err := checkBuckets("Recent", report.Recent); err != nil {
+			return err
 		}
 		return nil
 	}); err != nil {

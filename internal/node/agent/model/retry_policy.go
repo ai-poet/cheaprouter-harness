@@ -23,6 +23,7 @@ type retryPolicy struct {
 	schedule       backoff.ExponentialBackOff
 	waited         time.Duration
 	dialTimeouts   uint64
+	emptyResponses uint64
 	httpRetried    bool
 	originDeadline time.Time
 	retryAt        time.Time
@@ -64,6 +65,11 @@ func (policy *retryPolicy) limit(purpose Purpose, attempt Attempt, streamed bool
 		return min(MainRetries, attempt.Index+mainTCPDialTimeoutAttempts-policy.dialTimeouts)
 	}
 	policy.dialTimeouts = 0
+	if attempt.Failure.EmptyResponse {
+		// At most three empty resends, sharing the same ceiling as transport failures.
+		policy.emptyResponses++
+		return min(MainRetries, attempt.Index+4-policy.emptyResponses)
+	}
 	if attempt.Status != nil && *attempt.Status == statusOriginTimeout {
 		if !policy.originDeadline.IsZero() {
 			return attempt.Index
@@ -159,18 +165,38 @@ func (policy *retryPolicy) wait(ctx context.Context, timer clock.Clock, attempt 
 
 // waitAttemptSlot checks Retry-After on both sides of the slot wait. A sibling
 // can publish a cooldown while the request is queued; in that case, give back
-// the slot before waiting out the new window.
-func (policy *retryPolicy) waitAttemptSlot(ctx context.Context, timer clock.Clock, cooldowns *Cooldowns, key string) (func(), error) {
+// the slot before waiting out the new window. key reports the current
+// credential scope, which an account refresh may move to another credential.
+func (policy *retryPolicy) waitAttemptSlot(ctx context.Context, timer clock.Clock, cooldowns *Cooldowns, currentKey func() string, retry bool, refresh func() error) (func(), error) {
+	refreshedAt := time.Duration(-1)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		key := currentKey()
 		ready, err := policy.waitCooldown(ctx, timer, cooldowns, key)
 		if err != nil {
 			return nil, err
 		}
 		if !ready {
 			return nil, &Failure{Kind: RateLimited, Message: "Rate limit cooldown exceeds remaining retry wait budget", WaitExhausted: true}
+		}
+		// A login can block until the controller renews it. Do not hold an
+		// in-flight slot while waiting for that renewal.
+		// Recheck only after time has passed since the last lookup.
+		if refresh != nil && (retry || policy.waited > 0) && policy.waited != refreshedAt {
+			if err := refresh(); err != nil {
+				return nil, err
+			}
+			refreshedAt = policy.waited
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if currentKey() != key {
+				// The renewed account uses another credential. Wait out its
+				// window, within the same budget, before taking its slot.
+				continue
+			}
 		}
 		release, ready, err := policy.waitConcurrencySlot(ctx, timer, cooldowns, key)
 		if err != nil {
@@ -182,6 +208,12 @@ func (policy *retryPolicy) waitAttemptSlot(ctx context.Context, timer clock.Cloc
 		if err := ctx.Err(); err != nil {
 			release()
 			return nil, err
+		}
+		// Login and queued requests can outlive the gateway retry window.
+		// Check before dispatch even when a slot was immediately available.
+		if !policy.originDeadline.IsZero() && !timer.Now().Before(policy.originDeadline) {
+			release()
+			return nil, &Failure{Kind: Network, Message: "Model retry window expired after HTTP 524", WaitExhausted: true}
 		}
 		if cooldowns == nil || key == "" {
 			return release, nil
@@ -251,11 +283,12 @@ func (policy *retryPolicy) waitConcurrencySlot(ctx context.Context, timer clock.
 	if cooldowns == nil || key == "" {
 		return func() {}, true, nil
 	}
+	started := timer.Now()
 	maxWait := retryWaitBudget - policy.waited
-	if maxWait <= 0 {
+	// A slot that is already available costs no extra wait.
+	if maxWait < 0 {
 		return nil, false, nil
 	}
-	started := timer.Now()
 	if deadline, bounded := ctx.Deadline(); bounded {
 		maxWait = min(maxWait, deadline.Sub(started))
 	}

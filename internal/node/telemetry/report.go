@@ -1,19 +1,21 @@
 package telemetry
 
 import (
-	"github.com/getsentry/sentry-go"
 	"context"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
+	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/getsentry/sentry-go"
 	"github.com/google/uuid"
 	"lukechampine.com/blake3"
 )
@@ -87,6 +89,36 @@ func (c *Control) send(ctx context.Context, event *sentry.Event) bool {
 	return record.status >= 200 && record.status <= 299
 }
 
+// isReportingFrame identifies logging and telemetry plumbing frames at the top
+// of a captured stack so Sentry blames the real caller instead of Record.
+func isReportingFrame(frame sentry.Frame) bool {
+	switch frame.Module {
+	case module + "/internal/node/telemetry":
+		switch frame.Function {
+		case "(*Control).Record", "(*Control).RecordWithTrace", "stack", "stackFromPCs":
+			return true
+		}
+	case module + "/internal/node/logging":
+		switch frame.Function {
+		case "(*handler).Handle", "Emit", "(*Span).emit", "(*Span).Finish", "(*Span).Record":
+			return true
+		}
+	case module + "/sdk/logging", "log/slog":
+		return true
+	case module + "/internal/desktop/kit":
+		switch frame.Function {
+		case "recordFailure", "RecordFailure", "RecordWarning", "Fail":
+			return true
+		}
+	case module + "/internal/desktop/live":
+		switch frame.Function {
+		case "(*Runtime).report", "(*Runtime).reportKeys":
+			return true
+		}
+	}
+	return false
+}
+
 // stack is the reporting goroutine's own frames inside this module: package,
 // function, module-relative file and line. Paths, source and variables of
 // the machine never enter it.
@@ -107,14 +139,50 @@ func stack(trace *sentry.Stacktrace) *sentry.Stacktrace {
 		if symbol(frame.Function) {
 			kept.Function = frame.Function
 		}
-		if relative, inside := strings.CutPrefix(frame.Module, module); inside && (relative == "" || relative[0] == '/') && frame.AbsPath != "" {
-			if name := path.Join(strings.TrimPrefix(relative, "/"), filepath.Base(frame.AbsPath)); len(name) <= 512 && !strings.ContainsAny(name, "\\:") {
-				kept.Filename = name
+		if relative, inside := strings.CutPrefix(frame.Module, module); inside && (relative == "" || relative[0] == '/') {
+			kept.InApp = true
+			source := frame.AbsPath
+			if source == "" && frame.Filename != "" && frame.Filename != "unknown" {
+				source = frame.Filename
+			}
+			if source != "" {
+				if name := path.Join(strings.TrimPrefix(relative, "/"), filepath.Base(source)); len(name) <= 512 && !strings.ContainsAny(name, "\\:") {
+					kept.Filename = name
+				}
 			}
 		}
 		safe.Frames = append(safe.Frames, kept)
 	}
+	for len(safe.Frames) > 1 && isReportingFrame(safe.Frames[len(safe.Frames)-1]) {
+		safe.Frames = safe.Frames[:len(safe.Frames)-1]
+	}
 	return safe
+}
+
+// stackFromPCs builds a sanitized Sentry stacktrace (oldest-first) from
+// captured program counters.
+func stackFromPCs(pcs []uintptr) *sentry.Stacktrace {
+	if len(pcs) == 0 {
+		return nil
+	}
+	iter := runtime.CallersFrames(pcs)
+	var frames []sentry.Frame
+	for {
+		f, more := iter.Next()
+		if f.Function != "" || f.File != "" || f.Line != 0 {
+			frames = append(frames, sentry.NewFrame(f))
+		}
+		if !more {
+			break
+		}
+	}
+	if len(frames) == 0 {
+		return nil
+	}
+	for left, right := 0, len(frames)-1; left < right; left, right = left+1, right-1 {
+		frames[left], frames[right] = frames[right], frames[left]
+	}
+	return stack(&sentry.Stacktrace{Frames: frames})
 }
 
 func symbol(value string) bool {
@@ -144,8 +212,23 @@ func (c *Control) eventLocked(kind string, fields logging.Fields, trace *sentry.
 	message, level := "runtime.diagnostics:requested", sentry.LevelInfo
 	if kind != "diagnostic" {
 		message, level = text("area", "runtime")+"."+text("operation", "operation")+":"+text("code", "internal"), sentry.LevelError
-		if reason := text("configuration_reason", ""); reason != "" {
-			message += ":" + reason
+		if stage := text("stage", ""); stage != "" && (fields["area"] == "command" || fields["operation"] == "appearance_save_failed") {
+			message += ":" + stage
+		}
+		// Use only the same bounded classifications we use for grouping.
+		for _, key := range []string{"configuration_reason", "reason_code", "reason", "cause_code", "upstream_error_class"} {
+			if value := text(key, ""); value != "" && value != text("code", "") {
+				message += ":" + value
+			}
+		}
+		if kind == "model_recovery" {
+			message += ":recovered"
+		}
+		if origin := text("origin_operation", ""); origin != "" && origin != text("operation", "") {
+			message += ":" + origin
+		}
+		if tool := text("tool", ""); tool != "" {
+			message += ":" + tool
 		}
 	}
 	if kind == "crash" {
@@ -156,17 +239,19 @@ func (c *Control) eventLocked(kind string, fields logging.Fields, trace *sentry.
 	}
 	hash := blake3.New(32, nil)
 	hash.Write([]byte(kind))
-	for _, key := range []string{"area", "code", "operation", "stage", "reason", "command_stage", "configuration_reason", "reason_code", "cause_code", "package", "plugin_version"} {
+	for _, key := range []string{"area", "code", "operation", "origin_operation", "tool", "stage", "reason", "command_stage", "configuration_reason", "reason_code", "cause_code", "upstream_error_class", "package", "plugin_version"} {
 		if value, found := fields[key]; found {
 			encoded, _ := json.Marshal(value)
 			hash.Write([]byte(key))
 			hash.Write(encoded)
 		}
 	}
-	if trace != nil && fields["reason_code"] == nil {
+	// Frames group by function, not line, so an unchanged failure keeps its
+	// group when a release moves the code around it.
+	if trace != nil && fields["reason_code"] == nil && fields["reason"] == nil && fields["cause_code"] == nil {
 		for _, frame := range trace.Frames {
 			hash.Write([]byte(frame.Module + frame.Function + frame.Filename))
-			hash.Write(binary.LittleEndian.AppendUint64(nil, uint64(frame.Lineno)))
+			hash.Write([]byte{0})
 		}
 	}
 	event := &sentry.Event{
@@ -184,6 +269,13 @@ func (c *Control) eventLocked(kind string, fields logging.Fields, trace *sentry.
 	}
 	for _, tag := range []struct{ field, name string }{
 		{"reason_code", "sailry.reason_code"},
+		{"origin_operation", "sailry.origin_operation"},
+		{"tool", "sailry.tool"},
+		{"stage", "sailry.stage"},
+		{"reason", "sailry.reason"},
+		{"command_stage", "sailry.command_stage"},
+		{"retry_outcome", "sailry.retry_outcome"},
+		{"cause_code", "sailry.cause_code"},
 		{"response_format", "sailry.response_format"},
 		{"upstream_error_class", "sailry.upstream_error_class"},
 	} {
@@ -209,38 +301,103 @@ func (c *Control) eventLocked(kind string, fields logging.Fields, trace *sentry.
 	return event
 }
 
+const burstCount = 10
+
+// One expected queue race is a warning. Report the threshold crossing only
+// once per cause per five-minute window, without counting individual users.
+func (c *Control) queueBurstLocked(fields logging.Fields, now time.Time) bool {
+	// Remote verifies the nested operation for plugin wrappers. Count the
+	// underlying race once per cause across direct and plugin commands.
+	reason, _ := fields["reason_code"].(string)
+	return fields["area"] == "command" && reason != "" && c.burstLocked(reason, now)
+}
+
+// Only closed sets of queue and model reasons may allocate counters.
+func (c *Control) burstLocked(reason string, now time.Time) bool {
+	if c.bursts == nil {
+		c.bursts = make(map[string]limit)
+	}
+	entry := c.bursts[reason]
+	if entry.start.IsZero() || now.Sub(entry.start) >= 5*time.Minute {
+		entry = limit{start: now}
+	}
+	entry.count++
+	c.bursts[reason] = entry
+	return entry.count == burstCount
+}
+
+// Keep one copy of consecutive identical warnings. A breadcrumb must never
+// carry a reference that links a later, unrelated report to this delivery.
+func (c *Control) rememberLocked(safe logging.Fields, now time.Time) {
+	delete(safe, "report_ref")
+	if len(safe) == 0 {
+		return
+	}
+	last := len(c.breadcrumbs) - 1
+	if last >= 0 && maps.Equal(c.breadcrumbs[last].fields, safe) {
+		c.breadcrumbs[last].at = now.UTC()
+		return
+	}
+	c.breadcrumbs = append(c.breadcrumbs, breadcrumb{at: now.UTC(), fields: safe})
+	if len(c.breadcrumbs) > keptBreadcrumbs {
+		c.breadcrumbs = c.breadcrumbs[1:]
+	}
+}
+
 // Record receives the log's warnings and errors. While error reports are
 // on, a warning is kept for the next report and a failed operation is
 // reported, at most ten times an hour for one fingerprint. While they are
 // off it does nothing.
 func (c *Control) Record(level slog.Level, fields logging.Fields) {
+	c.RecordWithTrace(level, fields, nil)
+}
+
+// RecordWithTrace is Record with optional origin stack PCs captured when the
+// underlying error was created.
+func (c *Control) RecordWithTrace(level slog.Level, fields logging.Fields, pcs []uintptr) {
 	c.mu.Lock()
 	if !c.errorsLocked() || c.closing {
 		c.mu.Unlock()
 		return
 	}
 	safe := logging.Remote(fields)
-	recovered := safe["area"] == "agent" && safe["operation"] == "model_request" && safe["phase"] == logging.Completed && safe["retry_outcome"] == "recovered"
-	if level < slog.LevelError && !(recovered && level == slog.LevelWarn) {
-		if len(safe) > 0 {
-			c.breadcrumbs = append(c.breadcrumbs, breadcrumb{at: time.Now().UTC(), fields: safe})
-			if len(c.breadcrumbs) > keptBreadcrumbs {
-				c.breadcrumbs = c.breadcrumbs[len(c.breadcrumbs)-keptBreadcrumbs:]
-			}
+	if safe["code"] == string(protocol.ErrorCodeCancelled) || safe["reason_code"] == "model_not_configured" {
+		c.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	reason, _ := safe["configuration_reason"].(string)
+	switch {
+	case modelRecovery(safe):
+		// Remote only retains an outcome together with a known reason.
+		if !c.burstLocked(safe["reason_code"].(string), now) {
+			c.rememberLocked(safe, now)
+			c.mu.Unlock()
+			return
 		}
+		safe["count"] = uint64(burstCount)
+	case level == slog.LevelWarn && c.queueBurstLocked(safe, now):
+		safe["count"] = uint64(burstCount)
+	case level < slog.LevelError || protocol.ConfigurationReason(reason).Expected():
+		c.rememberLocked(safe, now)
+		c.mu.Unlock()
+		return
+	case safe["phase"] != logging.Failed:
 		c.mu.Unlock()
 		return
 	}
-	if phase, _ := fields["phase"].(string); phase != logging.Failed && !recovered {
+	// Saturation is common when the collector is offline. Drop before
+	// symbolizing stacks or copying the breadcrumb history under the lock.
+	if c.inFlight >= reportsInFlight {
 		c.mu.Unlock()
 		return
 	}
-	kind := "operation"
-	if recovered {
-		kind = "model_recovery"
+	trace := stackFromPCs(pcs)
+	if trace == nil || len(trace.Frames) == 0 {
+		trace = stack(sentry.NewStacktrace())
 	}
-	event := c.eventLocked(kind, safe, stack(sentry.NewStacktrace()))
-	if !c.admitLocked(event.Fingerprint[0], time.Now()) || c.inFlight >= reportsInFlight {
+	event := c.eventLocked(operationKind(safe), safe, trace)
+	if !c.admitLocked(event.Fingerprint[0], now) {
 		c.mu.Unlock()
 		return
 	}
@@ -262,14 +419,41 @@ func (c *Control) Record(level slog.Level, fields logging.Fields) {
 	}()
 }
 
+func modelRecovery(fields logging.Fields) bool {
+	return fields["area"] == "agent" && fields["operation"] == "model_request" && fields["phase"] == logging.Completed && fields["retry_outcome"] == "recovered"
+}
+
+func operationKind(fields logging.Fields) string {
+	if modelRecovery(fields) {
+		return "model_recovery"
+	}
+	return "operation"
+}
+
 // Diagnostics sends the one report a controller asked for: the anonymous
 // identity, release, channel, application, system and architecture, with the
 // active log's recent records reduced to their public fields. It never
 // carries requests, responses, prompts or file contents. The two switches do
 // not gate it: only the environment's opt-outs and a missing endpoint do.
 func (c *Control) Diagnostics(ctx context.Context) error {
+	return c.diagnostics(ctx, "")
+}
+
+// IncidentDiagnostics requires a selected error from this consent epoch.
+func (c *Control) IncidentDiagnostics(ctx context.Context, ref string) error {
+	if !logging.ValidReportRef(ref) {
+		return unavailable()
+	}
+	return c.diagnostics(ctx, ref)
+}
+
+func (c *Control) diagnostics(ctx context.Context, ref string) error {
 	c.mu.Lock()
 	permitted, scope := c.permittedLocked() && c.dsn != "" && !c.closing, c.identityScope
+	since := c.errorsSince
+	if ref != "" {
+		permitted, scope = permitted && c.errorsLocked(), c.errorScope
+	}
 	c.mu.Unlock()
 	if !permitted {
 		return unavailable()
@@ -278,7 +462,17 @@ func (c *Control) Diagnostics(ctx context.Context) error {
 	if err != nil {
 		return unavailable()
 	}
-	tail, err := logging.Tail(current)
+	var tail []byte
+	var fields logging.Fields
+	if ref == "" {
+		tail, err = logging.Tail(current)
+	} else {
+		if cutoff := time.Now().Add(-15 * time.Minute); cutoff.After(since) {
+			since = cutoff
+		}
+		tail, err = logging.IncidentTail(current, ref, since)
+		fields = logging.Fields{"report_ref": ref}
+	}
 	if err != nil {
 		return unavailable()
 	}
@@ -287,7 +481,7 @@ func (c *Control) Diagnostics(ctx context.Context) error {
 		c.mu.Unlock()
 		return unavailable()
 	}
-	event := c.eventLocked("diagnostic", nil, nil)
+	event := c.eventLocked("diagnostic", fields, nil)
 	c.mu.Unlock()
 	event.Attachments = []*sentry.Attachment{{Filename: "diagnostics.jsonl", ContentType: "application/x-ndjson", Payload: tail}}
 	ctx, cancel := context.WithCancel(ctx)

@@ -47,6 +47,7 @@ type conversationWatch struct {
 	next            uint64
 	extent          conversationExtent
 	known           bool
+	paging          uint64
 }
 
 const conversationBookmarkLimit = 64
@@ -65,6 +66,8 @@ func (w *conversationWatch) discardHistory() {
 	w.projection.liveStart = nil
 	w.projection.statisticsErr = nil
 	w.projection.hidden, w.projection.revealed = nil, nil
+	w.projection.pagingChildren = nil
+	w.paging++
 	w.extent = conversationExtent{}
 	w.state.LoadingOlder, w.state.OlderErr = false, nil
 	w.state.InventoryVersion = 0

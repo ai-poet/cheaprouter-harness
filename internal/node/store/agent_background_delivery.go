@@ -237,7 +237,7 @@ func backgroundResult(ctx context.Context, db *sql.Conn, record BackgroundRecord
 		result.StderrTruncated = record.StderrTruncated || result.StderrOmittedBytes != nil || len(*result.Stderr) < len(*record.Stderr)
 	}
 	if record.Task.Kind.Kind == "agent" && *record.Task.Outcome == protocol.ConversationBackgroundOutcomeFailed {
-		child, ok := processStatusData[protocol.ConversationBackgroundKindAgentPayload](record.Task.Kind.Data)
+		child, ok := protocol.DataAs[protocol.ConversationBackgroundKindAgentPayload](record.Task.Kind.Data)
 		if !ok {
 			return result, invalid("invalid background agent identity")
 		}
@@ -388,7 +388,7 @@ func deliverBackground(ctx context.Context, db *sql.Conn, turn protocol.TurnID, 
 		if bg.Task.Kind.Kind != "agent" {
 			continue
 		}
-		child, ok := processStatusData[protocol.ConversationBackgroundKindAgentPayload](bg.Task.Kind.Data)
+		child, ok := protocol.DataAs[protocol.ConversationBackgroundKindAgentPayload](bg.Task.Kind.Data)
 		if !ok {
 			continue
 		}

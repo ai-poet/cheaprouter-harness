@@ -461,12 +461,12 @@ func TestTelemetryOffSendsNothing(t *testing.T) {
 				t.Errorf("the report carries %q: %s", private, server.bodies[1])
 			}
 		}
-		// One failure, here the loop's own call site, reports ten times an
-		// hour at most.
+		// One failure reports ten times an hour at most. Its fingerprint
+		// leaves out line numbers, so the report above counts as one of them.
 		for range 15 {
 			failure()
 		}
-		reached(12)
+		reached(11)
 
 		// Usage counters leave once, by table, when the window's timer fires.
 		if usage.count() != 0 || usage.started() != 1 {
@@ -521,7 +521,7 @@ func TestTelemetryOffSendsNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		stopped = true
-		if server.count() != 12 || usage.count() != sent || usage.started() != timers || usage.stopped() != 2 {
+		if server.count() != 11 || usage.count() != sent || usage.started() != timers || usage.stopped() != 2 {
 			t.Fatalf("after switching off: %d reports, %d usage requests, %d timers, %d stopped", server.count(), usage.count(), usage.started(), usage.stopped())
 		}
 	})
@@ -892,4 +892,22 @@ func TestPowerAssertionOwnership(t *testing.T) {
 			t.Fatalf("released = %v %d", held, released)
 		}
 	})
+}
+
+func TestIncidentDiagnosticsPayloadIsRejected(t *testing.T) {
+	t.Parallel()
+	server := newSentryFixture(t)
+	node := systemNodeFixture(t, Options{Telemetry: telemetry.Options{Lookup: environment(map[string]string{"SAILRY_SENTRY_DSN": server.dsn()})}})
+	invalid := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{Kind: "send_diagnostics", Data: protocol.CommandProbeNetworkPayload{}}))
+	if invalid.Fault == nil || invalid.Fault.Code != protocol.ErrorCodeInvalidRequest {
+		t.Fatalf("invalid diagnostics payload fault = %#v", invalid.Fault)
+	}
+	const ref = "e11525db-c4b2-45ff-9b82-ff23c41f1b15"
+	missing := dispatchFixture(t, node, node.ID(), protocol.NewRequest(node.ID(), protocol.Command{Kind: "send_diagnostics", Data: protocol.IncidentDiagnostics{ReportRef: ref}}))
+	if missing.Fault == nil || missing.Fault.Code != protocol.ErrorCodeUnavailable {
+		t.Fatalf("missing incident diagnostics fault = %#v", missing.Fault)
+	}
+	if server.count() != 0 {
+		t.Fatalf("rejected incident request sent %d reports", server.count())
+	}
 }

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
@@ -258,7 +260,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		_ = r.feed.Delta(x.inv.Session.ID, protocol.ConversationDraft{ID: summaryID, Turn: x.inv.Run.Turn, Author: "sailry", Parts: []protocol.ConversationPart{{Kind: "resource", Data: json.RawMessage(progress)}}})
 	}
 	var err error
-	binding, err = r.credential(x, binding)
+	binding, err = r.credential(x.ctx, x.inv, binding)
 	if err != nil {
 		hideCompacting()
 		return err
@@ -276,9 +278,28 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 	}
 	var attempts []model.Attempt
 	failureBinding := summaryBinding
+	// Native and smaller transcript requests can all serve the same
+	// checkpoint. Settle their diagnostics once, like empty replies in
+	// inference. Keep the billing and retry records for every attempt.
+	requestCtx := x.ctx
+	observeRequest := model.RequestObserver(requestCtx)
+	var diagnostic model.RequestObservation
+	var requestAttempts uint64
+	if observeRequest != nil {
+		requestCtx = model.WithRequestObserver(requestCtx, func(result model.RequestObservation) { diagnostic = result })
+	}
+	finishRequest := func(outcome model.RequestOutcome) {
+		if observeRequest != nil && diagnostic.Failure != "" && x.ctx.Err() == nil {
+			diagnostic.Attempts, diagnostic.Outcome = requestAttempts, outcome
+			observeRequest(diagnostic)
+		}
+	}
 	// A compaction that ends without a summary leaves its billed attempts and
 	// one record saying where and why it stopped; a stopped turn is no failure.
 	failed := func(stage protocol.ConversationCompactionStage, reason protocol.ConversationCompactionReason, failure error) error {
+		if f, ok := errors.AsType[*model.Failure](failure); ok && f.RequestObserved() {
+			finishRequest(model.RequestFailed)
+		}
 		hideCompacting()
 		var records []canonical.Record
 		for _, attempt := range attempts {
@@ -309,9 +330,15 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		}
 		return failed(protocol.ConversationCompactionStageRequest, reason, err)
 	}
+	var lastRetryRequest string
 	var visibleRetryStart bool
 	observeAttempt := func(source model.Binding, attempt model.Attempt) error {
+		requestAttempts++
 		x.timeline.attempt(attempt)
+		if attempt.RequestID != lastRetryRequest {
+			lastRetryRequest = attempt.RequestID
+			visibleRetryStart = false
+		}
 		if attempt.RetryDelay != nil {
 			if attempt.Index == 0 {
 				visibleRetryStart = showFirstRetry(attempt)
@@ -323,7 +350,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		return nil
 	}
 	if plan.native {
-		compacted, ok, err := r.nativeCompaction(x, binding, route, state, selection, func(a model.Attempt) error {
+		compacted, ok, err := r.nativeCompaction(requestCtx, x, binding, route, state, selection, func(a model.Attempt) error {
 			return observeAttempt(binding, a)
 		})
 		if observationErr != nil {
@@ -331,6 +358,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 			return observationErr
 		}
 		if ok {
+			finishRequest(model.RequestRecovered)
 			return r.saveCompaction(x, binding, route, state, plan, summaryID, compacted.Summary, nil, &compacted.Native, attempts[len(attempts)-1].Usage, attempts)
 		}
 		if err != nil {
@@ -402,7 +430,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 				return err
 			}
 			r.scopeTrace(&call, languageModel, x, summaryBinding, canonical.PurposeCompaction)
-			return model.Run(model.WithCooldown(x.ctx, r.cooldowns, model.CredentialCooldownKey(summaryBinding)), languageModel, call, model.SummaryPurpose, r.clock, observe, collect, nil)
+			return model.Run(r.requestContext(requestCtx, x, summaryBinding), languageModel, call, model.SummaryPurpose, r.clock, observe, collect, nil)
 		}
 		err := run(system)
 		const maxCompactionShrinks = 4
@@ -478,6 +506,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		}
 		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, message))
 	}
+	finishRequest(model.RequestRecovered)
 	return r.saveCompaction(x, binding, route, state, plan, summaryID, summary.Render(), compactedFiles(summary), plan.carry, usage, attempts)
 }
 
@@ -631,8 +660,17 @@ func compactedFiles(summary handoff.Summary) []canonical.CompactedFile {
 	return files
 }
 
-func (r *Runtime) nativeCompaction(x *execution, binding model.Binding, route model.Route, state store.AgentState, selection handoff.Selection, observe func(model.Attempt) error) (model.Compacted, bool, error) {
+const nativeGatewayCooldown = 5 * time.Minute
+
+func (r *Runtime) nativeCompaction(requestCtx context.Context, x *execution, binding model.Binding, route model.Route, state store.AgentState, selection handoff.Selection, observe func(model.Attempt) error) (model.Compacted, bool, error) {
 	if model.NativeRejected(binding, route.Native) {
+		return model.Compacted{}, false, nil
+	}
+	// A relay may serve ordinary requests but fail on its compact endpoint.
+	// Keep this cooldown separate from credential throttling so the fallback
+	// summary and regular turns can proceed immediately.
+	key := "native\x00" + binding.Provider.ID.String() + "\x00" + strconv.FormatUint(binding.Provider.Revision, 10) + "\x00" + route.Native
+	if _, paused := r.cooldowns.Until(key, r.clock.Now()); paused {
 		return model.Compacted{}, false, nil
 	}
 	try := func() (model.Compacted, error) {
@@ -651,7 +689,7 @@ func (r *Runtime) nativeCompaction(x *execution, binding model.Binding, route mo
 			return model.Compacted{}, err
 		}
 		r.scopeTrace(&call, languageModel, x, binding, canonical.PurposeCompaction)
-		return model.CompactNative(model.WithCooldown(x.ctx, r.cooldowns, model.CredentialCooldownKey(binding)), languageModel, binding, call, r.clock, observe)
+		return model.CompactNative(r.requestContext(requestCtx, x, binding), languageModel, binding, call, r.clock, observe)
 	}
 	compacted, err := try()
 	switch {
@@ -660,32 +698,42 @@ func (r *Runtime) nativeCompaction(x *execution, binding model.Binding, route mo
 		return compacted, true, nil
 	case errors.Is(err, model.ErrNativeUnsupported):
 		nativeOutcome(binding, route, "unsupported", err)
+		return model.Compacted{}, false, nil
 	case errors.Is(err, model.ErrNativeUnusable):
 		nativeOutcome(binding, route, "unusable", err)
-	default:
-		nativeOutcome(binding, route, "failed", err)
-		if x.ctx.Err() != nil {
-			return model.Compacted{}, false, x.ctx.Err()
-		}
-		// A replacement transcript would hit the same limit or account failure.
-		failure := model.Classify(err)
-		switch failure.Kind {
-		case model.Cancelled, model.RateLimited, model.Quota, model.Authentication, model.NotConfigured:
-			return model.Compacted{}, false, err
-		}
-		if failure.Exhausted || failure.WaitExhausted {
-			return model.Compacted{}, false, err
-		}
+		return model.Compacted{}, false, nil
 	}
+	// A replacement transcript would hit the same limit or account failure;
+	// a provider error or gateway outage does not.
+	if compactionStops(x, err) {
+		return model.Compacted{}, false, err
+	}
+	if model.Classify(err).Kind == model.Unavailable {
+		now := r.clock.Now()
+		r.cooldowns.Observe(key, now.Add(nativeGatewayCooldown), now)
+	}
+	nativeOutcome(binding, route, "failed", err)
 	return model.Compacted{}, false, nil
+}
+
+// compactionStops reports a failed summary request whose cause would stop
+// the summary that replaces it too: cancellation, rate limits, balances,
+// credentials, or retries that were already spent.
+func compactionStops(x *execution, err error) bool {
+	failure := model.Classify(err)
+	switch kind := failure.Kind; {
+	case x.ctx.Err() != nil, failure.Exhausted, failure.WaitExhausted, kind == model.Cancelled, kind == model.RateLimited, kind == model.Quota, kind == model.Authentication, kind == model.NotConfigured:
+		return true
+	}
+	return false
 }
 
 func nativeOutcome(binding model.Binding, route model.Route, outcome string, err error) {
 	// The cache key includes the endpoint. Log only its protocol, not a URL
 	// or a provider response that could contain credentials or prompt text.
 	method, _, _ := strings.Cut(route.Native, "\x00")
-	attrs := []slog.Attr{slog.String("area", "agent"), slog.String("operation", "native_compaction"), slog.String("outcome", outcome),
-		slog.String("provider", binding.Provider.ID.String()), slog.String("method", method), slog.String("model", binding.Config.Model)}
+	attrs := []slog.Attr{slog.String("area", "agent"), slog.String("operation", "native_compaction"), slog.String("execution_outcome", outcome),
+		slog.String("provider", binding.Provider.ID.String()), slog.String("request_mode", method), slog.String("model", binding.Config.Model)}
 	level := slog.LevelInfo
 	if err != nil {
 		level = slog.LevelWarn

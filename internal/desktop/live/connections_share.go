@@ -4,14 +4,29 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
+	"github.com/ai-poet/cheaprouter-harness/internal/link"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
+
+// connectionShareState accepts a pairing code only when the link reports a
+// ready six-digit numeric code. Anything else is a failure: a malformed code
+// must never reach the copy button, the QR payload or the clipboard.
+func connectionShareState(value link.ShareState) settings.ShareState {
+	if value.Kind != "ready" {
+		return settings.ShareState{Kind: value.Kind}
+	}
+	if len(value.Code) != 6 || strings.Trim(value.Code, "0123456789") != "" {
+		return settings.ShareState{Kind: "failed"}
+	}
+	return settings.ShareState{Kind: value.Kind, Code: value.Code}
+}
 
 func (r *Runtime) stopConnectionShare() {
 	if state := r.connections; state != nil {
@@ -66,24 +81,7 @@ func (r *Runtime) startConnectionShare(delay time.Duration) {
 		}
 		if err != nil {
 			r.enqueue(func(c *ui.Context) {
-				if state.shareGeneration != generation {
-					return
-				}
-				state.shareCancel = nil
-				r.App.Settings.Share = settings.ShareState{Kind: "failed"}
-				state.shareChange = nil
-				if faultCode(err) == protocol.ErrorCodeOutcomeUnknown {
-					state.shareChange = change
-				}
-				key := "pairing_relay_failed"
-				if faultCode(err) == protocol.ErrorCodeInvalidRequest {
-					key = "pairing_relay_invalid"
-				}
-				if faultCode(err) == protocol.ErrorCodeUnavailable {
-					kit.Toast(c, kit.Uncertain, i18n.T(c, "host_network_unknown"))
-					return
-				}
-				r.reportConnection(c, err, key)
+				r.reportShareFailure(c, generation, change, err)
 			})
 			return
 		}
@@ -131,7 +129,7 @@ func (r *Runtime) startConnectionShare(delay time.Duration) {
 				}
 				model := r.App.Settings.Model
 				previous := model.Share.Kind
-				model.Share = settings.ShareState{Kind: value.Kind, Code: value.Code}
+				model.Share = connectionShareState(value)
 				switch value.Kind {
 				case "retrying":
 					if previous != "retrying" {
@@ -147,6 +145,28 @@ func (r *Runtime) startConnectionShare(delay time.Duration) {
 			})
 		}
 	})
+}
+
+func (r *Runtime) reportShareFailure(c *ui.Context, generation uint64, change *connectionNetworkChange, err error) {
+	state := r.connections
+	if state == nil || state.shareGeneration != generation {
+		return
+	}
+	state.shareCancel = nil
+	r.App.Settings.Share = settings.ShareState{Kind: "failed"}
+	state.shareChange = nil
+	key := "pairing_relay_failed"
+	switch faultCode(err) {
+	case protocol.ErrorCodeOutcomeUnknown:
+		state.shareChange = change
+	case protocol.ErrorCodeInvalidRequest:
+		key = "pairing_relay_invalid"
+	case protocol.ErrorCodeUnavailable:
+		r.rememberDiagnostic(err)
+		kit.Toast(c, kit.Uncertain, i18n.T(c, "host_network_unknown"))
+		return
+	}
+	r.reportConnection(c, err, key)
 }
 
 func (r *Runtime) prepareConnectionShare(ctx context.Context, selected protocol.NetworkSelection, previous *connectionNetworkChange) (*connectionNetworkChange, error) {

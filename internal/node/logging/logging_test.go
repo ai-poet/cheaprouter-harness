@@ -2,7 +2,6 @@ package logging
 
 import (
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -57,6 +56,73 @@ func TestLogPrivacyFilter(t *testing.T) {
 		for _, value := range []any{"private_account_name", "sk-secret", "/Users/private", "", true, uint64(2)} {
 			if got := Remote(Fields{"configuration_reason": value, "command_stage": value}); len(got) != 0 {
 				t.Errorf("unlisted diagnostic value escaped: %v", got)
+			}
+		}
+	})
+	t.Run("structured model, compaction, plugin and queue diagnostics are closed", func(t *testing.T) {
+		root, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile := filepath.Join(root, "profile")
+		closeLog, err := Install(profile, "host")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeLog()
+
+		var reported []Fields
+		SetReport(func(_ slog.Level, values Fields) {
+			reported = append(reported, Remote(values))
+		})
+		defer SetReport(nil)
+
+		Emit(slog.LevelWarn,
+			slog.String("area", "agent"), slog.String("operation", "compaction_summary"), slog.String("phase", Failed),
+			slog.String("session", "private-session"), slog.String("model", "private-model"),
+			slog.Int("output_bytes", 42), slog.String("output_bytes_bucket", "tiny"), slog.String("response_format", "plain_text"),
+			slog.Bool("has_fence", true), slog.Bool("has_brace", false), slog.Bool("has_heading", true),
+		)
+		Emit(slog.LevelError,
+			slog.String("area", "agent"), slog.String("operation", "model_request"), slog.String("phase", Failed),
+			slog.String("code", "unavailable"), slog.String("retry_outcome", "failed"), slog.String("reason_code", "model_unavailable"),
+			slog.Uint64("attempts", 3), slog.Uint64("http_status", 502),
+			slog.String("response_format", "html"), slog.String("upstream_error_class", "html_gateway"),
+		)
+		Emit(slog.LevelError,
+			slog.String("area", "command"), slog.String("operation", "plugin_command"), slog.String("phase", Failed),
+			slog.String("code", "permission_denied"), slog.String("source_kind", "read_plugin_settings"), slog.String("package", "secret.plugin"),
+		)
+		Emit(slog.LevelWarn,
+			slog.String("area", "command"), slog.String("operation", "guide_queued_turn"), slog.String("phase", Failed),
+			slog.String("code", "conflict"), slog.String("reason_code", "recipient_stopping"),
+		)
+
+		want := []Fields{
+			{"area": "agent", "operation": "compaction_summary", "phase": Failed, "output_bytes_bucket": "tiny", "response_format": "plain_text", "has_fence": true, "has_brace": false, "has_heading": true},
+			{"area": "agent", "operation": "model_request", "phase": Failed, "code": "unavailable", "retry_outcome": "failed", "reason_code": "model_unavailable", "attempts": uint64(3), "http_status": uint64(502), "response_format": "html", "upstream_error_class": "html_gateway"},
+			{"area": "command", "operation": "plugin_command", "phase": Failed, "code": "permission_denied", "stage": "plugin_resources", "package": "third_party"},
+			{"area": "command", "operation": "guide_queued_turn", "phase": Failed, "code": "conflict", "reason_code": "recipient_stopping"},
+		}
+		if !reflect.DeepEqual(reported, want) {
+			t.Fatalf("reported = %+v, want %+v", reported, want)
+		}
+		path, err := CurrentFile()
+		if err != nil {
+			t.Fatal(err)
+		}
+		tail, err := Tail(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, expected := range []string{`"response_format":"html"`, `"upstream_error_class":"html_gateway"`, `"output_bytes_bucket":"tiny"`, `"has_fence":true`, `"stage":"plugin_resources"`, `"reason_code":"recipient_stopping"`} {
+			if !strings.Contains(string(tail), expected) {
+				t.Errorf("tail missing %s: %s", expected, tail)
+			}
+		}
+		for _, forbidden := range []string{"private-session", "private-model", "output_bytes\":", "read_plugin_settings", "secret.plugin", "source_kind"} {
+			if strings.Contains(string(tail), forbidden) {
+				t.Errorf("tail leaked %s: %s", forbidden, tail)
 			}
 		}
 	})
@@ -119,9 +185,6 @@ func TestLogPrivacyFilter(t *testing.T) {
 		}
 		if Directory() != filepath.Join(profile, "logs") {
 			t.Fatalf("directory = %q", Directory())
-		}
-		if file := installed.Load().file; file.MaxSize != maxFileMegabytes || file.MaxBackups != retainedFiles-1 || file.MaxAge != maxAgeDays || !file.Compress || file.Filename != filepath.Join(directory, "current.log") {
-			t.Fatalf("rotation = %+v", file)
 		}
 		// Before the first record the latest earlier file is the current one.
 		if path, err := CurrentFile(); err != nil || path != filepath.Join(directory, "2026-11-10.log") {
@@ -245,15 +308,18 @@ func TestLogPrivacyFilter(t *testing.T) {
 		entries, _ = os.ReadDir(directory)
 		backups := map[string]bool{}
 		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), "current-") && (strings.HasSuffix(entry.Name(), ".log") || strings.HasSuffix(entry.Name(), ".log.gz")) {
+				backups[strings.TrimSuffix(entry.Name(), ".gz")] = true
+			}
 			info, err := entry.Info()
 			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
 				t.Fatal(err)
 			}
 			if info.Size() > maxFileMegabytes*1024*1024 {
 				t.Errorf("%s holds %d bytes", entry.Name(), info.Size())
-			}
-			if strings.HasPrefix(entry.Name(), "current-") && (strings.HasSuffix(entry.Name(), ".log") || strings.HasSuffix(entry.Name(), ".log.gz")) {
-				backups[strings.TrimSuffix(entry.Name(), ".gz")] = true
 			}
 		}
 		if len(backups) != 1 {
@@ -282,7 +348,7 @@ func TestLogPrivacyFilter(t *testing.T) {
 		again()
 	})
 
-	t.Run("legacy size rotates on install and oversized fails", func(t *testing.T) {
+	t.Run("oversized legacy file rotates on install", func(t *testing.T) {
 		root, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -295,12 +361,12 @@ func TestLogPrivacyFilter(t *testing.T) {
 			}
 		}
 		currentPath := filepath.Join(directory, "current.log")
-		if err := os.WriteFile(currentPath, make([]byte, 6*1024*1024), 0o600); err != nil {
+		if err := os.WriteFile(currentPath, make([]byte, (maxFileMegabytes+1)*1024*1024), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		closeLog, err := Install(profile, "desktop")
 		if err != nil {
-			t.Fatalf("legacy 6 MiB current.log failed to install: %v", err)
+			t.Fatalf("oversized legacy current.log failed to install: %v", err)
 		}
 		closeLog()
 		info, err := os.Stat(currentPath)
@@ -310,11 +376,19 @@ func TestLogPrivacyFilter(t *testing.T) {
 		if info.Size() > maxFileMegabytes*1024*1024 {
 			t.Fatalf("legacy current.log was not rotated: size=%d", info.Size())
 		}
-		if err := os.WriteFile(currentPath, make([]byte, (legacyMaxFileMegabytes+1)*1024*1024), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Install(profile, "desktop"); !errors.Is(err, ErrUnavailable) {
-			t.Fatalf("oversized current.log error = %v, want ErrUnavailable", err)
-		}
 	})
+}
+
+func TestQueueConflictReasonPrivacy(t *testing.T) {
+	for _, test := range []struct{ operation, code, reason string }{
+		{"guide_queued_turn", "conflict", "private_plugin_token"},
+		{"edit_queued_turn", "revision_conflict", "private reason text"},
+		{"plugin_command", "conflict", "recipient_stopping"},
+		{"move_queued_turn", "internal", "queue_revision_changed"},
+	} {
+		safe := Remote(Fields{"area": "command", "phase": Failed, "operation": test.operation, "code": test.code, "reason_code": test.reason})
+		if safe["reason_code"] != nil {
+			t.Fatalf("unclassified refusal leaked reason: %v", safe)
+		}
+	}
 }

@@ -283,14 +283,30 @@ func TestRetryPolicyExhaustedBudgetGuards(t *testing.T) {
 			if ready, err := policy.waitCooldown(t.Context(), timer, cooldowns, "cooldown"); err != nil || ready {
 				t.Fatalf("cooldown wait = (%t, %v), want (false, nil)", ready, err)
 			}
-			// A free slot would be granted without waiting if the budget
-			// check were left to AcquireSlot.
-			if release, ready, err := policy.waitConcurrencySlot(t.Context(), timer, cooldowns, "free"); err != nil || ready {
+			// A slot that is already available costs no extra wait when the
+			// budget was spent exactly; a busy slot or negative budget cannot proceed.
+			wantFree := spent == retryWaitBudget
+			if release, ready, err := policy.waitConcurrencySlot(t.Context(), timer, cooldowns, "free"); err != nil || ready != wantFree {
 				if release != nil {
 					release()
 				}
-				t.Fatalf("concurrency slot = (%t, %v), want (false, nil)", ready, err)
+				t.Fatalf("free concurrency slot with %v spent = (%t, %v), want (%t, nil)", spent, ready, err, wantFree)
+			} else if release != nil {
+				release()
 			}
+			held, ok, err := cooldowns.AcquireSlot(t.Context(), "busy", now, 0)
+			if err != nil || !ok {
+				t.Fatalf("seed busy slot = (%t, %v)", ok, err)
+			}
+			cooldowns.ObserveThrottle("busy", &Failure{Kind: RateLimited, concurrencyLimited: true}, now, 0)
+			if release, ready, err := policy.waitConcurrencySlot(t.Context(), timer, cooldowns, "busy"); err != nil || ready {
+				if release != nil {
+					release()
+				}
+				held()
+				t.Fatalf("busy concurrency slot with %v spent = (%t, %v), want (false, nil)", spent, ready, err)
+			}
+			held()
 			if elapsed := timer.Now().Sub(now); elapsed != 0 {
 				t.Fatalf("budget guards waited %v", elapsed)
 			}

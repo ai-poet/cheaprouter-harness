@@ -51,11 +51,9 @@ func TestOneRequestPerStep(t *testing.T) {
 			case "output limit prevents empty retry":
 				m.scripts = []script{response(fantasy.StreamPart{Type: fantasy.StreamPartTypeFinish, FinishReason: fantasy.FinishReasonLength})}
 			case "partial failure":
-				bad := response(text("Partial"), fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "fixture failure"}})
-				m.scripts = []script{bad, bad}
+				m.scripts = []script{response(text("Partial"), fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "fixture failure"}})}
 			case "failed stream with a tool call":
-				bad := response(text("Partial"), call("partial", "probe", `{}`), fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "fixture failure"}})
-				m.scripts = []script{bad, bad}
+				m.scripts = []script{response(text("Partial"), call("partial", "probe", `{}`), fantasy.StreamPart{Type: fantasy.StreamPartTypeError, Error: &model.Failure{Kind: model.InvalidResponse, Message: "fixture failure"}})}
 			case "tool panic":
 				m.scripts = []script{response(call("boom", "probe", `{}`), call("fine", "probe", `{}`), finish()), response(text("Done"), finish())}
 			case "turn panic":
@@ -106,17 +104,12 @@ func TestOneRequestPerStep(t *testing.T) {
 			}
 			f.start()
 			turn := f.submit("Task")
+			if scenario == "bounded empty responses" {
+				f.advanceRetries(3)
+			}
 			status := protocol.ConversationStatusCompleted
 			if scenario == "partial failure" || scenario == "failed stream with a tool call" || scenario == "turn panic" {
 				status = protocol.ConversationStatusFailed
-			}
-			if scenario == "partial failure" || scenario == "failed stream with a tool call" {
-				select {
-				case wait := <-f.r.clock.(*manualClock).waits:
-					close(wait.advance)
-				case <-f.ctx.Done():
-					t.Fatal("invalid response did not reach its retry wait")
-				}
 			}
 			run := f.waitRun(turn, status)
 			if scenario == "turn panic" {
@@ -126,7 +119,7 @@ func TestOneRequestPerStep(t *testing.T) {
 				// The worker survives and the settled call does not poison the next request.
 				f.waitRun(f.submit("Again"), protocol.ConversationStatusCompleted)
 			}
-			expected := map[string]int{"tool then response": 2, "bounded empty responses": 4, "partial failure": 2, "failed stream with a tool call": 2, "tool panic": 2, "turn panic": 2, "credential renewed mid-turn": 3, "provider reuses a tool ID": 3}[scenario]
+			expected := map[string]int{"tool then response": 2, "bounded empty responses": 4, "tool panic": 2, "turn panic": 2, "credential renewed mid-turn": 3, "provider reuses a tool ID": 3}[scenario]
 			if expected == 0 {
 				expected = 1
 			}

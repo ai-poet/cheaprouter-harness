@@ -624,6 +624,12 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 	}
 	active := r.Status.Active()
 	live := latest && active && r.Status != Unsynced
+	phaseVisible := live && showPhase(r, blocks)
+	modelLine := r.Status == Running && modelPhase(r.Phase)
+	// Once a reply has started, model work can continue between visible tool
+	// calls. Keep that state at the end of the answer instead of leaving the
+	// transcript looking idle after its last streamed text.
+	trailingModelLine := live && r.Status == Running && !phaseVisible && (r.Phase == PhaseNone || r.Phase == Thinking) && from < end && !runningToolVisible(blocks)
 	gap := float32(8)
 	if from > 0 {
 		gap = workGap
@@ -647,7 +653,7 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 				}
 				label := i18n.T(c, statusKey)
 				status := func() {
-					row := ui.Row(c).Gap(8).Shrink(1).MinWidth(0)
+					row := ui.Row(c).Gap(8).Shrink(1).MinWidth(0).AlignItems(ui.Center)
 					if latest && (r.Status == Failed || r.Status == Interrupted) {
 						row.TextColor(p.Danger)
 					}
@@ -661,24 +667,35 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 				// A quiet line: the status in a lighter tone than the answer,
 				// the work region's chevron right after it, brightening on
 				// hover.
-				if from == 0 {
-					ui.Row(c).Height(rowHeight(size)).TextColor(p.Description()).Children(status)
-				} else {
-					b := ui.ButtonBase(c.Key("work")).Label(label).Height(rowHeight(size)).MaxWidthPercent(100).Gap(6).
-						Justify(ui.Start).Expanded(workOpen).Cursor(ui.CursorPointer).TextColor(p.Description())
-					if b.Hovered() || b.FocusVisible() {
-						b.TextColor(p.MutedForeground)
-					}
-					b.Children(func() {
-						status()
-						chevron := icons.ChevronRight
-						if workOpen {
-							chevron = icons.ChevronDown
+				ui.Row(c).Height(rowHeight(size)).Gap(8).AlignItems(ui.Center).Children(func() {
+					if from == 0 {
+						ui.Row(c).Height(rowHeight(size)).AlignItems(ui.Center).TextColor(p.Description()).Children(status)
+					} else {
+						b := ui.ButtonBase(c.Key("work")).Label(label).Height(rowHeight(size)).MaxWidthPercent(100).Gap(6).
+							Justify(ui.Start).AlignItems(ui.Center).Expanded(workOpen).Cursor(ui.CursorPointer).TextColor(p.Description())
+						if b.Hovered() || b.FocusVisible() {
+							b.TextColor(p.MutedForeground)
 						}
-						ui.Icon(c, chevron).FontSize(rowIcon(size) - 2).Shrink(0)
-					}).OnClick(func() { s.work[key] = !workOpen })
-				}
+						b.Children(func() {
+							status()
+							chevron := icons.ChevronRight
+							if workOpen {
+								chevron = icons.ChevronDown
+							}
+							ui.Icon(c, chevron).FontSize(rowIcon(size) - 2).Shrink(0)
+						}).OnClick(func() { s.work[key] = !workOpen })
+					}
+					if phaseVisible && !modelLine && r.Phase != WaitingChildren {
+						phaseRow(c, r, t.ID, actions)
+					}
+				})
 				ui.Divider(c).Background(p.Border)
+				// Model activity occupies its own line below the status. Waiting on
+				// children waits below earlier output once there is any, and here
+				// while the reply has none.
+				if phaseVisible && (modelLine || r.Phase == WaitingChildren && len(blocks) == 0) {
+					phaseRow(c, r, t.ID, actions)
+				}
 				if from > 0 && workOpen {
 					ui.Column(c.Key("work-body")).Gap(workGap).Children(func() {
 						s.blocks(c, key, blocks[:from], live && from == len(blocks), r.Phase, actions)
@@ -694,12 +711,15 @@ func (s *State) replyPart(c *ui.Context, t *Turn, blocks []Block, mark string, a
 			ui.Column(c.Key("answer")).Gap(workGap).Children(func() {
 				s.blocks(c, key, answer, live, r.Phase, actions)
 			})
+			if trailingModelLine {
+				phaseRow(c, r, t.ID, actions)
+			}
+		}
+		if phaseVisible && r.Phase == WaitingChildren && len(blocks) > 0 {
+			phaseRow(c, r, t.ID, actions)
 		}
 		if latest && !active && r.Changes != nil {
 			s.changes(c, t.ID, r.Changes, actions)
-		}
-		if live && showPhase(r, blocks) {
-			phaseRow(c, r, t.ID, actions)
 		}
 		if end < len(blocks) {
 			ui.Column(c.Key("errors")).Gap(workGap).Children(func() {
@@ -748,7 +768,7 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 			case ProgressBlock:
 				s.steps(c, key, b.Steps, continuing)
 			case ImagesBlock:
-				s.thumbnails(c, "images", b.Images, false)
+				s.imageList(c, "images", b.Images, false, b.Generated)
 			case FilesBlock:
 				s.files(c, "files", b.Files, actions)
 			case SearchBlock:
@@ -773,7 +793,24 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 	}
 }
 
-// The tail reports the parent's current phase, not the last activity in its
+func modelPhase(ph Phase) bool {
+	return ph == PhaseNone || ph == Thinking || ph == AwaitingResponse || ph == Generating
+}
+
+func runningToolVisible(blocks []Block) bool {
+	for _, block := range blocks {
+		if block.Kind == ToolsBlock {
+			for _, call := range block.Calls {
+				if call.Running {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Report the parent's current phase, not the last activity in its
 // history. A background child has its own status independent of the parent.
 func showPhase(r *Reply, blocks []Block) bool {
 	if r.Status == Stopping || r.Phase == WaitingUser || r.Phase == ExecutingTool {
@@ -781,6 +818,12 @@ func showPhase(r *Reply, blocks []Block) bool {
 	}
 	if r.Phase == WaitingController {
 		return true
+	}
+	// The model's own progress shows only until the reply's first output:
+	// between later steps the row would flash for a moment at each one.
+	// Compaction and waiting on children remain distinct states.
+	if modelPhase(r.Phase) && r.Status == Running && len(blocks) > 0 {
+		return false
 	}
 	if n := len(blocks); n > 0 && blocks[n-1].Kind == RetryBlock && (r.Phase == AwaitingResponse || r.Phase == PhaseNone) && r.Status == Running {
 		return false
@@ -798,8 +841,7 @@ func showPhase(r *Reply, blocks []Block) bool {
 	return true
 }
 
-// phaseRow is the active run's last row: the phase's mark (kit.Indicator)
-// and what the run does.
+// phaseRow draws the indicator and label together in either placement.
 func phaseRow(c *ui.Context, r *Reply, turn string, actions Actions) {
 	p := theme.Of(c)
 	var label string
@@ -827,17 +869,20 @@ func phaseRow(c *ui.Context, r *Reply, turn string, actions Actions) {
 	mark := Indicator(r.Phase)
 	// A run queued behind another has no phase yet: it waits.
 	if r.Status == Queued {
-		label, mark = i18n.T(c, "turn_queued"), kit.Waiting
+		mark = kit.Waiting
 	}
 	// One band across the row, past the indicator.
 	sw := &kit.Sweep{}
 	size := textSize(c)
-	row := ui.Row(c.Key("phase")).Gap(8).Height(rowHeight(size))
+	row := ui.Row(c.Key("phase")).Gap(8).Height(rowHeight(size)).AlignItems(ui.Center).MinWidth(0).Shrink(1)
 	row.Children(func() {
 		kit.Indicator(c, mark, rowIcon(size))
+		if r.Status == Queued { // The status already names the queue.
+			return
+		}
 		// Laid out as the sweep draws it (kit.Sweep.Text): a RichText.
 		span := ui.Span{Text: label, Size: size, Color: p.MutedForeground}
-		sw.Text(c, levelSpan(c, ui.RichText(c, span).SingleLine(), span, size, false), span)
+		sw.Text(c, levelSpan(c, ui.RichText(c, span).SingleLine().Ellipsis("…").Shrink(1).MinWidth(0), span, size, false), span)
 		if r.Phase == WaitingController && r.LoginRecovery {
 			kit.Secondary(c.Key("resume-login"), i18n.T(c, "controller_login_restore")).
 				OnClick(func() { actions.ResumeLogin(turn) })

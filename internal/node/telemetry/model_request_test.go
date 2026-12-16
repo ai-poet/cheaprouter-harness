@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
@@ -51,8 +52,15 @@ func checkModelRequestReport(t *testing.T, body []byte, level sentry.Level, fiel
 	if len(lines) < 3 || json.Unmarshal(lines[2], &event) != nil {
 		t.Fatal("invalid Sentry envelope")
 	}
-	if event.Message != "agent.model_request:unavailable" || event.Level != level {
-		t.Errorf("model request report message/level = %q/%s, want agent.model_request:unavailable/%s", event.Message, event.Level, level)
+	message := "agent.model_request:unavailable:" + fields["reason_code"].(string)
+	if class, ok := fields["upstream_error_class"].(string); ok {
+		message += ":" + class
+	}
+	if level == sentry.LevelWarning {
+		message += ":recovered"
+	}
+	if event.Message != message || event.Level != level || event.Tags["sailry.retry_outcome"] != fields["retry_outcome"] {
+		t.Errorf("model report = %q/%s %v, want %q/%s", event.Message, event.Level, event.Tags, message, level)
 	}
 	if event.Tags["sailry.reason_code"] != fields["reason_code"] {
 		t.Errorf("model request reason tag = %q, want %q", event.Tags["sailry.reason_code"], fields["reason_code"])
@@ -74,9 +82,9 @@ func TestModelRequestReportConsent(t *testing.T) {
 		envKey, envValue       string
 		wantUsage, wantReports int
 	}{
-		{name: "error consent only", errors: true, wantReports: 2},
+		{name: "error consent only", errors: true, wantReports: 1},
 		{name: "usage consent only", metrics: true, wantUsage: 2},
-		{name: "both on", errors: true, metrics: true, wantUsage: 2, wantReports: 2},
+		{name: "both on", errors: true, metrics: true, wantUsage: 2, wantReports: 1},
 		{name: "both off"},
 		{name: "do not track", errors: true, metrics: true, envKey: "DO_NOT_TRACK", envValue: "1"},
 		{name: "telemetry off", errors: true, metrics: true, envKey: "SAILRY_TELEMETRY", envValue: "off"},
@@ -194,5 +202,174 @@ func TestModelRequestStructuredEnumsAndCompactionBreadcrumb(t *testing.T) {
 	}
 	if _, ok := second.Tags["sailry.upstream_error_class"]; ok {
 		t.Fatalf("planted upstream_error_class leaked into tags: %v", second.Tags)
+	}
+}
+
+func TestRecoveredRequestBurstsAndFinalFailures(t *testing.T) {
+	c, remote := control(true, false)
+	defer c.Close()
+	fields := modelRequestFields("recovered", "model_network", 2, 502)
+	for range burstCount - 1 {
+		c.Record(slog.LevelWarn, fields)
+	}
+	c.Record(slog.LevelWarn, modelRequestFields("recovered", "model_rate_limited", 2, 429))
+	c.Record(slog.LevelError, modelRequestFields("failed", "model_not_configured", 1, 0))
+	c.Record(slog.LevelError, logging.Fields{"code": "cancelled", "phase": logging.Failed})
+	c.reports.Wait()
+	if _, reports := remote.sent(); len(reports) != 0 {
+		t.Fatal("mixed recoveries, cancellation or missing setup emitted an error")
+	}
+	id := uuid.New()
+	c.Configure(protocol.TelemetrySettings{InstallationID: id, Errors: true})
+	for range burstCount - 1 {
+		c.Record(slog.LevelWarn, fields)
+	}
+	c.reports.Wait()
+	if _, reports := remote.sent(); len(reports) != 0 {
+		t.Fatal("burst state survived identity reset")
+	}
+	for range burstCount + 1 {
+		c.Record(slog.LevelWarn, fields)
+	}
+	c.reports.Wait()
+	c.Record(slog.LevelError, modelRequestFields("failed", "model_network", 3, 502))
+	c.reports.Wait()
+	_, reports := remote.sent()
+	if len(reports) != 2 {
+		t.Fatalf("expected one burst and one failure, got %d", len(reports))
+	}
+	fields["count"] = uint64(burstCount)
+	warning := checkModelRequestReport(t, reports[0], sentry.LevelWarning, fields)
+	if len(warning.Breadcrumbs) != 1 {
+		t.Fatal("identical warnings displaced other breadcrumbs")
+	}
+	failure := checkModelRequestReport(t, reports[1], sentry.LevelError, modelRequestFields("failed", "model_network", 3, 502))
+	if warning.Fingerprint[0] == failure.Fingerprint[0] {
+		t.Fatal("burst and failure merged")
+	}
+}
+
+func TestModelRequestLoggingEmitEndToEnd(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile := filepath.Join(root, "profile")
+	closeLog, err := logging.Install(profile, "host")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeLog()
+
+	c, endpoint := control(true, false)
+	defer c.Close()
+	logging.SetReportWithTrace(c.RecordWithTrace)
+	defer logging.SetReportWithTrace(nil)
+
+	// Production compaction_summary shape via logging.Emit -> handler/collect -> Remote -> RecordWithTrace.
+	logging.Emit(slog.LevelWarn,
+		slog.String("area", "agent"),
+		slog.String("operation", "compaction_summary"),
+		slog.String("phase", logging.Failed),
+		slog.String("session", "private-session"),
+		slog.String("turn", "private-turn"),
+		slog.String("provider", plantedName),
+		slog.String("model", "private-model"),
+		slog.Int("output_bytes", 42),
+		slog.String("output_bytes_bucket", "tiny"),
+		slog.String("response_format", "plain_text"),
+		slog.Int("output_lines", 2),
+		slog.Bool("has_fence", true),
+		slog.Bool("has_brace", false),
+		slog.Bool("has_heading", true),
+	)
+
+	// Production model_request shape via logging.Emit with structured enums.
+	logging.Emit(slog.LevelError,
+		slog.String("area", "agent"),
+		slog.String("operation", "model_request"),
+		slog.String("phase", logging.Failed),
+		slog.String("retry_outcome", "failed"),
+		slog.String("code", "unavailable"),
+		slog.String("reason_code", "model_unavailable"),
+		slog.Uint64("attempts", 3),
+		slog.Uint64("http_status", http.StatusBadGateway),
+		slog.String("response_format", "html"),
+		slog.String("upstream_error_class", "html_gateway"),
+	)
+	c.reports.Wait()
+
+	// Planted arbitrary strings in response_format / upstream_error_class are dropped by Remote.
+	logging.Emit(slog.LevelError,
+		slog.String("area", "agent"),
+		slog.String("operation", "model_request"),
+		slog.String("phase", logging.Failed),
+		slog.String("retry_outcome", "failed"),
+		slog.String("code", "unavailable"),
+		slog.String("reason_code", "model_authentication"),
+		slog.Uint64("attempts", 1),
+		slog.Uint64("http_status", http.StatusUnauthorized),
+		slog.String("response_format", plantedSecret),
+		slog.String("upstream_error_class", "raw upstream "+plantedPath),
+	)
+	c.reports.Wait()
+
+	// Queue race burst via logging.Emit reaches queueBurstLocked on the 10th warning.
+	for range burstCount {
+		logging.Emit(slog.LevelWarn,
+			slog.String("area", "command"),
+			slog.String("operation", "guide_queued_turn"),
+			slog.String("phase", logging.Failed),
+			slog.String("code", "conflict"),
+			slog.String("reason_code", "recipient_stopping"),
+			slog.String("detail", plantedPath),
+			slog.String("request", plantedSecret),
+		)
+	}
+	c.reports.Wait()
+
+	_, reports := endpoint.sent()
+	if len(reports) != 3 {
+		t.Fatalf("got %d reports, want 3", len(reports))
+	}
+
+	wantFirst := modelRequestFields("failed", "model_unavailable", 3, http.StatusBadGateway)
+	wantFirst["response_format"] = "html"
+	wantFirst["upstream_error_class"] = "html_gateway"
+	first := checkModelRequestReport(t, reports[0], sentry.LevelError, wantFirst)
+	if first.Tags["sailry.response_format"] != "html" || first.Tags["sailry.upstream_error_class"] != "html_gateway" {
+		t.Fatalf("missing structured tags on first report: %v", first.Tags)
+	}
+	if len(first.Breadcrumbs) != 1 {
+		t.Fatalf("expected 1 compaction_summary breadcrumb, got %d", len(first.Breadcrumbs))
+	}
+	crumb := first.Breadcrumbs[0].Data
+	if crumb["response_format"] != "plain_text" || crumb["output_bytes_bucket"] != "tiny" ||
+		crumb["has_fence"] != true || crumb["has_brace"] != false || crumb["has_heading"] != true {
+		t.Fatalf("compaction_summary breadcrumb lost safe structural fields through logging.Emit: %v", crumb)
+	}
+	for _, forbidden := range []string{"session", "turn", "provider", "model", "output_bytes", "output_lines"} {
+		if _, exists := crumb[forbidden]; exists {
+			t.Fatalf("compaction_summary breadcrumb leaked %q", forbidden)
+		}
+	}
+
+	wantSecond := modelRequestFields("failed", "model_authentication", 1, http.StatusUnauthorized)
+	second := checkModelRequestReport(t, reports[1], sentry.LevelError, wantSecond)
+	if _, ok := second.Tags["sailry.response_format"]; ok {
+		t.Fatalf("planted response_format leaked into tags: %v", second.Tags)
+	}
+	if _, ok := second.Tags["sailry.upstream_error_class"]; ok {
+		t.Fatalf("planted upstream_error_class leaked into tags: %v", second.Tags)
+	}
+
+	assertClean(t, "queue race burst report", reports[2])
+	var queueEvent sentry.Event
+	queueLines := bytes.SplitN(reports[2], []byte("\n"), 4)
+	if len(queueLines) < 3 || json.Unmarshal(queueLines[2], &queueEvent) != nil {
+		t.Fatal("invalid Sentry envelope for queue burst")
+	}
+	if queueEvent.Tags["sailry.reason_code"] != "recipient_stopping" || queueEvent.Contexts["sailry"]["count"] != float64(burstCount) {
+		t.Fatalf("queue burst event = %+v", queueEvent)
 	}
 }

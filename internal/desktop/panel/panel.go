@@ -297,7 +297,7 @@ type tabLook struct {
 // it. keep and release are nil for a tab that is always kept. show and
 // close run after the build, as MyGo runs OnClick: they act themselves, as
 // nothing set by them is read in the pass that built the tab.
-func tab(c *ui.Context, key any, l tabLook, show, close, keep, release func()) {
+func tab(c *ui.Context, key any, l tabLook, show, close, keep, release func()) ui.Element {
 	b, hovered := kit.StripTab(c, key, l.label, l.active, tabMax)
 	// A tab names its item short; the tip is the whole, a file's path.
 	if l.tip != "" && l.tip != l.label {
@@ -327,7 +327,7 @@ func tab(c *ui.Context, key any, l tabLook, show, close, keep, release func()) {
 			close()
 		}
 	})
-	kit.StripTabBody(c, b, l.icon, l.label, l.active, hovered, l.busy, i18n.T(c, "close"), close).OnClick(show)
+	return kit.StripTabBody(c, b, l.icon, l.label, l.active, hovered, l.busy, i18n.T(c, "close"), close).OnClick(show)
 }
 
 // view is the Files or Git component in a panel tab for the item path,
@@ -385,6 +385,20 @@ func scroll(s *ui.ScrollState, own bool) *ui.ScrollState {
 	return s
 }
 
+// tabKey names a strip tab's element: the mount generation keeps a tab of
+// another conversation from sharing its element and drag state.
+type tabKey struct {
+	mount uint64
+	tab   Tab
+}
+
+// stripScope ties a tab drag to one mounting of the strip, so a drag left
+// over from the conversation switched away cannot reorder the new one.
+type stripScope struct {
+	state *State
+	mount uint64
+}
+
 // Strip builds the panel's tabs into the host's row, the header segment over
 // the panel: every open item is a 28 DIP tab up to 180 wide with its icon and
 // title, the active one in tab_active, a close button showing on hover; they
@@ -414,7 +428,7 @@ func Strip(c *ui.Context, s *State, pr *Project, keys Shortcut) {
 				if t.Kind == Computer {
 					extraMenu = s.computerTabMenu
 				}
-				tab(c, t, tabLook{icon: icon, label: label, tip: tip, active: t == s.Active, busy: s.busy(t), passing: s.passes(t), menu: extraMenu},
+				button := tab(c, tabKey{s.mount, t}, tabLook{icon: icon, label: label, tip: tip, active: t == s.Active, busy: s.busy(t), passing: s.passes(t), menu: extraMenu},
 					func() { s.Show(t) }, func() {
 						// The button that closed is in the header: the focus
 						// goes to the panel, where ⌘W closes the next tab.
@@ -423,6 +437,7 @@ func Strip(c *ui.Context, s *State, pr *Project, keys Shortcut) {
 							s.Focus(c)
 						}
 					}, keep, release)
+				kit.StripTabReorder(c, button, stripScope{s, s.mount}, t, s.MoveTab)
 			}
 		})
 	})

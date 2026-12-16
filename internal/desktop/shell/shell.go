@@ -88,15 +88,20 @@ type App struct {
 	// notices are projected anew when one is read, so it is not a pointer.
 	noticeDetail string
 	// frosted is whether this frame's theme has window art, which the
-	// columns blur (kit.Pane).
-	frosted bool
+	// columns blur (kit.Pane). translucent tracks vibrancy or any window backdrop.
+	frosted     bool
+	translucent bool
 	// Theme is the selected theme package's ID; empty is the built-in one.
-	Theme   string
-	Mode    theme.Mode
-	Effects bool // the theme's animated effects
+	Theme string
+	// ColorScheme is the built-in adaptive color scheme ID when Theme is empty.
+	ColorScheme string
+	Mode        theme.Mode
+	Effects     bool // the theme's animated effects
 	// Surfaces are the window materials' opacities (Appearance).
 	Surfaces theme.Surfaces
-	Page     Page
+	// CustomBackground is an optional user-supplied window background image.
+	CustomBackground theme.CustomBackground
+	Page             Page
 	// NavOpen and NavWidth are the side column's saved choice, shared by the
 	// pages that have one (HasNavigation); a page without one hides the
 	// column and leaves the choice as it is.
@@ -192,12 +197,18 @@ type App struct {
 	// previewOrder is the preview's session order in that file, kept likewise.
 	previewOrder string
 	more         bool // the rail's More popover
-	search       search
-	activity     bool // the activity centre's popover
-	reading      *reading
-	shown        string // the conversation selected when a project page opened
-	before       Page   // the page Settings opened over, which its rail button goes back to
-	overview     *projectOverview
+	// railHeldSince and railHints are the modifier-held rail position hints:
+	// while Cmd is held past railHintDelay, each pinned feature and More show
+	// their digit. panelHint is the right-sidebar toggle's badge.
+	railHeldSince time.Time
+	railHints     [10]string
+	panelHint     string
+	search        search
+	activity      bool // the activity centre's popover
+	reading       *reading
+	shown         string // the conversation selected when a project page opened
+	before        Page   // the page Settings opened over, which its rail button goes back to
+	overview      *projectOverview
 	// The panes that take the focus: the main column, where the
 	// conversation or a page shows, and the right panel (pane).
 	mainPane, panelPane ui.Handle
@@ -285,7 +296,7 @@ func NewLive(d *viewmodel.Data) *App {
 
 func newApp(d *viewmodel.Data, selected string, st *settings.State) *App {
 	a := &App{
-		Data: d, NavOpen: true, NavWidth: NavWidth, Effects: true, Surfaces: theme.DefaultSurfaces,
+		Data: d, NavOpen: true, NavWidth: NavWidth, Effects: true, Surfaces: theme.DefaultSurfaces, CustomBackground: theme.DefaultCustomBackground,
 		Sidebar: sidebar.New(d, selected), Settings: st, Messages: conversation.New(),
 		Panel: panel.New(d.Workspace), Projects: panel.NewProjects(d.Workspace),
 		drafts: map[string]*composer.State{}, unpinned: map[string]bool{}, Host: "local",
@@ -372,7 +383,7 @@ func (a *App) View(c *ui.Context) {
 	a.applied = a.Mode
 	// The system's appearance, before the app's mode replaces it.
 	system := c.Theme().Dark
-	theme.Apply(c, a.Theme, a.Mode)
+	theme.ApplyWithScheme(c, a.Theme, a.ColorScheme, a.Mode)
 	kit.SetEffects(a.Effects)
 	if a.Settings.Migration.Open {
 		settings.MigrationView(c, a.Settings.Model)
@@ -389,9 +400,10 @@ func (a *App) View(c *ui.Context) {
 		a.SetPluginWorkspace(a.feature(), 0, 260, 320)
 	}
 	p := theme.Of(c)
+	vibrant := c.Vibrancy() && theme.IsDark(c, a.Mode) == system
 	// The title bar and the rail are one outer band in title_bar's color.
 	band, fill := p.TitleBar, p.Background
-	if c.Vibrancy() && theme.IsDark(c, a.Mode) == system {
+	if vibrant {
 		// The window material shows through: the outer band at 45% of the title
 		// bar, the panel at 83.5% of the background. The material takes the
 		// system's appearance, which MyGo cannot override, so only while the app
@@ -403,10 +415,14 @@ func (a *App) View(c *ui.Context) {
 	c.Root().Background(band)
 	// The window's art and effects lie under the band and the panel, which
 	// turns translucent over them as over the window material.
-	window := kit.Backdrop(c, "background.window")
+	window := kit.CustomBackdrop(c, a.CustomBackground)
+	if window == nil {
+		window = kit.Backdrop(c, "background.window")
+	}
 	if window != nil {
 		fill = p.Background.Alpha(a.Surfaces.Main)
 	}
+	a.translucent = vibrant || window != nil
 	a.frosted = window != nil
 	root := kit.Draws(ui.Column(c.Key("frame")).Fill(), window)
 	f := a.frame(c, root)
@@ -418,7 +434,7 @@ func (a *App) View(c *ui.Context) {
 		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 			a.rail(c)
 			// The panel's outline: a 1 DIP top and left edge, rounded at the top left.
-			body := ui.Row(c.Key("panel")).Grow(1).MinWidth(0).AlignItems(ui.Stretch).BorderWidth(1, 0, 0, 1).BorderColor(p.SidebarBorder).
+			body := ui.Row(c.Key("panel")).Grow(1).MinWidth(0).AlignItems(ui.Stretch).BorderWidth(1, 0, 0, 1).BorderColor(a.shellBorder(c, p.SidebarBorder, a.Surfaces.Sidebar)).
 				Radius(p.RadiusLg, 0, 0, 0).Clip()
 			panel.PageKeys(c, a.paged(), a.project(), body)
 			body.Children(func() {
@@ -442,6 +458,24 @@ func (a *App) View(c *ui.Context) {
 	}
 	// Last, over every dialog: a toast shown while one is open stays reachable.
 	kit.ToastHost(c)
+}
+
+// shellBorder adapts shell dividers to translucent surfaces so solid borders
+// do not cut opaque seams across vibrancy or custom/theme backdrops.
+func (a *App) shellBorder(c *ui.Context, col ui.Color, surfaceAlpha float32) ui.Color {
+	if !a.translucent {
+		return col
+	}
+	alpha := min(max(surfaceAlpha, 0), 1)
+	p := theme.Of(c)
+	if p.Variant != nil {
+		return col.Alpha(alpha)
+	}
+	base := float32(0.10)
+	if p.Dark {
+		base = 0.12
+	}
+	return p.Foreground.Alpha(base * alpha)
 }
 
 // frame is where the columns are in this frame: how open each is, from 0
@@ -555,9 +589,9 @@ func (a *App) nav(c *ui.Context, f frame, panel ui.Color) {
 	a.Sidebar.ImageStudioActive = a.Page == ImageStudioPage
 	a.Sidebar.Preview = a.Preview || a.Demo()
 	p := theme.Of(c)
-	ui.Row(c.Key("nav")).Width(f.navWidth * f.nav).Shrink(0).ClipX().AlignItems(ui.Stretch).Children(func() {
-		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.navWidth).Shrink(0), p.Sidebar.Alpha(float32(panel.A)/255), a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).
-			BorderWidth(0, 1, 0, 0).BorderColor(p.SidebarBorder)
+	paneSlot(c.Key("nav"), f.navWidth, f.nav).Children(func() {
+		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.navWidth).Shrink(0).ClipX(), p.Sidebar.Alpha(float32(panel.A)/255), a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).
+			BorderWidth(0, 1, 0, 0).BorderColor(a.shellBorder(c, p.SidebarBorder, min(a.Surfaces.Sidebar, a.Surfaces.Main)))
 		kit.Draws(col, kit.Backdrop(c, "background.sidebar")).Children(func() {
 			if a.Page == SettingsPage {
 				settings.Nav(c, a.Settings)
@@ -609,8 +643,8 @@ func (a *App) details(c *ui.Context, f frame, fill ui.Color) {
 			}
 		}
 	}
-	ui.Row(c.Key("details")).Width(f.panelW * f.details).Shrink(0).ClipX().Justify(ui.End).AlignItems(ui.Stretch).Children(func() {
-		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.panelW).Shrink(0), fill, a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).BorderWidth(0, 0, 0, 1).BorderColor(p.Border)
+	paneSlot(c.Key("details"), f.panelW, f.details).Justify(ui.End).Children(func() {
+		col := kit.Pane(c, ui.Column(c.Key("content")).Width(f.panelW).Shrink(0).ClipX(), fill, a.frosted, a.Surfaces.Blur*theme.PaneBlurMax).BorderWidth(0, 0, 0, 1).BorderColor(a.shellBorder(c, p.Border, a.Surfaces.Main))
 		a.pane(c, col, &a.panelPane, true, func() {
 			if a.extensionDetails() {
 				a.Settings.CloseDetails()
@@ -666,6 +700,16 @@ func (a *App) details(c *ui.Context, f frame, fill ui.Color) {
 			panel.View(c, a.Panel, a.project(), kit.KeyText)
 		})
 	})
+}
+
+// The pane itself clips its contents. Only clip the slot while the pane
+// slides, otherwise the horizontal part of its shadow is cut off.
+func paneSlot(c *ui.Context, width, open float32) ui.Element {
+	slot := ui.Row(c).Width(width * open).Shrink(0).AlignItems(ui.Stretch)
+	if open < 1 {
+		slot.ClipX()
+	}
+	return slot
 }
 
 // syncPanel gives the panel what the page shows beside it, before its tabs
@@ -803,7 +847,7 @@ func (a *App) page(c *ui.Context) {
 		a.notificationCenter(c)
 		return
 	case SettingsPage:
-		settings.Page(c, a.Settings, a.Data, settings.Look{Theme: &a.Theme, Mode: &a.Mode, Effects: &a.Effects, Surfaces: &a.Surfaces})
+		settings.Page(c, a.Settings, a.Data, settings.Look{Theme: &a.Theme, ColorScheme: &a.ColorScheme, Mode: &a.Mode, Effects: &a.Effects, Surfaces: &a.Surfaces, CustomBackground: &a.CustomBackground})
 		return
 	case MarketPage:
 		settings.MarketPage(c, a.Settings)

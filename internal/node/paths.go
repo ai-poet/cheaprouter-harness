@@ -38,27 +38,13 @@ func (node *Node) prepare(ctx context.Context, command protocol.Command) (store.
 			return prepared, err
 		}
 	}
-	var project protocol.ProjectID
-	switch input := command.Data.(type) {
-	case *protocol.CommandRegisterWorktreePayload:
-		project = input.Project
-	case *protocol.CommandUpdateProjectPayload:
-		if prepared.Path == input.Expected.Path {
-			return prepared, nil
-		}
-		project = input.Expected.ID
-	default:
+	input, ok := command.Data.(*protocol.CommandRegisterWorktreePayload)
+	if !ok {
 		return prepared, nil
 	}
 	var root string
-	var trees []protocol.Worktree
 	err = node.profile.Store.Node.Read(ctx, func(db *sql.Conn) error {
-		if err := db.QueryRowContext(ctx, "SELECT path FROM projects WHERE id=?1", project.String()).Scan(&root); err != nil {
-			return err
-		}
-		var err error
-		trees, err = store.ReadWorktrees(ctx, db)
-		return err
+		return db.QueryRowContext(ctx, "SELECT path FROM projects WHERE id=?1", input.Project.String()).Scan(&root)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return prepared, &protocol.Fault{Code: protocol.ErrorCodeNotFound, Message: "project does not exist on this Node"}
@@ -66,25 +52,14 @@ func (node *Node) prepare(ctx context.Context, command protocol.Command) (store.
 	if err != nil {
 		return prepared, err
 	}
-	if command.Kind == "register_worktree" {
-		root, err = node.boundedProjectPath(root)
-		if err != nil {
-			return prepared, err
-		}
+	if err := node.verifyRegisteredDirectory(root); err != nil {
+		return prepared, err
+	}
+	if root == prepared.Path {
 		return prepared, verifyGitMembership(ctx, root, prepared.Path)
 	}
-	for _, tree := range trees {
-		if tree.Project != nil && *tree.Project == project && !tree.Main {
-			path, err := node.boundedProjectPath(tree.Path)
-			if err != nil {
-				return prepared, err
-			}
-			if err := verifyGitMembership(ctx, prepared.Path, path); err != nil {
-				return prepared, err
-			}
-		}
-	}
-	return prepared, nil
+	prepared.Checkout, err = node.captureCheckout(ctx, root, prepared.Path)
+	return prepared, err
 }
 
 func projectPathDenied() *protocol.Fault {
@@ -103,6 +78,22 @@ func (node *Node) boundedProjectPath(path string) (string, error) {
 		return "", projectPathDenied()
 	}
 	return canonical, nil
+}
+
+// Registered paths are already canonical. Following a replacement link
+// would transfer the registration to a different directory, even in bounds.
+func (node *Node) verifyRegisteredDirectory(path string) error {
+	canonical, err := store.WorkspaceDirectory(path)
+	if err != nil {
+		return err
+	}
+	if node.projectRoot != "" && !withinWorkspace(canonical, node.projectRoot) {
+		return projectPathDenied()
+	}
+	if canonical != path {
+		return &protocol.Fault{Code: protocol.ErrorCodeConflict, Message: "registered directory was redirected"}
+	}
+	return nil
 }
 
 // boundedProjectFile resolves existing links, including links in ancestors of

@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 // Settings › Knowledge: the selected host's knowledge collections with
@@ -49,7 +49,7 @@ func (r *Runtime) settingsKnowledgeFrame() {
 	}
 	if entered || page.CollectionActions == nil {
 		page.CollectionActions = &settings.CollectionActions{
-			Pause: func(id string, paused bool) { owner.pauseCollection(id, paused) },
+			Pause:  func(id string, paused bool) { owner.pauseCollection(id, paused) },
 			Update: owner.updateCollection,
 		}
 	}
@@ -88,6 +88,7 @@ func (r *Runtime) readCollections() {
 			s.reading = false
 			if err != nil {
 				s.failed = true
+				r.rememberDiagnostic(err)
 				settings.Report(c, kit.Failed, settings.CollectionMessages)
 				return
 			}

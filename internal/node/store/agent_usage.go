@@ -198,18 +198,21 @@ func readAgentUsage(ctx context.Context, db *sql.Conn, node protocol.NodeID, que
 		}
 		var tokens *protocol.ConversationUsage
 		var cost *protocol.UsageCost
+		var cacheRead *uint64
 		if usage.Input != nil && usage.Output != nil {
-			tokens = &protocol.ConversationUsage{Input: *usage.Input, Output: *usage.Output, CachedInput: optionalUint(usage.CacheRead), Reasoning: optionalUint(usage.Reasoning)}
+			cacheRead = validCacheRead(*usage.Input, usage.CacheRead)
+			tokens = &protocol.ConversationUsage{Input: *usage.Input, Output: *usage.Output, CachedInput: optionalUint(cacheRead), Reasoning: optionalUint(usage.Reasoning)}
 			if row.key.media.String != "image" && row.key.media.String != "video" {
 				key := usagePriceKey{scope: scope, input: *usage.Input, output: *usage.Output, cacheRead: optionalUint(usage.CacheRead), cacheWrite: optionalUint(usage.CacheWrite), reasoning: optionalUint(usage.Reasoning)}
-				if len(usage.Provider) == 0 && key == lastPriceKey {
+				cacheable := len(usage.Provider) == 0 && len(usage.MediaAttempts) == 0
+				if cacheable && key == lastPriceKey {
 					cost = lastPrice
 				} else {
 					cost, e = estimateAgentCost(ctx, db, prices, scope.preset, scope.api, request.Model, usage)
 					if e != nil {
 						return report, e
 					}
-					if len(usage.Provider) == 0 {
+					if cacheable {
 						lastPriceKey, lastPrice = key, cost
 					}
 				}
@@ -219,23 +222,23 @@ func readAgentUsage(ctx context.Context, db *sql.Conn, node protocol.NodeID, que
 			continue
 		}
 		if tokens != nil {
-			if e = addUsageMetrics(&report.Totals, *tokens, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&report.Totals, *tokens, cacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
-			if e = addUsageMetrics(&scope.group.Metrics, *tokens, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&scope.group.Metrics, *tokens, cacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
 			day := int((usageFloor(ms, 86400000, offset) - report.Days[0].StartMs) / 86400000)
-			if e = addUsageMetrics(&report.Days[day].Metrics, *tokens, cost, elapsed); e != nil {
+			if e = addUsageMetrics(&report.Days[day].Metrics, *tokens, cacheRead, cost, elapsed); e != nil {
 				return report, e
 			}
-			addUsageModel(&report.Days[day], request.Model, *tokens)
+			addUsageModel(&report.Days[day], request.Model, *tokens, cacheRead)
 			if ms >= recentStart {
 				bucket := int((usageFloor(ms, 1800000, offset) - report.Recent[0].StartMs) / 1800000)
-				if e = addUsageMetrics(&report.Recent[bucket].Metrics, *tokens, cost, elapsed); e != nil {
+				if e = addUsageMetrics(&report.Recent[bucket].Metrics, *tokens, cacheRead, cost, elapsed); e != nil {
 					return report, e
 				}
-				addUsageModel(&report.Recent[bucket], request.Model, *tokens)
+				addUsageModel(&report.Recent[bucket], request.Model, *tokens, cacheRead)
 			}
 		}
 		request.Tokens, request.ElapsedUs = tokens, elapsed
@@ -371,25 +374,37 @@ func usageBuckets(start, end, width, offset int64) []protocol.UsagePoint {
 	}
 	return out
 }
-func addUsageModel(point *protocol.UsagePoint, model string, value protocol.ConversationUsage) {
+func validCacheRead(input uint64, cacheRead *uint64) *uint64 {
+	if cacheRead != nil && *cacheRead <= input {
+		return cacheRead
+	}
+	return nil
+}
+
+func addUsageModel(point *protocol.UsagePoint, model string, value protocol.ConversationUsage, cacheRead *uint64) {
 	if point.Models == nil {
 		point.Models = map[string]protocol.ConversationUsage{}
 	}
 	v := point.Models[model]
 	v.Input += value.Input
 	v.Output += value.Output
-	v.CachedInput += value.CachedInput
+	if valid := validCacheRead(value.Input, cacheRead); valid != nil {
+		v.CachedInput += *valid
+	}
 	v.Reasoning += value.Reasoning
 	point.Models[model] = v
 }
-func addUsageMetrics(target *protocol.UsageMetrics, tokens protocol.ConversationUsage, cost *protocol.UsageCost, elapsed *uint64) error {
+func addUsageMetrics(target *protocol.UsageMetrics, tokens protocol.ConversationUsage, cacheRead *uint64, cost *protocol.UsageCost, elapsed *uint64) error {
 	target.Responses++
 	if target.Tokens == nil {
 		target.Tokens = &protocol.ConversationUsage{}
 	}
 	target.Tokens.Input += tokens.Input
 	target.Tokens.Output += tokens.Output
-	target.Tokens.CachedInput += tokens.CachedInput
+	if valid := validCacheRead(tokens.Input, cacheRead); valid != nil {
+		target.CacheReadResponses++
+		target.Tokens.CachedInput += *valid
+	}
 	target.Tokens.Reasoning += tokens.Reasoning
 	if elapsed != nil {
 		if target.Generation == nil {
@@ -411,21 +426,26 @@ func addUsageMetrics(target *protocol.UsageMetrics, tokens protocol.Conversation
 			}
 			target.Cost = &copy
 		} else {
-			if math.MaxUint64-target.Cost.UsdMicros < cost.UsdMicros {
-				return invalid("usage cost exceeds the counter limit")
-			}
-			target.Cost.UsdMicros += cost.UsdMicros
-			target.Cost.Responses += cost.Responses
-			if target.Cost.Breakdown != nil && cost.Breakdown != nil {
-				a, b := target.Cost.Breakdown, cost.Breakdown
-				a.Input += b.Input
-				a.Output += b.Output
-				a.CacheRead += b.CacheRead
-				a.CacheWrite += b.CacheWrite
-			} else {
-				target.Cost.Breakdown = nil
-			}
+			return addUsageCost(target.Cost, cost)
 		}
+	}
+	return nil
+}
+
+func addUsageCost(total, cost *protocol.UsageCost) error {
+	if math.MaxUint64-total.UsdMicros < cost.UsdMicros {
+		return invalid("usage cost exceeds the counter limit")
+	}
+	total.UsdMicros += cost.UsdMicros
+	total.Responses += cost.Responses
+	if total.Breakdown != nil && cost.Breakdown != nil {
+		a, b := total.Breakdown, cost.Breakdown
+		a.Input += b.Input
+		a.Output += b.Output
+		a.CacheRead += b.CacheRead
+		a.CacheWrite += b.CacheWrite
+	} else {
+		total.Breakdown = nil
 	}
 	return nil
 }
@@ -526,6 +546,27 @@ func agreedPrice(ctx context.Context, db *sql.Conn, model string) ([]byte, error
 }
 
 func estimateAgentCost(ctx context.Context, db *sql.Conn, prices modelPrices, preset, api, model string, usage canonical.Usage) (*protocol.UsageCost, error) {
+	if len(usage.MediaAttempts) == 0 {
+		return estimateAttemptCost(ctx, db, prices, preset, api, model, usage)
+	}
+	var total *protocol.UsageCost
+	for _, attempt := range usage.MediaAttempts {
+		cost, err := estimateAttemptCost(ctx, db, prices, preset, api, model, attempt)
+		if err != nil || cost == nil {
+			// A partial estimate is not the cost of the whole inspection.
+			return nil, err
+		}
+		if total == nil {
+			total = cost
+		} else if err := addUsageCost(total, cost); err != nil {
+			return nil, err
+		}
+	}
+	total.Responses = 1
+	return total, nil
+}
+
+func estimateAttemptCost(ctx context.Context, db *sql.Conn, prices modelPrices, preset, api, model string, usage canonical.Usage) (*protocol.UsageCost, error) {
 	if usage.Input == nil || usage.Output == nil {
 		return nil, nil
 	}

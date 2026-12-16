@@ -96,15 +96,15 @@ func (client *Client) Dispatch(ctx context.Context, request protocol.Request) (l
 func (client *Client) Execute(ctx context.Context, request protocol.Request) (protocol.Output, error) {
 	admission, err := client.Dispatch(ctx, request)
 	if err != nil {
-		return protocol.Output{}, err
+		return protocol.Output{}, nodeCommandFailure(request, err)
 	}
 	select {
 	case response, ok := <-admission.Completion:
 		if !ok {
-			return protocol.Output{}, unknownCompletion()
+			return protocol.Output{}, nodeCommandFailure(request, unknownCompletion())
 		}
 		if response.Fault != nil {
-			return protocol.Output{}, &link.FaultError{Fault: *response.Fault}
+			return protocol.Output{}, nodeCommandFailure(request, &link.FaultError{Fault: *response.Fault})
 		}
 		return response.Output, nil
 	case <-ctx.Done():
@@ -112,7 +112,7 @@ func (client *Client) Execute(ctx context.Context, request protocol.Request) (pr
 		if !request.Command.Durable() {
 			return protocol.Output{}, fault(protocol.ErrorCodeCancelled, "request was cancelled before its completion")
 		}
-		return protocol.Output{}, unknownCompletion()
+		return protocol.Output{}, nodeCommandFailure(request, unknownCompletion())
 	}
 }
 
@@ -125,13 +125,19 @@ func (client *Client) Do(ctx context.Context, command protocol.Command) (protoco
 // rather than an unknown outcome, which would end it.
 func (client *Client) read(ctx context.Context, command protocol.Command) (protocol.Output, error) {
 	output, err := client.Do(ctx, command)
-	if delivered := observerFault(err); delivered != nil && delivered.Code == protocol.ErrorCodeOutcomeUnknown {
-		if delivered.ReportOwned {
-			translated := *delivered
-			translated.Code = protocol.ErrorCodeUnavailable
-			return output, &link.FaultError{Fault: translated}
+	if failure := observerFault(err); failure != nil && failure.Code == protocol.ErrorCodeOutcomeUnknown {
+		cmd := DeliveredCommand(err)
+		if cmd == "" {
+			cmd = commandOrigin(protocol.Request{Command: command})
 		}
-		return output, fault(protocol.ErrorCodeUnavailable, "Link connection was lost before the reply")
+		ref, owned := DeliveredReport(err)
+		if ref != "" || failure.ReportOwned {
+			// Keep the Node's diagnostic while preserving the read's retry policy.
+			translated := *failure
+			translated.Code = protocol.ErrorCodeUnavailable
+			return output, &deliveredFault{error: &link.FaultError{Fault: translated}, target: client.Target(), ref: ref, owned: owned, command: cmd}
+		}
+		return output, &deliveredFault{error: fault(protocol.ErrorCodeUnavailable, "Link connection was lost before the reply"), command: cmd}
 	}
 	return output, err
 }
@@ -189,6 +195,24 @@ func (client *Client) CredentialMetadataRevision() uint64 {
 	client.mu.RLock()
 	defer client.mu.RUnlock()
 	return client.project.credential
+}
+
+// TelemetryObservation pairs the consent revision observed since the last
+// snapshot with its generation. A zero generation is not authoritative.
+func (client *Client) TelemetryObservation() (generation, revision uint64) {
+	client.mu.RLock()
+	defer client.mu.RUnlock()
+	if !client.connected || client.err != nil || client.project.recovery || client.activeObservation != client.project.generation {
+		return 0, 0
+	}
+	return client.project.telemetryGeneration, client.project.telemetry
+}
+
+// TelemetrySettingsRevision is the most recent consent revision delivered
+// in this observation, or zero if not known.
+func (client *Client) TelemetrySettingsRevision() uint64 {
+	_, revision := client.TelemetryObservation()
+	return revision
 }
 
 // sessionKnown reads the Node projection in place; conversationMu may be held.

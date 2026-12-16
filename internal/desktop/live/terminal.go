@@ -121,7 +121,7 @@ func (r *Runtime) attachLiveTerminal(state *liveTerminal, info protocol.Terminal
 			state.reading = false
 			if err != nil {
 				state.failed = true
-				root.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
+				state.owner.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
 				return
 			}
 			state.conn, state.terminal = connection, terminal
@@ -314,7 +314,7 @@ func (r *Runtime) claimLiveTerminal(id string, state *liveTerminal) {
 			} else if client.Released(err) && faultCode(err) == protocol.ErrorCodeOutcomeUnknown {
 				state.claimUnknown = &expected
 			}
-			root.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
+			state.owner.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
 			if err == nil {
 				root.terminalInventory().focus = id
 			}
@@ -363,7 +363,7 @@ func (r *Runtime) closeTerminalCommand(owner *Runtime, id string, command protoc
 			r.dropTerminalTab(id)
 			return
 		}
-		r.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
+		owner.reportKeys(c, err, "workspace_action_failed", "workspace_changed", "workspace_action_unknown")
 		if rejected != nil {
 			rejected()
 		}

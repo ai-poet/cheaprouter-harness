@@ -6,11 +6,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 type connectionChoice struct {
@@ -49,13 +49,19 @@ func (r *Runtime) newConnectionPicker(controller *client.Client, editor *setting
 		value := protocol.NetworkSelection{Kind: "iroh"}
 		selected = &value
 	}
+	choices := []connectionChoice{{id: "retained", selection: selected}, {id: "custom"}}
+	address := ""
+	if selected != nil && selected.Kind == "custom" {
+		// A saved route can match a named preset once the catalog arrives.
+		// Keep it usable without ever filling the editable address field in
+		// either the connection/share picker or the host network editor.
+		choices = []connectionChoice{{id: "saved", selection: selected}, {id: "custom"}}
+	} else if payload, ok := detail[protocol.NetworkSelectionCustomPayload](selected.Data); ok && len(payload.Relays) > 0 {
+		address = payload.Relays[0]
+	}
 	picker := &connectionPicker{
 		controller: controller, editor: editor, ctx: ctx, cancel: cancel, saved: selected,
-		choices: []connectionChoice{{id: "retained", selection: selected}, {id: "custom"}},
-	}
-	address := ""
-	if payload, ok := detail[protocol.NetworkSelectionCustomPayload](selected.Data); ok && len(payload.Relays) > 0 {
-		address = payload.Relays[0]
+		choices: choices,
 	}
 	picker.setDraft(r.App.Settings.Model, 0, address)
 	return picker
@@ -287,14 +293,19 @@ func (r *Runtime) acceptConnectionCatalog(picker *connectionPicker, presets []pr
 	chosen := -1
 	if selected != nil && selected.selection != nil {
 		for index, choice := range choices {
-			if sameConnectionNetwork(choice.selection, selected.selection) && (selected.id == "retained" || choice.id == selected.id) {
+			if sameConnectionNetwork(choice.selection, selected.selection) && (selected.id == "retained" || selected.id == "saved" || choice.id == selected.id) {
 				chosen = index
 				break
 			}
 		}
 		if chosen < 0 {
 			retained := *selected
-			retained.id, retained.label = "retained", protocol.PluginDesktopNavigation{}
+			retained.label = protocol.PluginDesktopNavigation{}
+			if selected.id == "saved" {
+				retained.id = "saved"
+			} else {
+				retained.id = "retained"
+			}
 			choices = append([]connectionChoice{retained}, choices...)
 			chosen = 0
 		}

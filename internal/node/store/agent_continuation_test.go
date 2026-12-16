@@ -1,12 +1,14 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/plugins"
@@ -15,7 +17,7 @@ import (
 
 func TestPluginContinuationAdmission(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"direct", "transaction", "changed private revision", "disabled owner", "undeclared action", "restart", "disabled while running", "replaced while running", "removed while running"} {
+	for _, scenario := range []string{"direct", "long task", "legacy queue automatic", "legacy queue user", "transaction", "changed private revision", "disabled owner", "undeclared action", "restart", "disabled while running", "replaced while running", "removed while running"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			storage, node, session, previous, now := agentHistoryFixture(t, protocol.WorkModeCode)
@@ -28,6 +30,49 @@ func TestPluginContinuationAdmission(t *testing.T) {
 				}
 				if _, _, err := FinishTurn(ctx, db, previous, protocol.ConversationStatusCompleted, nil, now); err != nil {
 					return err
+				}
+				legacyQueue := scenario == "legacy queue automatic" || scenario == "legacy queue user"
+				if legacyQueue {
+					turn, err := claimLegacyQueue(ctx, db, node, session.ID, now)
+					if err != nil {
+						return err
+					}
+					if err := queueFixtureInput(ctx, db, session.ID, turn, now); err != nil {
+						return err
+					}
+					if _, _, err := FinishTurn(ctx, db, turn, protocol.ConversationStatusCompleted, nil, now); err != nil {
+						return err
+					}
+					previous = turn
+				}
+				if scenario == "long task" {
+					// Admission rejects new LongTask submissions up front, so no real
+					// request can be persisted or claimed as a long task. Verify that
+					// rejection first, then verify actual historical long tasks block
+					// automatic continuations while allowing user-initiated ones.
+					current, err := ReadSession(ctx, db, session.ID)
+					if err != nil {
+						return err
+					}
+					rejectedSubmit := protocol.NewRequest(node, protocol.Command{
+						Kind: "submit_turn",
+						Data: &protocol.CommandSubmitTurnPayload{
+							Session:          session.ID,
+							ExpectedRevision: current.Revision,
+							Message:          protocol.ConversationInput{Text: "Unsupported long task", LongTask: true},
+						},
+					})
+					if _, _, err := ExecuteAgentCommand(ctx, db, node, storage.Profile, node, rejectedSubmit, now); !providerFixtureFault(err, protocol.ErrorCodeInvalidRequest) {
+						return fmt.Errorf("submit_turn accepted unsupported LongTask: %v", err)
+					}
+					settledRun, err := ReadAgentRun(ctx, db, previous)
+					if err != nil {
+						return err
+					}
+					settledRun.LongTask = true
+					if err := putAgentRun(ctx, db, settledRun); err != nil {
+						return err
+					}
 				}
 				info := pluginTestInfo("continuation-fixture", 'c')
 				extension := protocol.DefaultPluginExtension()
@@ -48,7 +93,7 @@ func TestPluginContinuationAdmission(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				input := protocol.CommandContinueTurnPayload{Session: session.ID, After: &previous, Message: protocol.ConversationInput{Text: "Continue the requested work"}, Key: "run/state", ExpectedRevision: value.Revision, Scope: protocol.PluginStorageScopeNode}
+				input := protocol.CommandContinueTurnPayload{Session: session.ID, After: &previous, User: scenario == "legacy queue user", Message: protocol.ConversationInput{Text: "Continue the requested work"}, Key: "run/state", ExpectedRevision: value.Revision, Scope: protocol.PluginStorageScopeNode}
 				request := protocol.NewRequest(node, protocol.Command{Kind: "continue_turn", Data: &input})
 				request.Plugin = &scope
 				if scenario == "transaction" {
@@ -68,6 +113,53 @@ func TestPluginContinuationAdmission(t *testing.T) {
 					output, _, err = ExecutePluginStorageCommand(ctx, db, node, storage.Profile, node, request)
 				} else {
 					output, _, err = ExecuteBackgroundCommand(ctx, db, node, node, request, now)
+				}
+				if scenario == "long task" {
+					if !providerFixtureFault(err, protocol.ErrorCodeConflict) {
+						return fmt.Errorf("plugin reopened a settled long task (run.LongTask): %v", err)
+					}
+					// The same historical run must still be closed with its original input present.
+					legacyInput, err := encode(protocol.ConversationInput{Text: "Recorded request", LongTask: true})
+					if err != nil {
+						return err
+					}
+					if _, err = db.ExecContext(ctx, "UPDATE agent_runs SET input=?2 WHERE turn=?1", previous.String(), legacyInput); err != nil {
+						return err
+					}
+					legacyReq := protocol.NewRequest(node, protocol.Command{Kind: "continue_turn", Data: &input})
+					legacyReq.Plugin = &scope
+					legacyBody, err := encode(legacyReq)
+					if err != nil {
+						return err
+					}
+					if _, err = db.ExecContext(ctx, "INSERT INTO requests(caller,id,body,status) VALUES(?1,?2,?3,'admitted')", node[:], legacyReq.ID.String(), legacyBody); err != nil {
+						return err
+					}
+					if _, _, err = ExecuteBackgroundCommand(ctx, db, node, node, legacyReq, now); !providerFixtureFault(err, protocol.ErrorCodeConflict) {
+						return fmt.Errorf("plugin reopened a settled legacy input.long_task: %v", err)
+					}
+					// User-initiated continuation remains allowed as an ordinary non-long-task turn.
+					userCont := input
+					userCont.User = true
+					userReq := protocol.NewRequest(node, protocol.Command{Kind: "continue_turn", Data: &userCont})
+					userReq.Plugin = &scope
+					userBody, err := encode(userReq)
+					if err != nil {
+						return err
+					}
+					if _, err = db.ExecContext(ctx, "INSERT INTO requests(caller,id,body,status) VALUES(?1,?2,?3,'admitted')", node[:], userReq.ID.String(), userBody); err != nil {
+						return err
+					}
+					userOut, _, err := ExecuteBackgroundCommand(ctx, db, node, node, userReq, now)
+					if err != nil {
+						return fmt.Errorf("user continuation after legacy long task failed: %w", err)
+					}
+					userQueued := userOut.Data.(protocol.QueuedTurn)
+					claimed, _, err := ClaimNext(ctx, db, now)
+					if err != nil || claimed == nil || claimed.Run.Turn != userQueued.ID || claimed.IsLongTask() || claimed.Run.LongTask {
+						return fmt.Errorf("user continuation claimed with unexpected state: %+v %v", claimed, err)
+					}
+					return nil
 				}
 				if scenario == "undeclared action" {
 					if !providerFixtureFault(err, protocol.ErrorCodePermissionDenied) {
@@ -143,8 +235,8 @@ func TestPluginContinuationAdmission(t *testing.T) {
 					}
 					return nil
 				}
-				if scenario == "direct" || scenario == "transaction" {
-					if invocation == nil || invocation.Run.Turn != queued.ID || invocation.Message.Text != input.Message.Text || invocation.Run.Continuation == nil {
+				if scenario == "direct" || scenario == "transaction" || legacyQueue {
+					if invocation == nil || invocation.Run.Turn != queued.ID || invocation.Message.Text != input.Message.Text || invocation.Run.Continuation == nil || invocation.Run.Continuation.User != input.User || invocation.Run.LongTask || invocation.IsLongTask() {
 						return errors.New("continuation was not claimed as ordinary frozen input")
 					}
 				} else if invocation != nil {
@@ -273,4 +365,147 @@ func TestPluginTransactionSubmit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestLongTaskAdmissionRejectedAndNeverClaimed(t *testing.T) {
+	t.Parallel()
+	storage, node, session, previous, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	ctx := t.Context()
+	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		if err := queueFixtureInput(ctx, db, session.ID, previous, now); err != nil {
+			return err
+		}
+		if _, _, err := FinishTurn(ctx, db, previous, protocol.ConversationStatusCompleted, nil, now); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var beforeTurns, beforeRuns int64
+	if err := storage.Node.Read(ctx, func(db *sql.Conn) error {
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM turns").Scan(&beforeTurns); err != nil {
+			return err
+		}
+		return db.QueryRowContext(ctx, "SELECT count(*) FROM agent_runs").Scan(&beforeRuns)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	draft := protocol.DefaultConversationStart()
+	draft.Config = &session.Config
+	draft.Execution = protocol.ConversationExecutionModel
+	draft.Title = "Unsupported long task start"
+	draft.Message = protocol.ConversationInput{Text: "Start as long task", LongTask: true}
+
+	for _, tc := range []struct {
+		name string
+		cmd  protocol.Command
+	}{
+		{
+			name: "submit_turn",
+			cmd: protocol.Command{
+				Kind: "submit_turn",
+				Data: &protocol.CommandSubmitTurnPayload{
+					Session:          session.ID,
+					ExpectedRevision: session.Revision,
+					Message:          protocol.ConversationInput{Text: "Submit as long task", LongTask: true},
+				},
+			},
+		},
+		{
+			name: "queue_turn",
+			cmd: protocol.Command{
+				Kind: "queue_turn",
+				Data: &protocol.CommandQueueTurnPayload{
+					Session:          session.ID,
+					ExpectedRevision: session.Revision,
+					Message:          protocol.ConversationInput{Text: "Queue as long task", LongTask: true},
+				},
+			},
+		},
+		{
+			name: "start_session",
+			cmd: protocol.Command{
+				Kind: "start_session",
+				Data: &draft,
+			},
+		},
+	} {
+		err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+			req := protocol.NewRequest(node, tc.cmd)
+			_, _, err := ExecuteAgentCommand(ctx, db, node, storage.Profile, node, req, now)
+			return err
+		})
+		var fault *protocol.Fault
+		if !errors.As(err, &fault) || fault.Code != protocol.ErrorCodeInvalidRequest {
+			t.Fatalf("%s with LongTask=true: got %v, want InvalidRequest fault", tc.name, err)
+		}
+	}
+
+	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		var afterTurns, afterRuns, flagged int64
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM turns").Scan(&afterTurns); err != nil {
+			return err
+		}
+		if err := db.QueryRowContext(ctx, "SELECT count(*) FROM agent_runs").Scan(&afterRuns); err != nil {
+			return err
+		}
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM agent_runs
+			WHERE coalesce(json_extract(body,'$.long_task'),0)!=0 OR coalesce(json_extract(cast(input AS TEXT),'$.long_task'),0)!=0`).Scan(&flagged); err != nil {
+			return err
+		}
+		if afterTurns != beforeTurns || afterRuns != beforeRuns || flagged != 0 {
+			return fmt.Errorf("rejected LongTask commands persisted rows: turns=%d->%d runs=%d->%d flagged=%d", beforeTurns, afterTurns, beforeRuns, afterRuns, flagged)
+		}
+
+		_, err := claimLegacyQueue(ctx, db, node, session.ID, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Bypass today's admission check to reproduce an already persisted request.
+func claimLegacyQueue(ctx context.Context, db *sql.Conn, node protocol.NodeID, session protocol.SessionID, now time.Time) (protocol.TurnID, error) {
+	current, err := ReadSession(ctx, db, session)
+	if err != nil {
+		return protocol.TurnID{}, err
+	}
+	legacyReq := protocol.NewRequest(node, protocol.Command{
+		Kind: "submit_turn",
+		Data: &protocol.CommandSubmitTurnPayload{
+			Session:          session,
+			ExpectedRevision: current.Revision,
+			Message:          protocol.ConversationInput{Text: "Pre-upgrade queued input", LongTask: true},
+		},
+	})
+	raw, err := encode(legacyReq)
+	if err != nil {
+		return protocol.TurnID{}, err
+	}
+	if _, err = db.ExecContext(ctx, "INSERT INTO requests(caller,id,body,status) VALUES(?1,?2,?3,'admitted')", node[:], legacyReq.ID.String(), raw); err != nil {
+		return protocol.TurnID{}, err
+	}
+	turn, err := admitAgentTurn(ctx, db, node, node, legacyReq, current, protocol.ConversationRunKindTask, true)
+	if err != nil {
+		return protocol.TurnID{}, err
+	}
+	inv, _, err := ClaimNext(ctx, db, now)
+	if err != nil || inv == nil || inv.Run.Turn != turn.ID {
+		return protocol.TurnID{}, fmt.Errorf("legacy queued turn was not claimed: %v", err)
+	}
+	storedRun, err := ReadAgentRun(ctx, db, turn.ID)
+	if err != nil {
+		return protocol.TurnID{}, err
+	}
+	if inv.IsLongTask() || inv.Run.LongTask || storedRun.LongTask {
+		return protocol.TurnID{}, fmt.Errorf("claimed invocation advertised disabled LongTask: inv=%v run=%v stored=%v", inv.IsLongTask(), inv.Run.LongTask, storedRun.LongTask)
+	}
+	var legacy bool
+	if err = db.QueryRowContext(ctx, "SELECT json_extract(cast(input AS TEXT),'$.long_task') FROM agent_runs WHERE turn=?1", turn.ID.String()).Scan(&legacy); err != nil || !legacy {
+		return protocol.TurnID{}, fmt.Errorf("missing original long-task input: %v", err)
+	}
+	return turn.ID, nil
 }

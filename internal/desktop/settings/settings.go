@@ -163,7 +163,7 @@ func Page(c *ui.Context, s *State, d *preview.Data, look Look) {
 	if s.scrolled != s.Section {
 		s.scrolled, s.pageScroll = s.Section, ui.ScrollState{}
 	}
-	kit.Page(c, s.Section, i18n.T(c, string(s.Section)), desc, func() {
+	kit.PageWithWidth(c, s.Section, kit.PageWidth, i18n.T(c, string(s.Section)), desc, func() {
 		switch s.Section {
 		case General:
 			general(c, s.Model)

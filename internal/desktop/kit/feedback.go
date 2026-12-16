@@ -1,9 +1,9 @@
 package kit
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 // Message preserves the context toast's message identity and default look while
@@ -47,7 +47,16 @@ func Retry(c *ui.Context, message string, again func()) {
 // recovery: a failure or an uncertain outcome with something to run again.
 // The action and the timer can both close it. Any other outcome is Toast.
 func Recover(c *ui.Context, outcome Outcome, message string, again func()) {
+	RecoverDetail(c, outcome, message, "", again)
+}
+
+// RecoverDetail is Recover with an optional description shown below message.
+func RecoverDetail(c *ui.Context, outcome Outcome, message, detail string, again func()) {
 	if again == nil || outcome != Failed && outcome != Uncertain {
+		if detail != "" && outcome == Failed {
+			Error(c, message, detail)
+			return
+		}
 		Toast(c, outcome, message)
 		return
 	}
@@ -55,7 +64,7 @@ func Recover(c *ui.Context, outcome Outcome, message string, again func()) {
 	if outcome == Uncertain {
 		kind = "warning"
 	}
-	c.AddToast(ui.Toast{ID: message, Type: kind, Title: message, Timeout: ToastDuration(c), Action: i18n.T(c, "chat_retry"), OnAction: again})
+	c.AddToast(ui.Toast{ID: message, Type: kind, Title: message, Description: detail, Timeout: ToastDuration(c), Action: i18n.T(c, "chat_retry"), OnAction: again})
 }
 
 // Details is a dialog up to 560 wide and 80% of the window high with the

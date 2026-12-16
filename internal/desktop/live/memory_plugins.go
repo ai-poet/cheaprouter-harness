@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/host"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
@@ -16,6 +15,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/shell"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 const pluginMemoryInterval = 5 * time.Second
@@ -155,6 +155,7 @@ func (r *Runtime) readPluginMemory(state *pluginMemoryState) {
 			state.pending, state.cancel = false, nil
 			if err != nil {
 				if !errors.Is(err, context.Canceled) && state.error != err.Error() {
+					r.rememberDiagnostic(err)
 					kit.Error(c, i18n.T(c, "ram_plugins_error"), err.Error())
 				}
 				state.backend = nil

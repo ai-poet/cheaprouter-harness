@@ -1,10 +1,12 @@
 package live
 
 import (
-	"github.com/egoist/mygo/ui"
+	"strings"
+
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func (r *Runtime) reportKeys(c *ui.Context, err error, failed, conflict, unknown string) {
@@ -17,6 +19,22 @@ func (r *Runtime) reportKeysRetry(c *ui.Context, err error, failed, conflict, un
 	if err == nil {
 		return
 	}
+	r.rememberDiagnostic(err)
+	outcome, key := outcomeKey(err, failed, conflict, unknown)
+	title := i18n.T(c, key)
+	if outcome == kit.Failed && key == failed {
+		if detail := safeFaultDetail(err); detail != "" {
+			kit.RecoverDetail(c, outcome, title, detail, again)
+			kit.RecordFailure("desktop", failed, outcome, err)
+			return
+		}
+	}
+	kit.Recover(c, outcome, title, again)
+	kit.RecordFailure("desktop", failed, outcome, err)
+}
+
+// outcomeKey selects the toast for a failed action by its fault.
+func outcomeKey(err error, failed, conflict, unknown string) (kit.Outcome, string) {
 	outcome, key := kit.Failed, failed
 	switch faultCode(err) {
 	case protocol.ErrorCodeConflict, protocol.ErrorCodeRevisionConflict:
@@ -27,7 +45,21 @@ func (r *Runtime) reportKeysRetry(c *ui.Context, err error, failed, conflict, un
 	if faultMessage(err) == "resource host is offline" {
 		key = "resource_offline_action"
 	}
-	kit.Recover(c, outcome, i18n.T(c, key), again)
+	return outcome, key
+}
+
+// safeFaultDetail exposes a bounded protocol reason under a generic failure
+// toast. Arbitrary local errors can contain paths or implementation details.
+func safeFaultDetail(err error) string {
+	message := strings.Join(strings.Fields(faultMessage(err)), " ")
+	if message == "" {
+		return ""
+	}
+	const maxRunes = 240
+	if len([]rune(message)) > maxRunes {
+		message = string([]rune(message)[:maxRunes-1]) + "…"
+	}
+	return message
 }
 
 func (r *Runtime) providerCommand(command protocol.Command, done func(protocol.Output, bool)) {

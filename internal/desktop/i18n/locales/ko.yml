@@ -1065,6 +1065,7 @@ telemetry_metrics_description: 익명 기능 사용 횟수
 telemetry_reset_action: 재설정
 telemetry_saved: 개인정보 설정을 저장했습니다
 telemetry_send_action: 진단 정보 보내기
+telemetry_send_incident: Report error at %{time}
 telemetry_support: 지원
 telemetry_title: 진단 및 개인정보
 telemetry_unknown: 결과를 알 수 없습니다. 새로고침하여 확인하세요
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: 진단 정보 전송을 확인하지 못했습니�
 settings_build_debug: 개발
 settings_build_release: 릴리스
 updates_source_unready: 업데이트 소스가 구성되지 않았습니다
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: 업데이트 메타데이터가 잘못되었습니다
 updates_signature_invalid: 업데이트 서명이 잘못되었습니다
 updates_digest_invalid: 업데이트 패키지가 손상되었습니다
@@ -2963,3 +2967,31 @@ shortcut_reserved: CheapRouter now uses this key. Choose another
 shortcut_zoom_in: Zoom in
 shortcut_zoom_out: Zoom out
 shortcut_zoom_reset: Actual size
+appearance_color_schemes: 색상 테마
+appearance_scheme_default: 기본
+appearance_scheme_ocean: 오션
+appearance_scheme_nord: 노드
+appearance_scheme_everforest: 에버포레스트
+appearance_scheme_warm_paper: 웜 페이퍼
+appearance_scheme_catppuccin: 캣푸친
+appearance_scheme_rose_pine: 로제 파인
+appearance_scheme_tokyo_night: 도쿄 나이트
+appearance_scheme_graphite: 그래파이트
+appearance_background: 사용자 지정 배경 이미지
+appearance_background_choose: 이미지 선택
+appearance_background_change: 이미지 변경
+appearance_background_clear: 지우기
+appearance_background_empty: 선택된 사용자 지정 배경 이미지가 없습니다
+appearance_background_auto_dim: 다크 모드 자동 어둡게
+appearance_background_auto_dim_detail: 다크 모드에서 밝은 배경을 자동으로 어둡게 조정합니다
+appearance_background_dim: 다크 모드 어둡기
+appearance_background_opacity: 이미지 불투명도
+appearance_background_saved: 배경 이미지가 업데이트되었습니다
+appearance_background_invalid: 이미지를 불러올 수 없습니다. PNG, JPG 또는 WebP를 사용하세요
+appearance_scheme_gruvbox: Gruvbox
+appearance_scheme_solarized: Solarized
+appearance_scheme_dracula: Dracula
+appearance_scheme_kanagawa: Kanagawa
+appearance_scheme_one_dark: One Dark
+appearance_scheme_ayu: Ayu
+appearance_scheme_github: GitHub

@@ -16,10 +16,11 @@ import (
 )
 
 // PreparedPaths contains the observations and effects made outside SQL
-// transactions: the canonical directory, and whether a project removal already
-// closed one of the project's terminals.
+// transactions: the canonical directory, linked checkout identity, and whether
+// a project removal already closed one of the project's terminals.
 type PreparedPaths struct {
 	Path            string
+	Checkout        *CheckoutIdentity
 	TerminalsClosed bool
 }
 
@@ -267,6 +268,17 @@ func updateProject(ctx context.Context, db *sql.Conn, input protocol.CommandUpda
 		if duplicate {
 			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "directory is already registered")
 		}
+		// A linked checkout (including a pending removal) pins the project
+		// path. A completed tombstone has no checkout left to verify.
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM worktrees w
+			WHERE w.project=?1 AND w.main=0 AND (w.id NOT IN (SELECT worktree FROM removed_worktrees)
+			OR EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?2||w.id)))`,
+			input.Expected.ID.String(), pendingRemovedWorktreePrefix).Scan(&busy); err != nil {
+			return protocol.Output{}, nil, err
+		}
+		if busy {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "cannot change project path while linked worktrees are registered or pending removal")
+		}
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_runs a JOIN turns t ON t.id=a.turn JOIN session_revisions r ON r.session=t.session AND r.revision=t.revision JOIN worktrees w ON w.id=r.worktree WHERE w.project=?1 AND json_extract(a.body,'$.status') IN ('queued','running','stopping'))", input.Expected.ID.String()).Scan(&busy); err != nil {
 			return protocol.Output{}, nil, err
 		}
@@ -441,28 +453,32 @@ func registerWorktree(ctx context.Context, db *sql.Conn, input protocol.CommandR
 	value := protocol.Worktree{ID: protocol.NewWorktreeID(), Project: &input.Project, Path: prepared.Path}
 	var project sql.NullString
 	var id string
-	var removed bool
-	err := db.QueryRowContext(ctx, "SELECT id,project,main,EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=w.id) FROM worktrees w WHERE path=?1", value.Path).Scan(&id, &project, &value.Main, &removed)
+	var reserved bool
+	err := db.QueryRowContext(ctx, `SELECT id,project,main,
+ EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=w.id)
+ OR EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?2||w.id)
+ FROM worktrees w WHERE path=?1`, value.Path, pendingRemovedWorktreePrefix).Scan(&id, &project, &value.Main, &reserved)
 	if err == nil {
-		value.ID, err = protocol.ParseWorktreeID(id)
-		if err != nil {
-			return protocol.Output{}, nil, err
+		if reserved {
+			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "worktree is removed or pending removal")
 		}
 		if !project.Valid || project.String != input.Project.String() {
 			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "worktree is registered to another project")
 		}
-		if !removed {
-			return protocol.Output{Kind: "worktree", Data: value}, nil, nil
-		}
-		if _, err := db.ExecContext(ctx, "DELETE FROM removed_worktrees WHERE worktree=?1", value.ID.String()); err != nil {
+		value.ID, err = protocol.ParseWorktreeID(id)
+		if err != nil {
 			return protocol.Output{}, nil, err
 		}
-		value.Main = false
-	} else {
-		if !errors.Is(err, sql.ErrNoRows) {
-			return protocol.Output{}, nil, err
-		}
-		if _, err := db.ExecContext(ctx, "INSERT INTO worktrees(id,project,path,main) VALUES(?1,?2,?3,0)", value.ID.String(), input.Project.String(), value.Path); err != nil {
+		return protocol.Output{Kind: "worktree", Data: value}, nil, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return protocol.Output{}, nil, err
+	}
+	if _, err := db.ExecContext(ctx, "INSERT INTO worktrees(id,project,path,main) VALUES(?1,?2,?3,0)", value.ID.String(), input.Project.String(), value.Path); err != nil {
+		return protocol.Output{}, nil, err
+	}
+	if prepared.Checkout != nil {
+		if err := recordCheckout(ctx, db, value.ID, *prepared.Checkout); err != nil {
 			return protocol.Output{}, nil, err
 		}
 	}

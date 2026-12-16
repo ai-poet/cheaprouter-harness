@@ -55,6 +55,28 @@ func OpenFiles(directory string, access FileAccess) (*Files, error) {
 	return &Files{root: root, path: directory, access: access, globalConfigs: configs, defaultIgnore: defaultIgnore}, nil
 }
 
+// DirectoryID is the filesystem's native directory identity. Unlike a
+// directory revision, it does not change when children are added or removed.
+type DirectoryID = nativeFileIdentity
+
+func DirectoryIdentity(directory string) (DirectoryID, error) {
+	root, err := acquireFileRoot(directory)
+	if err != nil {
+		return DirectoryID{}, err
+	}
+	defer root.Close()
+	return directoryIdentity(root)
+}
+
+func directoryIdentity(root *os.Root) (nativeFileIdentity, error) {
+	directory, err := root.Open(".")
+	if err != nil {
+		return nativeFileIdentity{}, fileIOFault(err)
+	}
+	defer directory.Close()
+	return fileNativeIdentity(directory)
+}
+
 func acquireFileRoot(directory string) (*os.Root, error) {
 	if !filepath.IsAbs(directory) {
 		return nil, fileFault(protocol.ErrorCodeInvalidRequest, "an absolute worktree directory is required")

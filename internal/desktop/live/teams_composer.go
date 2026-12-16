@@ -292,7 +292,9 @@ func (r *Runtime) projectTeamComposer(cv *viewmodel.Conversation, comp *composer
 		state.revision = session.Revision
 		state.observed = composerTeamKey(comp)
 	}
-	if exists && session.Revision != state.revision && !state.saving {
+	// Do not reseed team or member choices while an explicit execution switch
+	// is waiting for the Node's revision.
+	if exists && session.Revision != state.revision && !state.saving && !state.selecting {
 		if composerTeamKey(comp) == state.observed {
 			r.applyTeamComposer(comp, session, ctx.Models)
 			state.observed = composerTeamKey(comp)

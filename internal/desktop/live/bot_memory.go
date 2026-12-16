@@ -58,6 +58,7 @@ func (r *Runtime) readBotMemory(role protocol.RoleID, done func(protocol.BotMemo
 				return
 			}
 			if !ok {
+				r.rememberDiagnostic(err)
 				kit.Toast(c, kit.Failed, i18n.T(c, "bot_note_read_failed"))
 			}
 			done(value, ok)
@@ -74,6 +75,7 @@ func (r *Runtime) mutateBotMemory(role protocol.RoleID, expected uint64, command
 		if !current() {
 			return
 		}
+		r.rememberDiagnostic(err)
 		value, ok := detail[protocol.BotMemoryRevision](out.Data)
 		outcome, key := kit.Failed, "bot_note_write_failed"
 		code := faultCode(err)

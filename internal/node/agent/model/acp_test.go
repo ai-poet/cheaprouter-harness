@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model/acpfixture"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/program"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	acp "github.com/coder/acp-go-sdk"
 )
 
 // The test binary is its own agent: started with the fixture variable it
@@ -175,6 +178,287 @@ func (fixture *acpFixture) prompt(index int) string {
 }
 
 const acpUser = `[{"role":"user","parts":[{"kind":"text","text":"hi"}]}]`
+
+func TestACPStallRecovery(t *testing.T) {
+	t.Parallel()
+	const idle = 500 * time.Millisecond
+	for _, test := range []struct {
+		name   string
+		chunks []string
+		reset  bool
+		tools  int
+	}{
+		{"no output", nil, true, 0},
+		{"provisional output", []string{"partial"}, true, 0},
+		{"delivered output", []string{"partial"}, false, 0},
+		{"delivered tool call", []string{`<tool_call>{"name":"read","arguments":{}}</tool_call>`}, false, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := acpFixtureModel(t, "meta,resume", []acpFixtureReply{
+				{Chunks: test.chunks, Hang: true}, {Chunks: []string{"recovered"}},
+			}, func(capture *ACPCapture) { capture.stall = idle })
+			request := acpRequest(t, "", acpUser, "read")
+			call := fantasy.Call{ProviderOptions: fantasy.ProviderOptions{pluginRequestKey: &pluginCallRequest{Body: mustJSON(t, request)}}}
+			// Leave enough time for one backoff, or one silent prompt.
+			timer := &policyClock{}
+			cooldowns := NewCooldowns()
+			now := timer.Now()
+			cooldowns.Observe("agent", now.Add(retryWaitBudget-idle), now)
+			ctx := WithCooldown(t.Context(), cooldowns, "agent")
+			var attempts []Attempt
+			var text string
+			tools := 0
+			var reset func()
+			if test.reset {
+				reset = func() { text = "" }
+			}
+			err := Run(ctx, fixture.model, call, Main, timer, func(a Attempt) error {
+				attempts = append(attempts, a)
+				return nil
+			}, func(part fantasy.StreamPart) bool {
+				if part.Type == fantasy.StreamPartTypeTextDelta {
+					text += part.Delta
+				} else if part.Type == fantasy.StreamPartTypeToolCall || PluginOutput(part) && part.ToolCallName != "" {
+					tools++
+				}
+				return true
+			}, reset)
+			if len(attempts) == 0 || !attempts[0].Failure.StreamStalled() || attempts[0].Failure.streamIdle != idle {
+				t.Fatalf("missing ACP stall duration, attempts=%d error=%v", len(attempts), err)
+			}
+			if len(fixture.received("session/cancel")) != 1 {
+				t.Fatal("the stalled prompt did not receive a cancellation")
+			}
+			if tools != test.tools {
+				t.Fatalf("delivered %d tool calls, want %d", tools, test.tools)
+			}
+			if len(test.chunks) != 0 && test.reset {
+				if err != nil || len(attempts) != 2 || text != "recovered" || len(fixture.received("initialize")) != 1 || len(fixture.received("session/new")) != 2 || fixture.prompt(0) != fixture.prompt(1) {
+					t.Fatalf("provisional reply was not replaced in a fresh session: text=%q attempts=%d error=%v", text, len(attempts), err)
+				}
+				return
+			}
+			failure := Classify(err)
+			if failure == nil || failure.Kind != Network || failure.WaitExhausted != (len(test.chunks) == 0) || len(attempts) != 1 || attempts[0].RetryDelay != nil || len(fixture.received("session/prompt")) != 1 {
+				t.Fatalf("unexpected ACP replay: attempts=%d failure=%+v", len(attempts), failure)
+			}
+		})
+	}
+}
+
+func waitACPProcessGone(t *testing.T, pid int) {
+	t.Helper()
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		return
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for proc.Signal(syscall.Signal(0)) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("process %d is still running", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestACPStallBlockedStdinRetiresProcessAndReleasesSlot(t *testing.T) {
+	t.Parallel()
+	const (
+		idle   = 100 * time.Millisecond
+		settle = 100 * time.Millisecond
+	)
+	pool := program.NewPool(1, time.Minute)
+	t.Cleanup(pool.Close)
+	fixture := acpFixtureModel(t, "meta,variants,freeze-stdin-once", []acpFixtureReply{
+		{Chunks: []string{"recovered"}},
+	}, func(capture *ACPCapture) {
+		capture.Pool = pool
+		capture.Adapter.Acp.ReplayBytes = 512 * 1024
+		capture.stall = idle
+		capture.settle = settle
+	})
+	largeText, err := json.Marshal(strings.Repeat("x", 256*1024))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := acpRequest(t, "", `[{"role":"user","parts":[{"kind":"text","text":`+string(largeText)+`}]}]`)
+	call := fantasy.Call{ProviderOptions: fantasy.ProviderOptions{pluginRequestKey: &pluginCallRequest{Body: mustJSON(t, request)}}}
+
+	timer := &policyClock{}
+	cooldowns := NewCooldowns()
+	// Clamp the credential concurrency slot to 1 so a leaked slot would deadlock the retry.
+	cooldowns.ObserveThrottle("agent", &Failure{Kind: RateLimited, concurrencyLimited: true}, timer.Now(), 0)
+	if limit := cooldowns.SlotLimit("agent"); limit != 1 {
+		t.Fatalf("slot limit = %d, want 1", limit)
+	}
+	ctx := WithCooldown(t.Context(), cooldowns, "agent")
+
+	var attempts []Attempt
+	var text string
+	finished := make(chan error, 1)
+	go func() {
+		finished <- Run(ctx, fixture.model, call, Main, timer, func(a Attempt) error {
+			attempts = append(attempts, a)
+			return nil
+		}, func(part fantasy.StreamPart) bool {
+			if part.Type == fantasy.StreamPartTypeTextDelta {
+				text += part.Delta
+			}
+			return true
+		}, func() { text = "" })
+	}()
+
+	select {
+	case err = <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run blocked when ACP child stopped reading stdin")
+	}
+	if err != nil {
+		t.Fatalf("Run failed instead of recovering on a fresh process: %v", err)
+	}
+	if len(attempts) != 2 || !attempts[0].Failure.StreamStalled() || text != "recovered" {
+		t.Fatalf("attempts=%d text=%q", len(attempts), text)
+	}
+	if inFlight := cooldowns.InFlight("agent"); inFlight != 0 {
+		t.Fatalf("in-flight slots = %d, want 0", inFlight)
+	}
+	var pids []int
+	for _, entry := range fixture.received("") {
+		if raw, ok := entry["pid"].(float64); ok {
+			pids = append(pids, int(raw))
+		}
+	}
+	if len(pids) != 2 || pids[0] == pids[1] {
+		t.Fatalf("expected 2 distinct program starts, got %v", pids)
+	}
+	waitACPProcessGone(t, pids[0])
+}
+
+func TestACPAbandonPathsBoundedWhenAgentIgnoresCancel(t *testing.T) {
+	t.Parallel()
+	const (
+		idle   = 80 * time.Millisecond
+		settle = 80 * time.Millisecond
+	)
+	for _, tc := range []struct {
+		name      string
+		chunks    []string
+		mode      string
+		wantError FailureKind
+	}{
+		{name: "stall", chunks: nil, mode: "stall", wantError: Network},
+		{name: "context_cancel", chunks: []string{"partial"}, mode: "cancel", wantError: Cancelled},
+		{name: "yield_stop", chunks: []string{"partial"}, mode: "yield"},
+		{name: "parser_truncated", chunks: []string{
+			`<tool_call>{"name":"read","arguments":{"path":"a.go"}}</tool_call>`,
+			"\n\n选\n</tool_call>",
+		}, mode: "truncated"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := program.NewPool(1, time.Minute)
+			t.Cleanup(pool.Close)
+			fixture := acpFixtureModel(t, "meta", []acpFixtureReply{
+				{Chunks: tc.chunks, FreezeStdin: true},
+				{Chunks: []string{"after"}},
+			}, func(capture *ACPCapture) {
+				capture.Pool = pool
+				capture.stall = idle
+				capture.settle = settle
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			req := acpRequest(t, "", acpUser, "read")
+			done := make(chan error, 1)
+			go func() {
+				done <- fixture.model.stream(ctx, req, func(part fantasy.StreamPart) bool {
+					if tc.mode == "cancel" && part.Type == fantasy.StreamPartTypeTextDelta {
+						cancel()
+					}
+					if tc.mode == "yield" && part.Type == fantasy.StreamPartTypeTextDelta {
+						return false
+					}
+					return true
+				})
+			}()
+
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("stream blocked on %s path", tc.name)
+			}
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("unexpected error = %v", err)
+				}
+			} else if got := Classify(err); got == nil || got.Kind != tc.wantError {
+				t.Fatalf("classified error = %+v, want %s (raw=%v)", got, tc.wantError, err)
+			}
+
+			firstPID := int(fixture.received("")[0]["pid"].(float64))
+			waitACPProcessGone(t, firstPID)
+
+			// Pool slot must be free for the next request.
+			next := fixture.run(t.Context(), acpRequest(t, "", acpUser), nil)
+			if next.failure != nil || next.text != "after" {
+				t.Fatalf("follow-up request failed: %#v", next)
+			}
+		})
+	}
+}
+
+type blockingCancelWriter struct {
+	entered chan struct{}
+	unblock chan struct{}
+	once    sync.Once
+}
+
+func (w *blockingCancelWriter) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), `"session/cancel"`) {
+		w.once.Do(func() { close(w.entered) })
+		<-w.unblock
+		return 0, io.ErrClosedPipe
+	}
+	return len(p), nil
+}
+
+func TestACPCancelBlockedNotificationWrite(t *testing.T) {
+	t.Parallel()
+	writer := &blockingCancelWriter{
+		entered: make(chan struct{}),
+		unblock: make(chan struct{}),
+	}
+	defer close(writer.unblock)
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	defer pr.Close()
+
+	agent := &acpAgent{}
+	agent.conn = acp.NewConnection(agent.handle, writer, pr)
+
+	result := make(chan bool, 1)
+	go func() {
+		result <- acpCancel(agent, "s1", 80*time.Millisecond, make(chan struct{}), make(chan struct{}), func() {})
+	}()
+
+	select {
+	case <-writer.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel notification write did not start")
+	}
+
+	select {
+	case ok := <-result:
+		if ok {
+			t.Fatal("acpCancel reported true while notification write was blocked")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("acpCancel blocked on stuck SendNotification write")
+	}
+}
 
 func TestACPRoute(t *testing.T) {
 	t.Run("streams a plain reply with reasoning and usage", func(t *testing.T) {

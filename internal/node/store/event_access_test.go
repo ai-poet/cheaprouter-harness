@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -116,6 +117,46 @@ func TestEventAudiencesRetainCursorsAndRecheckProjectAccess(t *testing.T) {
 		retained, err := RefreshEventAccess(recipient, db, page[1])
 		if err != nil || retained.Event.Kind != "plugin_values_changed" {
 			return fmt.Errorf("merged owner lost historical project audience: %+v: %v", retained, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTelemetryEventsFollowMachineAdministrators(t *testing.T) {
+	_, node, storage := schemaFixture(t)
+	ctx := t.Context()
+	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		other, err := CreateUser(ctx, db, "Second administrator")
+		if err != nil {
+			return err
+		}
+		current, err := ReadTelemetry(ctx, db)
+		if err != nil {
+			return err
+		}
+		recipient := WithUser(ctx, other)
+		_, changes, err := saveTelemetry(recipient, db, protocol.TelemetryUpdate{Revision: current.Revision, Errors: !current.Errors})
+		if err != nil {
+			return err
+		}
+		events, err := RecordEvents(recipient, db, node, changes)
+		if err != nil {
+			return err
+		}
+		for _, user := range []context.Context{ctx, recipient} {
+			got, err := RefreshEventAccess(user, db, events[0])
+			if err != nil || got.Event.Kind != "telemetry_settings_changed" {
+				return fmt.Errorf("administrator missed consent event: %+v: %v", got, err)
+			}
+		}
+		if err := SetUserAdministrator(ctx, db, other.ID, false); err != nil {
+			return err
+		}
+		got, err := RefreshEventAccess(recipient, db, events[0])
+		if err != nil || got.Event.Kind != "cursor" {
+			return fmt.Errorf("former administrator retained access: %+v: %v", got, err)
 		}
 		return nil
 	}); err != nil {

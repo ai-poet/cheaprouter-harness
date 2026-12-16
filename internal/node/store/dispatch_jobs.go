@@ -140,9 +140,9 @@ func ReadDispatchTurn(ctx context.Context, db *sql.Conn, node protocol.NodeID, p
 		return protocol.TurnID{}, err
 	}
 	if outcome.Kind == "completed" {
-		result, ok := dispatchValue[protocol.Result[protocol.Output, protocol.Fault]](outcome.Data)
+		result, ok := protocol.DataAs[protocol.Result[protocol.Output, protocol.Fault]](outcome.Data)
 		if ok && result.Ok != nil && result.Ok.Kind == "queued_turn" {
-			turn, ok := dispatchValue[protocol.QueuedTurn](result.Ok.Data)
+			turn, ok := protocol.DataAs[protocol.QueuedTurn](result.Ok.Data)
 			if ok {
 				return turn.ID, nil
 			}
@@ -419,7 +419,7 @@ func recoverDispatchJobs(ctx context.Context, db *sql.Conn, node protocol.NodeID
 				if result.Ok == nil || result.Ok.Kind != "queued_turn" {
 					outcome = invalid("turn callback did not admit a turn")
 				} else {
-					turn, ok := dispatchValue[protocol.QueuedTurn](result.Ok.Data)
+					turn, ok := protocol.DataAs[protocol.QueuedTurn](result.Ok.Data)
 					if !ok {
 						return nil, nil, fault(protocol.ErrorCodeInternal, "stored turn admission is invalid")
 					}

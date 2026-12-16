@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -180,15 +181,25 @@ func secretCommandKinds(t *testing.T) map[string]bool {
 		})
 		return found
 	}
+	// Registration can use package-level constants declared in another file.
+	constants := map[string]string{}
+	symbolic := map[string]ast.Expr{}
 	command := func(key, value ast.Expr) {
-		kind, ok := key.(*ast.BasicLit)
-		if !ok {
-			return
-		}
-		// A command without a payload has no factory.
-		commands[strings.Trim(kind.Value, `"`)] = ast.NewIdent("nil")
+		var payload ast.Expr = ast.NewIdent("nil")
 		if built := constructed(value); len(built) == 1 {
-			commands[strings.Trim(kind.Value, `"`)] = built[0]
+			payload = built[0]
+		}
+		switch key := key.(type) {
+		case *ast.BasicLit:
+			kind, err := strconv.Unquote(key.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			commands[kind] = payload
+		case *ast.Ident:
+			symbolic[key.Name] = payload
+		default:
+			t.Fatalf("unsupported command name expression %T", key)
 		}
 	}
 	for _, file := range packages["protocol"].Files {
@@ -203,6 +214,12 @@ func secretCommandKinds(t *testing.T) map[string]bool {
 						for index, name := range spec.Names {
 							if index >= len(spec.Values) {
 								continue
+							}
+							if literal, ok := spec.Values[index].(*ast.BasicLit); declaration.Tok == token.CONST && ok && literal.Kind == token.STRING {
+								constants[name.Name], err = strconv.Unquote(literal.Value)
+								if err != nil {
+									t.Fatal(err)
+								}
 							}
 							factories[name.Name] = constructed(spec.Values[index])
 							if literal, ok := spec.Values[index].(*ast.CompositeLit); ok && name.Name == "commandVariants" {
@@ -248,6 +265,22 @@ func secretCommandKinds(t *testing.T) map[string]bool {
 			}
 		}
 	}
+	for name, payload := range symbolic {
+		kind, ok := constants[name]
+		if !ok {
+			t.Fatalf("missing command constant %s", name)
+		}
+		commands[kind] = payload
+	}
+	// Only the selected-incident variant carries data. Audit that payload
+	// under the canonical non-durable command, including any future fields.
+	base, baseOK := commands["send_diagnostics"].(*ast.Ident)
+	selected, selectedOK := commands["send_incident_diagnostics"].(*ast.Ident)
+	if !baseOK || base.Name != "nil" || !selectedOK || selected.Name != "IncidentDiagnostics" {
+		t.Fatal("unexpected diagnostic command payloads")
+	}
+	commands["send_diagnostics"] = selected
+	delete(commands, "send_incident_diagnostics")
 	if len(commands) != len(protocol.CommandKinds()) {
 		t.Fatalf("read %d command payload types for %d registered commands", len(commands), len(protocol.CommandKinds()))
 	}

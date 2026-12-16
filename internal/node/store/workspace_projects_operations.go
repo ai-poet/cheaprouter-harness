@@ -13,9 +13,24 @@ func decodeWorkspaceAppearance(body []byte, value *protocol.ProjectsAppearance) 
 	return json.Unmarshal(body, value)
 }
 
+// Explicit creation can reuse a completed tombstone, but must not replace
+// a checkout whose removal still needs to be reconciled with disk.
+func CheckWorktreeCreation(ctx context.Context, db *sql.Conn, path string) error {
+	var pending bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM worktrees w
+ WHERE w.path=?1 AND EXISTS(SELECT 1 FROM agent_state WHERE owner='node' AND key=?2||w.id))`,
+		path, pendingRemovedWorktreePrefix).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return fault(protocol.ErrorCodeConflict, "worktree is pending removal")
+	}
+	return nil
+}
+
 // RegisterCreatedWorktree commits a verified external checkout. No filesystem
 // action or native Git command runs on the storage writer.
-func RegisterCreatedWorktree(ctx context.Context, db *sql.Conn, value protocol.Worktree, adopt bool) (protocol.Worktree, []protocol.Event, error) {
+func RegisterCreatedWorktree(ctx context.Context, db *sql.Conn, value protocol.Worktree, checkout CheckoutIdentity, adopt bool) (protocol.Worktree, []protocol.Event, error) {
 	if value.Project == nil {
 		return value, nil, invalid("managed worktree requires a project")
 	}
@@ -31,6 +46,9 @@ func RegisterCreatedWorktree(ctx context.Context, db *sql.Conn, value protocol.W
 	var main, removed bool
 	err := db.QueryRowContext(ctx, "SELECT id,project,main,EXISTS(SELECT 1 FROM removed_worktrees WHERE worktree=w.id) FROM worktrees w WHERE path=?1", value.Path).Scan(&id, &project, &main, &removed)
 	if err == nil {
+		if err := CheckWorktreeCreation(ctx, db, value.Path); err != nil {
+			return value, nil, err
+		}
 		if !project.Valid || project.String != value.Project.String() {
 			return value, nil, fault(protocol.ErrorCodeConflict, "worktree is registered to another project")
 		}
@@ -49,7 +67,7 @@ func RegisterCreatedWorktree(ctx context.Context, db *sql.Conn, value protocol.W
 			return value, nil, err
 		}
 		value.Main = false
-		return value, []protocol.Event{{Kind: "worktree_registered", Data: value}}, nil
+		return value, []protocol.Event{{Kind: "worktree_registered", Data: value}}, recordCheckout(ctx, db, value.ID, checkout)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return value, nil, err
@@ -57,9 +75,12 @@ func RegisterCreatedWorktree(ctx context.Context, db *sql.Conn, value protocol.W
 	if _, err := db.ExecContext(ctx, "INSERT INTO worktrees(id,project,path,main) VALUES(?1,?2,?3,?4)", value.ID.String(), value.Project.String(), value.Path, value.Main); err != nil {
 		return value, nil, err
 	}
-	return value, []protocol.Event{{Kind: "worktree_registered", Data: value}}, nil
+	return value, []protocol.Event{{Kind: "worktree_registered", Data: value}}, recordCheckout(ctx, db, value.ID, checkout)
 }
 func FinishRemovedWorktree(ctx context.Context, db *sql.Conn, id protocol.WorktreeID) ([]protocol.Event, error) {
+	if _, err := db.ExecContext(ctx, "DELETE FROM agent_state WHERE owner='node' AND key=?1", checkoutKey(id)); err != nil {
+		return nil, err
+	}
 	var referenced bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sessions WHERE worktree=?1) OR EXISTS(SELECT 1 FROM session_revisions WHERE worktree=?1) OR EXISTS(SELECT 1 FROM agent_approval_rules WHERE worktree=?1)", id.String()).Scan(&referenced); err != nil {
 		return nil, err

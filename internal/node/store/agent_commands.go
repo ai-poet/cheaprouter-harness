@@ -114,9 +114,12 @@ func ExecuteAgentCommand(ctx context.Context, db *sql.Conn, node protocol.NodeID
 		if err := rejectSquadGuidance(v.Message); err != nil {
 			return protocol.Output{}, nil, err
 		}
-		target, err := activeAgentRun(ctx, db, v.Recipient)
+		target, err := ReadAgentRun(ctx, db, v.Recipient)
 		if err != nil {
 			return protocol.Output{}, nil, err
+		}
+		if target.Status != protocol.ConversationStatusRunning {
+			return protocol.Output{}, nil, inactiveRecipient(target.Status, "turn is no longer running")
 		}
 		if target.Speaker != nil || target.Silent {
 			return protocol.Output{}, nil, invalid("discussion and silent turns do not accept guidance")
@@ -267,7 +270,7 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 				return protocol.Output{}, nil, err
 			}
 			if !retained {
-				return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "turn input is no longer editable")
+				return protocol.Output{}, nil, queueConflict("queue_input_consumed", "turn input is no longer editable")
 			}
 		}
 		if err = recaptureDetachedGuidance(ctx, db, v.Turn); err != nil {
@@ -302,6 +305,9 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		}
 		message, err := encode(v.Message)
 		if err != nil {
+			return protocol.Output{}, nil, err
+		}
+		if err = recordHistoryInputSource(ctx, db, caller, request, run, owner); err != nil {
 			return protocol.Output{}, nil, err
 		}
 		// Capturing input before execution does not consume it. Keep the run's
@@ -413,7 +419,7 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 			return protocol.Output{}, nil, err
 		}
 		if n == 0 {
-			return protocol.Output{}, nil, fault(protocol.ErrorCodeConflict, "queued input has no pending guidance")
+			return protocol.Output{}, nil, queueConflict("queue_item_not_pending", "queued input has no pending guidance")
 		}
 		if _, err = db.ExecContext(ctx, "UPDATE agent_runs SET ready=0 WHERE turn=?1", v.Turn.String()); err != nil {
 			return protocol.Output{}, nil, err
@@ -433,7 +439,7 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
-		if err = checkRevision(queue.Revision, v.ExpectedRevision); err != nil {
+		if err = checkQueueRevision(queue.Revision, v.ExpectedRevision); err != nil {
 			return protocol.Output{}, nil, err
 		}
 		if err = reorderQueue(ctx, db, session, v.Turn, v.Before); err != nil {
@@ -445,8 +451,8 @@ func executeQueueCommand(ctx context.Context, db *sql.Conn, caller protocol.Node
 		if err != nil {
 			return protocol.Output{}, nil, err
 		}
-		if err = checkRevision(queue.Revision, v.ExpectedRevision); err != nil {
-			return protocol.Output{}, nil, err
+		if err = checkQueueRevision(queue.Revision, v.ExpectedRevision); err != nil {
+			return protocol.Output{}, nil, queueOperation("set_queue_paused", err)
 		}
 		if v.Paused {
 			err = pauseQueue(ctx, db, session, protocol.ConversationQueuePauseUser)
@@ -512,7 +518,7 @@ func ReadAgentCommandForCaller(ctx context.Context, db *sql.Conn, node, caller p
 		return protocol.Output{Kind: "queued_turn", Data: value}, err
 	case *protocol.CommandReadQueuedTurnPayload:
 		value, err := readQueuedMessage(ctx, db, v.Turn)
-		return protocol.Output{Kind: "queued_message", Data: value}, err
+		return protocol.Output{Kind: "queued_message", Data: value}, queueOperation("read_queued_turn", err)
 	case *protocol.CommandReadConversationRunsPayload:
 		value, err := readConversationRuns(ctx, db, *v)
 		return protocol.Output{Kind: "conversation_runs", Data: value}, err

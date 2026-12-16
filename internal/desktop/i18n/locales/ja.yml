@@ -1065,6 +1065,7 @@ telemetry_metrics_description: 匿名の機能使用回数
 telemetry_reset_action: リセット
 telemetry_saved: プライバシー設定を保存しました
 telemetry_send_action: 診断情報を送信
+telemetry_send_incident: Report error at %{time}
 telemetry_support: サポート
 telemetry_title: 診断とプライバシー
 telemetry_unknown: 結果は不明です。再読み込みして確認してください
@@ -2147,6 +2148,9 @@ telemetry_diagnostics_failed: 診断情報の送信を確認できませんで�
 settings_build_debug: 開発
 settings_build_release: リリース
 updates_source_unready: 更新ソースが設定されていません
+updates_check_failed: Could not check for updates
+updates_access_denied: Update server denied access
+updates_rate_limited: Too many update requests. Try again later.
 updates_manifest_invalid: メタデータの更新が不正です
 updates_signature_invalid: 更新署名が無効です
 updates_digest_invalid: 更新パッケージが損傷しています
@@ -2963,3 +2967,31 @@ shortcut_reserved: CheapRouter now uses this key. Choose another
 shortcut_zoom_in: Zoom in
 shortcut_zoom_out: Zoom out
 shortcut_zoom_reset: Actual size
+appearance_color_schemes: カラースキーム
+appearance_scheme_default: デフォルト
+appearance_scheme_ocean: オーシャン
+appearance_scheme_nord: ノード
+appearance_scheme_everforest: エバーフォレスト
+appearance_scheme_warm_paper: ウォームペーパー
+appearance_scheme_catppuccin: キャットプッチーノ
+appearance_scheme_rose_pine: ロゼパイン
+appearance_scheme_tokyo_night: トウキョウナイト
+appearance_scheme_graphite: グラファイト
+appearance_background: カスタム背景画像
+appearance_background_choose: 画像を選択
+appearance_background_change: 画像を変更
+appearance_background_clear: クリア
+appearance_background_empty: カスタム背景画像が選択されていません
+appearance_background_auto_dim: ダークモードで自動減光
+appearance_background_auto_dim_detail: ダークモード時に明るい背景を自動で暗くします
+appearance_background_dim: ダークモード減光
+appearance_background_opacity: 画像の不透明度
+appearance_background_saved: 背景画像を更新しました
+appearance_background_invalid: 画像を読み込めませんでした（PNG、JPG、WebP対応）
+appearance_scheme_gruvbox: Gruvbox
+appearance_scheme_solarized: Solarized
+appearance_scheme_dracula: Dracula
+appearance_scheme_kanagawa: 神奈川
+appearance_scheme_one_dark: One Dark
+appearance_scheme_ayu: Ayu
+appearance_scheme_github: GitHub

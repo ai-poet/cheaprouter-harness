@@ -107,6 +107,8 @@ type Failure struct {
 	overloaded     bool
 	tcpDialTimeout bool
 	streamIdle     time.Duration
+	// EmptyResponse marks an otherwise successful, explicitly discardable reply.
+	EmptyResponse bool
 	// A transport EOF can recover; other invalid responses remain permanent.
 	truncated bool
 	// forbidden marks a 403-like refusal rather than a rejected key.
@@ -147,7 +149,7 @@ func (f *Failure) UpstreamClass() UpstreamErrorClass {
 	}
 }
 func (f *Failure) Retryable() bool {
-	return f.Kind == RateLimited || f.Kind == Network || f.Kind == Unavailable || f.truncated || f.Kind == Authentication && f.forbidden
+	return f.Kind == RateLimited || f.Kind == Network || f.Kind == Unavailable || f.truncated || f.EmptyResponse || f.Kind == Authentication && f.forbidden
 }
 
 // loadRetryable is a retry that waits out provider load. A permission refusal

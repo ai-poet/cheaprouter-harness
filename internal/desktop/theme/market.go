@@ -234,13 +234,23 @@ func (market *Market) List(ctx context.Context, force bool) (CatalogListing, err
 	return listing, nil
 }
 
+func (market *Market) cacheFileName() string {
+	catalogURL := strings.TrimSpace(market.CatalogURL)
+	if catalogURL == "" || catalogURL == ThemeCatalogURL {
+		return "catalog.json"
+	}
+	sum := sha256.Sum256([]byte(catalogURL))
+	return "catalog-" + hex.EncodeToString(sum[:8]) + ".json"
+}
+
 func (market *Market) restore() (CatalogListing, error) {
 	root, err := os.OpenRoot(market.Profile.Root)
 	if err != nil {
 		return CatalogListing{}, err
 	}
 	defer root.Close()
-	for _, name := range []string{".market", ".market/catalog.json"} {
+	cachePath := ".market/" + market.cacheFileName()
+	for _, name := range []string{".market", cachePath} {
 		info, err := root.Lstat(name)
 		if err != nil {
 			return CatalogListing{}, err
@@ -249,7 +259,7 @@ func (market *Market) restore() (CatalogListing, error) {
 			return CatalogListing{}, errors.New("theme catalog cache cannot use symbolic links")
 		}
 	}
-	file, err := root.Open(".market/catalog.json")
+	file, err := root.Open(cachePath)
 	if err != nil {
 		return CatalogListing{}, err
 	}
@@ -297,7 +307,7 @@ func (market *Market) save(listing CatalogListing) error {
 	if err := errors.Join(file.Sync(), file.Close()); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(directory, "catalog.json"))
+	return os.Rename(file.Name(), filepath.Join(directory, market.cacheFileName()))
 }
 
 func (listing CatalogListing) Selection(id string) *ThemeSelection {
@@ -320,9 +330,9 @@ func (entry CatalogEntry) Newer(current *Package) bool {
 
 func (market *Market) Download(ctx context.Context, selection ThemeSelection) (Snapshot, error) {
 	if !validCommit(selection.Commit) || selection.Entry.validate() != nil {
-		return Snapshot{}, errors.New("theme selection is invalid")
+		return Snapshot{}, failedInstall("validate_selection", errors.New("theme selection is invalid"))
 	}
-	resource := func(name string, limit int) ([]byte, error) {
+	resource := func(reqCtx context.Context, name string, limit int) ([]byte, error) {
 		var descriptor *CatalogResource
 		for index := range selection.Entry.Resources {
 			if selection.Entry.Resources[index].Path == name {
@@ -331,51 +341,124 @@ func (market *Market) Download(ctx context.Context, selection ThemeSelection) (S
 				break
 			}
 		}
-		endpoint := strings.TrimRight(market.RawURL, "/") + "/" + selection.Commit + "/" + url.PathEscape(selection.Entry.Path) + "/" + name
-		body, err := market.body(ctx, endpoint, limit)
+		rawBase := strings.TrimRight(strings.TrimSpace(market.RawURL), "/")
+		if rawBase == "" {
+			return nil, failedInstall("download", errors.New("theme source raw URL is not configured"))
+		}
+		endpoint := rawBase + "/" + selection.Commit + "/" + url.PathEscape(selection.Entry.Path) + "/" + name
+		body, err := market.body(reqCtx, endpoint, limit)
 		if err != nil {
-			return nil, err
+			return nil, failedInstall("download", err)
 		}
 		if descriptor != nil {
 			digest := sha256.Sum256(body)
 			if len(body) != descriptor.Bytes || "sha256:"+hex.EncodeToString(digest[:]) != descriptor.Digest {
-				return nil, errors.New("theme resource integrity does not match its selection")
+				return nil, failedInstall("verify_digest", errors.New("theme resource integrity does not match its selection"))
 			}
 		}
 		return body, nil
 	}
-	manifest, err := resource("theme.json", themeManifestLimit)
+	manifest, err := resource(ctx, "theme.json", themeManifestLimit)
 	if err != nil {
 		return Snapshot{}, err
 	}
 	var declaration Package
 	if json.Unmarshal(manifest, &declaration) != nil || declaration.validate() != nil || declaration.ID != selection.Entry.ID || declaration.Release != selection.Entry.Version {
-		return Snapshot{}, errors.New("theme manifest does not match its selection")
+		return Snapshot{}, failedInstall("validate_manifest", errors.New("theme manifest does not match its selection"))
 	}
 	names := resourceNames(&declaration)
 	for _, descriptor := range selection.Entry.Resources {
 		if !slices.Contains(names, descriptor.Path) {
-			return Snapshot{}, errors.New("theme catalog contains an undeclared resource")
+			return Snapshot{}, failedInstall("validate_manifest", errors.New("theme catalog contains an undeclared resource"))
+		}
+	}
+	assets := make([]string, 0, len(names))
+	for _, name := range names {
+		if name != "theme.json" {
+			assets = append(assets, name)
+		}
+	}
+	bodies := make([][]byte, len(assets))
+	if len(assets) > 0 {
+		dlCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		var errOnce sync.Once
+		var firstErr error
+		var budgetMu sync.Mutex
+		total := len(manifest)
+		setErr := func(e error) {
+			errOnce.Do(func() {
+				firstErr = e
+				cancel()
+			})
+		}
+		for i, name := range assets {
+			aborted := false
+			select {
+			case sem <- struct{}{}:
+			case <-dlCtx.Done():
+				setErr(dlCtx.Err())
+				aborted = true
+			}
+			if aborted {
+				break
+			}
+			if dlCtx.Err() != nil {
+				setErr(dlCtx.Err())
+				<-sem
+				break
+			}
+			wg.Add(1)
+			go func(idx int, assetName string) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				body, dlErr := resource(dlCtx, assetName, themeFileLimit)
+				if dlErr != nil {
+					setErr(dlErr)
+					return
+				}
+				// Bound accumulated bytes while downloads are still in flight:
+				// checking only after every response arrived lets a manifest with
+				// many undeclared resources exceed the package budget in memory.
+				budgetMu.Lock()
+				total += len(body)
+				over := total > themePackageLimit
+				budgetMu.Unlock()
+				if over {
+					setErr(failedInstall("validate_snapshot", errors.New("theme resource exceeds its byte limit")))
+					return
+				}
+				bodies[idx] = body
+			}(i, name)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return Snapshot{}, firstErr
 		}
 	}
 	files, total := map[string][]byte{"theme.json": manifest}, len(manifest)
-	for _, name := range names {
-		if name == "theme.json" {
-			continue
+	for i, name := range assets {
+		total += len(bodies[i])
+		if total > themePackageLimit {
+			return Snapshot{}, failedInstall("validate_snapshot", errors.New("theme resource exceeds its byte limit"))
 		}
-		body, err := resource(name, min(themeFileLimit, themePackageLimit-total))
-		if err != nil {
-			return Snapshot{}, err
-		}
-		total += len(body)
-		files[name] = body
+		files[name] = bodies[i]
 	}
 	snapshot, err := snapshotFiles(files)
-	if err != nil || snapshot.Digest != selection.Entry.Digest {
-		return Snapshot{}, errors.New("theme package integrity does not match its selection")
+	if err != nil {
+		return Snapshot{}, failedInstall("validate_snapshot", err)
+	}
+	if snapshot.Digest != selection.Entry.Digest {
+		return Snapshot{}, failedInstall("verify_digest", errors.New("theme package integrity does not match its selection"))
+	}
+	repository := "https://github.com/sailry/sailry-themes"
+	if catalogURL := strings.TrimSpace(market.CatalogURL); catalogURL != "" && catalogURL != ThemeCatalogURL {
+		repository = catalogURL
 	}
 	source, _ := json.Marshal(map[string]any{
-		"version": 1, "repository": "https://github.com/sailry/sailry-themes",
+		"version": 1, "repository": repository,
 		"commit": selection.Commit, "package_version": selection.Entry.Version, "digest": selection.Entry.Digest,
 	})
 	snapshot.Files[themeSourceFile] = source

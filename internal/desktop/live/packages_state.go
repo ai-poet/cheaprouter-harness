@@ -63,6 +63,8 @@ type packageState struct {
 	themeBusy          map[string]bool
 	themeRead          bool
 	themeGeneration    atomic.Uint64
+	bgGen              uint64
+	bgCancel           context.CancelFunc
 	downloadCancel     context.CancelFunc
 	downloadGeneration uint64
 	terminals          map[string]*liveTerminal
@@ -88,9 +90,14 @@ func newPackageState() *packageState {
 func (r *Runtime) initB8Packages() {
 	r.packages = newPackageState()
 	r.packages.profile = theme.NewProfile(filepath.Dir(r.Preferences.Path))
+	theme.SetCustomBackgroundRoot(filepath.Dir(r.packages.profile.Root))
 	r.packages.market = theme.NewMarket(r.packages.profile)
 	unsubscribeThemes := r.packages.profile.OnChange(r.readInstalledThemes)
 	context.AfterFunc(r.ctx, unsubscribeThemes)
+	unsubscribeBackground := theme.OnCustomBackgroundChange(func() {
+		r.enqueue(func(c *ui.Context) { c.Invalidate() })
+	})
+	context.AfterFunc(r.ctx, unsubscribeBackground)
 	m := r.App.Settings.Model
 	m.MarketBots = nil // The live catalog is read from the local Node.
 	m.Indexes = []string{"pypi.org", "mirrors.aliyun.com", "mirrors.tencent.com", "pypi.tuna.tsinghua.edu.cn", "custom"}
@@ -231,8 +238,13 @@ func (r *Runtime) initB8Packages() {
 		About: func() { r.App.Settings.Open(settings.About); r.App.Navigate(shell.SettingsPage) },
 	}
 	m.AppearanceActions = &settings.AppearanceActions{
-		Installed:    func(id string) bool { _, exists := r.packages.themes[id]; return exists },
-		CheckUpdates: func() { r.readThemeCatalog(true) }, Import: r.importTheme, Export: r.exportTheme, Uninstall: r.uninstallTheme,
+		Installed:        func(id string) bool { _, exists := r.packages.themes[id]; return exists },
+		CheckUpdates:     func() { r.readThemeCatalog(true) },
+		Import:           r.importTheme,
+		Export:           r.exportTheme,
+		Uninstall:        r.uninstallTheme,
+		ChooseBackground: r.pickCustomBackground,
+		ClearBackground:  r.clearCustomBackground,
 	}
 	r.App.SetInstallations(&r.packages.queue)
 	r.App.Hooks.PackageDialogs = r.packageDialogs

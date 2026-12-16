@@ -247,6 +247,18 @@ func (client *Client) openObservation(ctx context.Context) (*observation, error)
 }
 
 func (client *Client) initializeObservation(ctx context.Context, subscription link.Subscription, resuming bool) (*observation, error) {
+	initialCtx, cancelInitial := context.WithTimeout(ctx, initialObservationTimeout)
+	defer cancelInitial()
+	// Read the first frame before mutating the projection so a failed
+	// subscription leaves the previous generation intact.
+	update, err := subscription.Next(initialCtx)
+	if err != nil {
+		subscription.Close()
+		if initialCtx.Err() != nil && ctx.Err() == nil {
+			return nil, fault(protocol.ErrorCodeUnavailable, "initial snapshot timed out")
+		}
+		return nil, err
+	}
 	client.mu.Lock()
 	if client.project.generation == ^uint64(0) {
 		client.mu.Unlock()
@@ -254,7 +266,6 @@ func (client *Client) initializeObservation(ctx context.Context, subscription li
 		return nil, fault(protocol.ErrorCodeInternal, "subscription generation exhausted")
 	}
 	generation := client.project.generation + 1
-	var err error
 	if resuming {
 		err = client.project.ReconnectResume(generation)
 	} else {
@@ -265,17 +276,11 @@ func (client *Client) initializeObservation(ctx context.Context, subscription li
 		subscription.Close()
 		return nil, err
 	}
-	initialCtx, cancelInitial := context.WithTimeout(ctx, initialObservationTimeout)
-	update, err := subscription.Next(initialCtx)
-	if err == nil {
-		_, err = client.apply(initialCtx, generation, update)
-	}
-	if err != nil && initialCtx.Err() != nil && ctx.Err() == nil {
-		err = fault(protocol.ErrorCodeUnavailable, "initial snapshot timed out")
-	}
-	cancelInitial()
-	if err != nil {
+	if _, err = client.apply(initialCtx, generation, update); err != nil {
 		subscription.Close()
+		if initialCtx.Err() != nil && ctx.Err() == nil {
+			return nil, fault(protocol.ErrorCodeUnavailable, "initial snapshot timed out")
+		}
 		return nil, err
 	}
 	watchContext, cancel := context.WithCancel(client.context)

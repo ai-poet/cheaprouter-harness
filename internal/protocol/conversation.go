@@ -43,6 +43,8 @@ func (value *ConversationExecution) UnmarshalText(data []byte) error {
 }
 
 type ConversationInput struct {
+	// LongTask applies only to this submission, never to the session defaults.
+	LongTask    bool                    `json:"long_task,omitempty"`
 	Text        string                  `json:"text"`
 	Context     string                  `json:"context,omitempty"`
 	Attachments []AttachmentID          `json:"attachments"`
@@ -412,6 +414,8 @@ func (value *ConversationRunKind) UnmarshalText(data []byte) error {
 }
 
 type ConversationRun struct {
+	// LongTask is captured at claim and survives replacement of Input by history.
+	LongTask     bool                           `json:"long_task,omitempty"`
 	Worktree     WorktreeID                     `json:"worktree"`
 	Turn         TurnID                         `json:"turn"`
 	Kind         ConversationRunKind            `json:"kind"`

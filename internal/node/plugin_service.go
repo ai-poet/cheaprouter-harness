@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -102,6 +103,21 @@ func (node *Node) initPlugins(ctx context.Context, configured *mcp.Options) (sta
 	})
 }
 
+// These origins are recorded by the bundled and verified catalog installers.
+// A directory, uploaded archive or independently selected repository owns its
+// name even if the application retires an official package.
+func moduleCanRetirePlugin(info protocol.PluginInfo) bool {
+	return info.Origin != nil && (info.Origin.Kind == "bundled" ||
+		info.Origin.Kind == "online" && info.UpdateSource != nil && info.UpdateSource.Kind == "official")
+}
+
+// Check the installation source when applying the retirement. A user may
+// replace an official copy with a local one.
+func canRetireInstallation(info protocol.PluginInfo) bool {
+	return moduleCanRetirePlugin(info) && (info.Origin.Kind == "bundled" ||
+		slices.Contains(plugins.RetiredOfficial(), info.Summary.Name))
+}
+
 // InitializeUserPlugins installs bundled defaults without copying another user's
 // settings or restoring that user's explicit removal choices.
 func (node *Node) InitializeUserPlugins(ctx context.Context, user protocol.User) error {
@@ -191,7 +207,7 @@ func (node *Node) initializeUserPlugins(ctx context.Context, user protocol.User,
 				return err
 			}
 			current, err := store.ReadPlugin(ctx, db, name)
-			if err != nil || current == nil || current.Origin == nil || current.Origin.Kind != "bundled" {
+			if err != nil || current == nil || !canRetireInstallation(*current) {
 				return err
 			}
 			_, err = store.RemovePlugin(ctx, db, name, current.Summary.Revision)

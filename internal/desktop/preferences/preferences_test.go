@@ -3,12 +3,14 @@ package preferences
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
@@ -254,4 +256,80 @@ func TestPrefsRoundTrip(t *testing.T) {
 			t.Fatal("an older window overwrote a newer controller edit")
 		}
 	})
+}
+
+func TestColorSchemeAndCustomBackgroundPreferences(t *testing.T) {
+	t.Parallel()
+	fixture, err := os.ReadFile("testdata/preferences-rust.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacy Data
+	if err := json.Unmarshal(fixture, &legacy); err != nil {
+		t.Fatalf("legacy json without scheme/background failed: %v", err)
+	}
+	if legacy.ColorScheme != nil || legacy.CustomBackground != nil {
+		t.Fatalf("expected nil new fields on legacy json, got scheme=%v bg=%v", legacy.ColorScheme, legacy.CustomBackground)
+	}
+	if bg := legacy.Background(); bg != theme.DefaultCustomBackground {
+		t.Fatalf("legacy Background() = %+v, want %+v", bg, theme.DefaultCustomBackground)
+	}
+
+	scheme := "ocean"
+	autoDim := false
+	dim := float32(35)
+	opacity := float32(80)
+	d := Default()
+	d.ColorScheme = &scheme
+	d.CustomBackground = &CustomBackground{
+		File:    "custom-abcdef123456.png",
+		AutoDim: &autoDim,
+		Dim:     &dim,
+		Opacity: &opacity,
+	}
+	if err := d.Validate(); err != nil {
+		t.Fatalf("valid scheme/background rejected: %v", err)
+	}
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roundTrip Data
+	if err := json.Unmarshal(raw, &roundTrip); err != nil {
+		t.Fatalf("round-trip unmarshal failed: %v", err)
+	}
+	wantBg := theme.CustomBackground{File: "custom-abcdef123456.png", AutoDim: false, Dim: 0.35, Opacity: 0.80}
+	if got := roundTrip.Background(); got != wantBg {
+		t.Fatalf("round-trip Background() = %+v, want %+v", got, wantBg)
+	}
+
+	nan := float32(math.NaN())
+	neg := float32(-1)
+	tooHighDim := float32(86)
+	tooLowOp := float32(9)
+	tooHighOp := float32(101)
+	badScheme := "unknown-scheme"
+	cases := []struct {
+		name  string
+		setup func(*Data)
+	}{
+		{"invalid scheme", func(d *Data) { d.ColorScheme = &badScheme }},
+		{"invalid bg file path", func(d *Data) { d.CustomBackground = &CustomBackground{File: "../escape.png"} }},
+		{"invalid bg file ext", func(d *Data) { d.CustomBackground = &CustomBackground{File: "bg.svg"} }},
+		{"dim negative", func(d *Data) { d.CustomBackground = &CustomBackground{Dim: &neg} }},
+		{"dim > 85", func(d *Data) { d.CustomBackground = &CustomBackground{Dim: &tooHighDim} }},
+		{"dim NaN", func(d *Data) { d.CustomBackground = &CustomBackground{Dim: &nan} }},
+		{"opacity < 10", func(d *Data) { d.CustomBackground = &CustomBackground{Opacity: &tooLowOp} }},
+		{"opacity > 100", func(d *Data) { d.CustomBackground = &CustomBackground{Opacity: &tooHighOp} }},
+		{"opacity NaN", func(d *Data) { d.CustomBackground = &CustomBackground{Opacity: &nan} }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := Default()
+			tc.setup(&bad)
+			if err := bad.Validate(); err == nil {
+				t.Fatalf("%s: expected Validate() error, got nil", tc.name)
+			}
+		})
+	}
 }

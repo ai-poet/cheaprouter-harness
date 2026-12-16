@@ -110,7 +110,7 @@ func (a *usageInsightAccumulator) add(r protocol.UsageRequest, u canonical.Usage
 		}
 		m.EndKinds[string(*r.EndKind)]++
 	}
-	if u.CacheRead != nil && u.Input != nil {
+	if u.Input != nil && validCacheRead(*u.Input, u.CacheRead) != nil {
 		if math.MaxUint64-m.CacheRead < *u.CacheRead || math.MaxUint64-m.CacheInputTokens < *u.Input {
 			return invalid("cache counters exceed the report limit")
 		}

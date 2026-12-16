@@ -157,3 +157,34 @@ func TestQueueRevisionFailureRollsBackSettlement(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestQueueConflictDuringStop(t *testing.T) {
+	t.Parallel()
+	storage, node, session, recipient, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	ctx := t.Context()
+	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		command := func(kind string, data any) (protocol.Output, error) {
+			return queueFixtureCommand(ctx, db, storage, node, kind, data, now)
+		}
+		input := protocol.ConversationInput{Text: "Queued"}
+		queued, err := command("queue_turn", &protocol.CommandQueueTurnPayload{Session: session.ID, ExpectedRevision: session.Revision, Message: input})
+		if err != nil {
+			return err
+		}
+		if _, err = command("stop_turn", &protocol.CommandStopTurnPayload{Turn: recipient}); err != nil {
+			return err
+		}
+		turn := queued.Data.(protocol.QueuedTurn).ID
+		_, err = command("guide_queued_turn", &protocol.CommandGuideQueuedTurnPayload{Turn: turn, Recipient: recipient, ExpectedRevision: 1})
+		if !providerFixtureFault(err, protocol.ErrorCodeConflict) || QueueConflictReason(err) != "recipient_stopping" {
+			return fmt.Errorf("guidance during stop = %v (%s)", err, QueueConflictReason(err))
+		}
+		_, err = command("edit_queued_turn", &protocol.CommandEditQueuedTurnPayload{Turn: recipient, ExpectedRevision: 1, Message: input})
+		if !providerFixtureFault(err, protocol.ErrorCodeConflict) || QueueConflictReason(err) != "queue_input_consumed" {
+			return fmt.Errorf("edit after claim = %v (%s)", err, QueueConflictReason(err))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

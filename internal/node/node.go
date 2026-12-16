@@ -148,6 +148,7 @@ func projectEffect(kind string) bool {
 }
 
 type commandJob struct {
+	trace      *commandTrace
 	user       protocol.User
 	scope      context.Context
 	caller     protocol.NodeID
@@ -539,7 +540,7 @@ func (node *Node) Snapshot(ctx context.Context) (protocol.Snapshot, error) {
 	return value, nodeFault(err)
 }
 
-func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, request protocol.Request) (link.Admission, error) {
+func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, request protocol.Request, trace *commandTrace) (link.Admission, error) {
 	select {
 	case <-node.closed:
 		return link.Admission{}, admissionStopped{unavailable()}
@@ -565,12 +566,13 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 	if err := json.Unmarshal(encoded, &request); err != nil {
 		return link.Admission{}, &protocol.Fault{Code: protocol.ErrorCodeInvalidRequest, Message: "invalid command"}
 	}
-	ctx, err = node.authorizeCommand(ctx, caller, request)
+	ctx, err = node.authorizeCommandRaw(ctx, caller, request)
 	if err != nil {
-		return link.Admission{}, err
+		trace.capture("authorization", err)
+		return link.Admission{}, nodeFault(err)
 	}
 	if request.Command.Durable() && request.Command.Kind != "create_session_at" {
-		if accepted, handled, err := node.replayAdmission(ctx, caller, request, encoded); handled || err != nil {
+		if accepted, handled, err := node.replayAdmission(ctx, caller, request, encoded, trace); handled || err != nil {
 			return accepted, err
 		}
 	}
@@ -581,7 +583,7 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		if err := node.awaitControllerLoginReplacement(ctx, caller, *input); err != nil {
 			// A concurrent delivery of this same request may have completed
 			// between the first ledger lookup and the wait-state check.
-			if accepted, handled, replayErr := node.replayAdmission(ctx, caller, request, encoded); handled || replayErr != nil {
+			if accepted, handled, replayErr := node.replayAdmission(ctx, caller, request, encoded, trace); handled || replayErr != nil {
 				return accepted, replayErr
 			}
 			return link.Admission{}, nodeFault(err)
@@ -596,7 +598,7 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		return accepted, err
 	}
 	if pluginCommand(request.Command.Kind) {
-		return node.dispatchPlugins(ctx, caller, request, encoded)
+		return node.dispatchPlugins(ctx, caller, request, encoded, trace)
 	}
 	if workspaceCommand(request.Command.Kind) {
 		return node.dispatchWorkspace(ctx, caller, request, encoded)
@@ -645,7 +647,11 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		if err := node.begin(); err != nil {
 			return link.Admission{}, err
 		}
-		go func() { defer node.work.Done(); defer close(completion); completion <- node.read(ctx, caller, request) }()
+		go func() {
+			defer node.work.Done()
+			defer close(completion)
+			completion <- node.read(ctx, caller, request, trace)
+		}()
 		return accepted, nil
 	}
 	node.admitting.Lock()
@@ -661,7 +667,7 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		return link.Admission{}, nodeFault(err)
 	}
 	if !externalCommand(request.Command) {
-		result, err := node.execute(commandJob{user: userFromContext(ctx), scope: ctx, caller: caller, request: request, body: encoded}, store.PreparedPaths{}, nil)
+		result, err := node.execute(commandJob{trace: trace, user: userFromContext(ctx), scope: ctx, caller: caller, request: request, body: encoded}, store.PreparedPaths{}, nil)
 		node.admitting.Unlock()
 		if err != nil {
 			return link.Admission{}, nodeFault(err)
@@ -683,9 +689,11 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		return err
 	})
 	if err != nil {
+		trace.capture("receipt_admit", err)
 		return link.Admission{}, nodeFault(err)
 	}
 	if previous != nil {
+		trace.replay(previous.Fault)
 		completion <- *previous
 		close(completion)
 		return accepted, nil
@@ -697,7 +705,7 @@ func (node *Node) admitCommand(ctx context.Context, caller protocol.NodeID, requ
 		lane = &node.lanes[projectLane]
 	}
 	node.mu.Lock()
-	lane.queue = append(lane.queue, commandJob{user: userFromContext(ctx), scope: ctx, caller: caller, request: request, admitted: true, completion: completion})
+	lane.queue = append(lane.queue, commandJob{trace: trace, user: userFromContext(ctx), scope: ctx, caller: caller, request: request, admitted: true, completion: completion})
 	node.mu.Unlock()
 	node.signal(lane)
 	return accepted, nil
@@ -784,7 +792,7 @@ func supportedCommand(kind string) bool {
 	}
 }
 
-func (node *Node) read(ctx context.Context, caller protocol.NodeID, request protocol.Request) link.Response {
+func (node *Node) read(ctx context.Context, caller protocol.NodeID, request protocol.Request, trace *commandTrace) link.Response {
 	var accessErr error
 	ctx, accessErr = node.authorizeCommand(ctx, caller, request)
 	if accessErr != nil {
@@ -939,6 +947,9 @@ func (node *Node) read(ctx context.Context, caller protocol.NodeID, request prot
 			return &protocol.Fault{Code: protocol.ErrorCodeNotConfigured, Message: "command is unavailable"}
 		}
 	})
+	if request.Command.Kind == "read_queued_turn" {
+		trace.capture("command_execute", err)
+	}
 	switch history := output.Data.(type) {
 	case protocol.ConversationHistory:
 		history.Sequence = sequence
@@ -966,7 +977,10 @@ func (node *Node) run(lane *commandLane) {
 			continue
 		}
 		var prepared store.PreparedPaths
-		if prepareErr == nil {
+		registerTree := job.request.Command.Kind == "register_worktree"
+		if prepareErr == nil && registerTree {
+			prepared, prepareErr = store.PreparePaths(job.request.Command)
+		} else if prepareErr == nil {
 			prepared, prepareErr = node.prepare(ctx, job.request.Command)
 		}
 		if prepareErr == nil && job.request.Command.Kind == "remove_project" {
@@ -991,6 +1005,15 @@ func (node *Node) run(lane *commandLane) {
 		registered := func() {}
 		if projectEffect {
 			registered = node.locks.registration()
+		}
+		if registerTree && prepareErr == nil {
+			// A checkout may have disappeared or been redirected while waiting
+			// for a removal. Verify membership here, before entering the writer.
+			original := prepared.Path
+			prepared, prepareErr = node.prepare(ctx, job.request.Command)
+			if prepareErr == nil && prepared.Path != original {
+				prepareErr = &protocol.Fault{Code: protocol.ErrorCodeConflict, Message: "worktree path changed during registration"}
+			}
 		}
 		var result link.Response
 		var err error
@@ -1090,11 +1113,14 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 	var previousPlugins []protocol.PluginSummary
 	var reviewChanges []store.AgentReviewChange
 	var previous *link.Response
+	var reply link.Response
+	stage := "transaction"
 	err := node.profile.Store.Node.Write(ctx, func(db *sql.Conn) error {
 		if !job.admitted {
 			var err error
 			previous, err = admission.Admit(ctx, db, job.caller, job.request, job.body)
 			if err != nil || previous != nil {
+				stage = "receipt_admit"
 				return err
 			}
 		}
@@ -1165,10 +1191,23 @@ func (node *Node) execute(job commandJob, prepared store.PreparedPaths, prepareE
 			return err
 		}
 		if _, err := store.RecordEvents(ctx, db, node.ID(), changes); err != nil {
+			stage = "record_events"
 			return err
 		}
-		return admission.Complete(ctx, db, job.caller, job.request.ID, response(output, operationErr))
+		reply = response(output, operationErr)
+		if err := admission.Complete(ctx, db, job.caller, job.request.ID, reply); err != nil {
+			stage = "receipt_complete"
+			return err
+		}
+		return nil
 	})
+	if err != nil {
+		job.trace.capture(stage, err)
+	} else if previous != nil {
+		job.trace.replay(previous.Fault)
+	} else {
+		job.trace.capture("command_execute", operationErr)
+	}
 	if previous != nil {
 		publication()
 		return *previous, err

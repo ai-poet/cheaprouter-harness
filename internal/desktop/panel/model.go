@@ -182,6 +182,9 @@ type State struct {
 	// project, which takes the tabs restored at start-up.
 	pr     *Project
 	synced bool
+	// mount counts the panels mounted into this State; it keeps a tab drag
+	// from one mount (conversation) from touching the next.
+	mount uint64
 
 	// Cwd is the folder a new terminal starts in, the shown project's
 	// (the shell sets it).
@@ -317,6 +320,7 @@ func (s *State) Reserve(tabs ...Tab) {
 // Restored tabs come from the saved window state: the project takes their
 // files and diffs as it does at start-up (Sync).
 func (s *State) Mount(tabs []Tab, active Tab, restored bool) {
+	s.mount++
 	s.Tabs = nil
 	for _, t := range tabs {
 		if t.valid() {
@@ -482,6 +486,28 @@ func (s *State) Sync(pr *Project) {
 		}
 		s.Tabs = tabs
 	}
+}
+
+// MoveTab places the dragged tab before or after the target tab, keeping
+// the active tab and the strip's order until the next drag.
+func (s *State) MoveTab(source, target Tab, after bool) {
+	if source == target {
+		return
+	}
+	from, to := slices.Index(s.Tabs, source), slices.Index(s.Tabs, target)
+	if from < 0 || to < 0 {
+		return
+	}
+	tabs := slices.Clone(s.Tabs)
+	tabs = slices.Delete(tabs, from, from+1)
+	to = slices.Index(tabs, target)
+	if to < 0 {
+		return
+	}
+	if after {
+		to++
+	}
+	s.Tabs = slices.Insert(tabs, to, source)
 }
 
 // owns reports whether the panel owns the scrolling of t's resource,

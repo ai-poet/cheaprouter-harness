@@ -25,6 +25,9 @@ import (
 //   - compact: sessions advertise a /compact command, which answers without
 //     taking a scripted reply
 //   - compact-hang: /compact answers only when it is cancelled
+//   - ignore-cancel: accept session/cancel but never answer a hung prompt
+//   - freeze-stdin-once: the first started program stops reading standard
+//     input right before its first prompt so pipe writes block
 const Variable = "SAILRY_ACP_FIXTURE"
 
 // Compact is the prompt text of the native compaction command.
@@ -33,13 +36,14 @@ const Compact = "/compact"
 // Reply is the scripted answer to one prompt. Prompts are counted across
 // every program started in the same directory.
 type Reply struct {
-	Thoughts   []string       `json:"thoughts"`
-	Chunks     []string       `json:"chunks"`
-	Stop       string         `json:"stop"`
-	Usage      map[string]any `json:"usage"`
-	Permission bool           `json:"permission"`
-	Hang       bool           `json:"hang"`
-	Crash      bool           `json:"crash"`
+	Thoughts    []string       `json:"thoughts"`
+	Chunks      []string       `json:"chunks"`
+	Stop        string         `json:"stop"`
+	Usage       map[string]any `json:"usage"`
+	Permission  bool           `json:"permission"`
+	Hang        bool           `json:"hang"`
+	FreezeStdin bool           `json:"freezeStdin"`
+	Crash       bool           `json:"crash"`
 }
 
 // Serve speaks the protocol on the standard streams until input ends.
@@ -117,6 +121,9 @@ func Serve(scenario string) {
 		if reply.Crash {
 			fmt.Fprintln(os.Stderr, "fixture agent crashed")
 			os.Exit(3)
+		}
+		if reply.FreezeStdin {
+			select {}
 		}
 		if reply.Hang {
 			return
@@ -209,6 +216,12 @@ func Serve(scenario string) {
 			send(map[string]any{"id": message.ID, "result": map[string]any{}})
 		case "session/set_model":
 			send(map[string]any{"id": message.ID, "result": map[string]any{}})
+			if has("freeze-stdin-once") {
+				if marker, err := os.OpenFile("frozen.once", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+					_ = marker.Close()
+					select {}
+				}
+			}
 		case "session/set_config_option":
 			send(map[string]any{"id": message.ID, "result": map[string]any{"configOptions": []any{}}})
 		case "session/prompt":
@@ -239,7 +252,7 @@ func Serve(scenario string) {
 			}
 			answer(reply)
 		case "session/cancel":
-			if pending != nil {
+			if pending != nil && !has("ignore-cancel") {
 				send(map[string]any{"id": pending, "result": map[string]any{"stopReason": "cancelled"}})
 				pending = nil
 			}

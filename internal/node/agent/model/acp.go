@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -25,8 +28,7 @@ import (
 // acpStart bounds a program's start and each session request.
 const acpStart = 60 * time.Second
 
-// acpSettle is how long a cancelled prompt may take to end before its
-// program is killed.
+// acpSettle bounds both outstanding writes and the prompt's reply on cancel.
 const acpSettle = 5 * time.Second
 
 // ACPCapture is what the Node captured for one request to an agent program.
@@ -42,6 +44,8 @@ type ACPCapture struct {
 	Sessions string
 	// stall replaces the silence limit in tests.
 	stall time.Duration
+	// settle replaces the cancellation grace limit in tests.
+	settle time.Duration
 }
 
 // ACPBound reports whether the adapter uses an agent program.
@@ -72,12 +76,13 @@ func NewACP(binding Binding, capture ACPCapture) (fantasy.LanguageModel, error) 
 	if capture.stall == 0 {
 		capture.stall = acpStallTimeout
 	}
+	if capture.settle == 0 {
+		capture.settle = acpSettle
+	}
 	return &acpModel{binding: binding, capture: capture}, nil
 }
 
-// acpStallTimeout is how long an ACP agent may stay silent. The agent runs its
-// own tools inside one prompt turn, so a long command can leave the session
-// quiet longer than a model stream's stallTimeout.
+// acpStallTimeout is how long a prompt can wait for the next agent update.
 const acpStallTimeout = 600 * time.Second
 
 func (model *acpModel) Provider() string { return "sailry-plugin" }
@@ -131,9 +136,10 @@ type acpThought struct {
 // each through its own agent session (acpSlot), as far as the package's
 // declared concurrency allows.
 type acpAgent struct {
-	conn    *acp.Connection
-	process *program.Process
-	images  bool
+	conn        *acp.Connection
+	process     *program.Process
+	writeFailed atomic.Bool
+	images      bool
 	// resume, load and close are the session methods the agent offers.
 	resume, load, close bool
 	// metaSystem: the agent takes the system text in `session/new`.
@@ -149,6 +155,9 @@ type acpAgent struct {
 	// sinks receive the updates of each agent session whose prompt is in
 	// flight.
 	sinks map[string]func(reasoning bool, text string)
+	// writing tracks prompts from before SDK marshaling until their
+	// complete request reaches the pipe. Each session has one active slot.
+	writing map[string]chan struct{}
 	// commands are the commands each agent session advertised.
 	commands map[string]map[string]bool
 	// stale tracks discarded sessions this process may still hold in memory.
@@ -430,7 +439,22 @@ func (agent *acpAgent) handle(_ context.Context, method string, params json.RawM
 func acpCall[T any](ctx context.Context, agent *acpAgent, method string, params any) (T, error) {
 	bounded, cancel := context.WithTimeout(ctx, acpStart)
 	defer cancel()
-	return acp.SendRequest[T](agent.conn, bounded, method, params)
+	type outcome struct {
+		value T
+		err   error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		value, err := acp.SendRequest[T](agent.conn, bounded, method, params)
+		done <- outcome{value, err}
+	}()
+	select {
+	case result := <-done:
+		return result.value, result.err
+	case <-bounded.Done():
+		var zero T
+		return zero, context.Cause(bounded)
+	}
 }
 
 func (model *acpModel) fill(value, selected string) string {
@@ -505,7 +529,7 @@ func (model *acpModel) start(ctx context.Context, spec program.Spec, identity st
 		return nil, nil, &Failure{Kind: Unavailable, Message: fmt.Sprintf("%s could not be started", spec.Command)}
 	}
 	agent := &acpAgent{process: process, identity: identity, slots: map[protocol.SessionID]*acpSlot{}, sinks: map[string]func(bool, string){}}
-	agent.conn = acp.NewConnection(agent.handle, process.Stdin, process.Stdout)
+	agent.conn = acp.NewConnection(agent.handle, &acpInput{agent: agent, timeout: acpSettle}, process.Stdout)
 	initialized, err := acpCall[acpInitialized](ctx, agent, acp.AgentMethodInitialize, map[string]any{
 		"protocolVersion": 1,
 		"clientInfo":      map[string]any{"name": "sailry", "title": "Sailry", "version": model.capture.Version},
@@ -548,6 +572,11 @@ func (model *acpModel) failure(ctx context.Context, agent *acpAgent, err error) 
 	var failed *acp.RequestError
 	if !errors.As(err, &failed) {
 		return &Failure{Kind: Unavailable, Message: command + " did not answer"}
+	}
+	// The SDK wraps write errors as internal errors before its reader
+	// necessarily observes the disconnect. Other RPC codes are still replies.
+	if failed.Code == -32603 && agent.writeFailed.Load() {
+		return &Failure{Kind: Network, Message: command + " connection write failed"}
 	}
 	detail := failed.Message
 	if data, _ := json.Marshal(failed.Data); len(data) > 0 && string(data) != "null" {
@@ -815,23 +844,163 @@ func (model *acpModel) discard(ctx context.Context, agent *acpAgent, session str
 	agent.mu.Unlock()
 }
 
-// acpCancel asks the agent to end the prompt in flight in session and waits
-// for its answer, handing updates that arrive meanwhile to drain. It reports
-// false when the agent did not answer in time; its program is then retired.
-func acpCancel[T any](agent *acpAgent, session string, done <-chan T, wake <-chan struct{}, drain func()) bool {
-	_ = agent.conn.SendNotification(context.Background(), acp.AgentMethodSessionCancel, map[string]any{"sessionId": session})
-	settle := time.NewTimer(acpSettle)
-	defer settle.Stop()
-	for {
+// The SDK serializes writes, not request preparation. It passes one complete
+// JSON-RPC frame to Write, so this is where a cancellation can safely overtake
+// the reply wait, but never the prompt itself.
+type acpInput struct {
+	agent   *acpAgent
+	timeout time.Duration
+}
+
+// The SDK also writes replies and asynchronous $/cancel_request frames, with
+// no caller left to interrupt a blocked write. Bound every frame on this pipe.
+func (input *acpInput) writeFrame(frame []byte) (int, error) {
+	stdin := input.agent.process.Stdin
+	if pipe, ok := stdin.(*os.File); ok && pipe.SetWriteDeadline(time.Now().Add(input.timeout)) == nil {
+		return pipe.Write(frame)
+	}
+	// Some pipes do not support deadlines. Use a private copy because the
+	// write may still be unwinding after the SDK gets its timeout.
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func(data []byte) {
+		n, err := stdin.Write(data)
+		done <- result{n, err}
+	}(slices.Clone(frame))
+	select {
+	case written := <-done:
+		return written.n, written.err
+	case <-time.After(input.timeout):
+		return 0, os.ErrDeadlineExceeded
+	}
+}
+
+func (input *acpInput) Write(frame []byte) (int, error) {
+	agent := input.agent
+	if agent.writeFailed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	n, err := input.writeFrame(frame)
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		// Reject queued writes immediately. Closing stdout fails all pending
+		// requests; do not hold the SDK lock while waiting for the child.
+		agent.writeFailed.Store(true)
+		go agent.process.Kill()
+		return n, err
+	}
+	var message struct {
+		Method string `json:"method"`
+		Params struct {
+			SessionID string `json:"sessionId"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(frame, &message) == nil && message.Method == acp.AgentMethodSessionPrompt {
+		agent.mu.Lock()
+		if written := agent.writing[message.Params.SessionID]; written != nil {
+			delete(agent.writing, message.Params.SessionID)
+			close(written)
+		}
+		agent.mu.Unlock()
+	}
+	return n, nil
+}
+
+type acpPromptResult struct {
+	prompted acpPrompted
+	err      error
+}
+
+func (agent *acpAgent) startPrompt(ctx context.Context, session string, blocks []any) <-chan acpPromptResult {
+	agent.mu.Lock()
+	if agent.writing == nil {
+		agent.writing = map[string]chan struct{}{}
+	}
+	agent.writing[session] = make(chan struct{})
+	agent.mu.Unlock()
+	done := make(chan acpPromptResult, 1)
+	go func() {
+		prompted, err := acp.SendRequest[acpPrompted](agent.conn, ctx, acp.AgentMethodSessionPrompt, map[string]any{"sessionId": session, "prompt": blocks})
+		done <- acpPromptResult{prompted, err}
+	}()
+	return done
+}
+
+func (agent *acpAgent) removeSink(session string) {
+	agent.mu.Lock()
+	delete(agent.sinks, session)
+	delete(agent.writing, session)
+	agent.mu.Unlock()
+}
+
+// acpCancel keeps the program only after both the notification write and
+// prompt have finished. A silent session retires the entry through Release
+// after its other leases finish. A failed or wedged write, however, affects
+// the whole connection: the SDK serializes all sends under one mutex.
+func acpCancel[T any](agent *acpAgent, session string, timeout time.Duration, done <-chan T, wake <-chan struct{}, drain func()) bool {
+	if timeout <= 0 {
+		timeout = acpSettle
+	}
+	cancelCtx, stop := context.WithTimeout(context.Background(), timeout)
+	defer stop()
+	agent.mu.Lock()
+	written := agent.writing[session]
+	agent.mu.Unlock()
+	sent := make(chan error, 1)
+	go func() {
+		if written != nil {
+			select {
+			case <-written:
+			case <-cancelCtx.Done():
+				sent <- cancelCtx.Err()
+				return
+			}
+		}
+		sent <- agent.conn.SendNotification(cancelCtx, acp.AgentMethodSessionCancel, map[string]any{"sessionId": session})
+	}()
+	var writeErr error
+wait:
+	for sent != nil || done != nil {
 		select {
+		case <-done:
+			done = nil
+		case writeErr = <-sent:
+			sent = nil
+			if writeErr != nil {
+				break wait
+			}
 		case <-wake:
 			drain()
-		case <-done:
-			return true
-		case <-settle.C:
-			return false
+		case <-cancelCtx.Done():
+			// Don't break other sessions if the write won the race.
+			select {
+			case writeErr = <-sent:
+				sent = nil
+			default:
+			}
+			break wait
 		}
 	}
+	if sent == nil && writeErr == nil {
+		return done == nil
+	}
+	if agent.process != nil {
+		// Closing the pipes wakes the SDK reader (all pending requests
+		// fail) and the writer holding the send mutex.
+		agent.process.Kill()
+		if sent != nil {
+			select {
+			case <-sent:
+			case <-time.After(timeout):
+			}
+		}
+	}
+	return false
 }
 
 type acpEvent struct {
@@ -882,10 +1051,14 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 		// release it. A failure leaves only an unused session behind.
 		model.discard(ctx, agent, previous, true)
 	}
-	keep = true
 	if err := model.choose(ctx, agent, slot, request.Reasoning.Effort.Kind); err != nil {
+		var failure *Failure
+		if errors.As(err, &failure) && failure.Kind == NotConfigured {
+			keep = true
+		}
 		return err
 	}
+	keep = true
 	text, images, err := acpPrompt(request.Messages[sent:], sent == 0)
 	if err != nil {
 		return err
@@ -941,26 +1114,15 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 		}
 	}
 	agent.mu.Unlock()
-	defer func() {
-		agent.mu.Lock()
-		delete(agent.sinks, session)
-		agent.mu.Unlock()
-	}()
-	type outcome struct {
-		prompted acpPrompted
-		err      error
-	}
-	done := make(chan outcome, 1)
-	send := func(blocks []any) {
-		go func() {
-			prompted, err := acp.SendRequest[acpPrompted](agent.conn, context.WithoutCancel(ctx), acp.AgentMethodSessionPrompt, map[string]any{"sessionId": session, "prompt": blocks})
-			done <- outcome{prompted, err}
-		}()
-	}
-	send(blocks)
-	// abandon asks the agent to stop and kills it when it does not.
+	defer agent.removeSink(session)
+	// Let session/cancel settle first, then release the SDK response waiter
+	// even if another lease keeps the retired program running.
+	promptCtx, stopPrompt := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopPrompt()
+	done := agent.startPrompt(promptCtx, session, blocks)
+	// An unacknowledged cancellation retires this entry.
 	abandon := func() {
-		if !acpCancel(agent, session, done, wake, func() { drain() }) {
+		if !acpCancel(agent, session, model.capture.settle, done, wake, func() { drain() }) {
 			keep = false
 		}
 	}
@@ -1064,10 +1226,9 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 			abandon()
 			return ctx.Err()
 		case <-stall.C:
-			keep = false
-			return &Failure{Kind: Network, Message: fmt.Sprintf("Model stream sent no data for %d seconds", int(model.capture.stall.Seconds()))}
+			abandon()
+			return stallError{idle: model.capture.stall}
 		case <-wake:
-			stall.Reset(model.capture.stall)
 			if open, err := deliver(drain()); err != nil || !open {
 				abandon()
 				return err
@@ -1076,6 +1237,7 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 				abandon()
 				return model.finishTruncated(parser, acpPrompted{}, emit)
 			}
+			stall.Reset(model.capture.stall)
 		case finished := <-done:
 			if finished.err != nil {
 				keep = false
@@ -1110,7 +1272,7 @@ func (model *acpModel) stream(ctx context.Context, request protocol.PluginModelA
 				resends, spent = resends+1, spent.plus(finished.prompted.Usage)
 				parser.resume(malformed)
 				stall.Reset(model.capture.stall)
-				send([]any{map[string]any{"type": "text", "text": acpCorrection(malformed)}})
+				done = agent.startPrompt(promptCtx, session, []any{map[string]any{"type": "text", "text": acpCorrection(malformed)}})
 				continue
 			}
 			// Every prompt of the reply counts, its corrections included; the

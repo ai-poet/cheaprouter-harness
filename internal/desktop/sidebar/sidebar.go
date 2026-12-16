@@ -40,8 +40,11 @@ type State struct {
 	Terminal          string
 	ImageStudioActive bool
 	OpenImageStudio   func()
-	Preview           bool
-	Archived          bool // show archived sessions across the sidebar, without changing selection
+	// NewChatHint is the conversation.new key shown on the New chat button
+	// while the modifier is held.
+	NewChatHint string
+	Preview     bool
+	Archived    bool // show archived sessions across the sidebar, without changing selection
 	// Sort is the order of the projects and of the conversations in the
 	// chats and in each project, as a Sort: the session order preference,
 	// which the sort menu sets. New gives the sidebar its own, SortUpdated;
@@ -230,7 +233,9 @@ func View(c *ui.Context, s *State) {
 	kit.SidebarPane{
 		Key: "sessions",
 		Header: func() {
-			kit.NewSessionButton(c, "new", i18n.T(c, "conversation")).OnClick(s.NewChat)
+			newChat := kit.NewSessionButton(c, "new", i18n.T(c, "conversation"))
+			kit.ShortcutBadge(c, newChat, s.NewChatHint)
+			newChat.OnClick(s.NewChat)
 			if s.OpenImageStudio != nil {
 				p := theme.Of(c)
 				label := i18n.T(c, "image_studio")
