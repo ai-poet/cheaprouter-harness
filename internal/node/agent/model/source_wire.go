@@ -7,9 +7,12 @@ package model
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"slices"
 	"sort"
+	"unicode/utf8"
 
 	"charm.land/fantasy"
 )
@@ -99,21 +102,16 @@ type sourceResponseContent struct {
 func (content sourceResponseContent) IsZero() bool {
 	return content.Text == nil && len(content.Parts) == 0
 }
-func (content sourceResponseContent) MarshalJSON() ([]byte, error) {
-	var value any = content.Parts
+
+// Encode into the parent stream so content uses the same escaping policy
+// without an intermediate JSON buffer and a second validation pass.
+func (content sourceResponseContent) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if content.Text != nil {
-		value = *content.Text
+		return enc.WriteToken(jsontext.String(*content.Text))
 	}
-	// The enclosing encoder decides HTML escaping; escaping here would
-	// change the bytes of every message it writes.
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(encoded.Bytes(), []byte{'\n'}), nil
+	return jsonv2.MarshalEncode(enc, content.Parts)
 }
+
 func (content *sourceResponseContent) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '"' {
 		content.Text = new(string)
@@ -181,6 +179,129 @@ func decodeSource(value any, target any) error {
 		return err
 	}
 	return json.Unmarshal(raw, target)
+}
+
+// Keep generated messages, tool results and encrypted reasoning out of the intermediate
+// JSON round trip. Only the exact shapes produced by requestJSON take this
+// path. Replay items and overrides keep the standard decoder and ordering.
+func sourceResponseInput(value any) ([]sourceResponseItem, error) {
+	items, _ := value.([]any)
+	if len(items) == 0 {
+		var result []sourceResponseItem
+		err := decodeSource(value, &result)
+		return result, err
+	}
+	result := make([]sourceResponseItem, len(items))
+	var fallback []any
+	var positions []int
+	for i, raw := range items {
+		item, _ := raw.(map[string]any)
+		if directResponseItem(item, &result[i]) {
+			continue
+		}
+		fallback = append(fallback, raw)
+		positions = append(positions, i)
+	}
+	if len(fallback) != 0 {
+		var decoded []sourceResponseItem
+		if err := decodeSource(fallback, &decoded); err != nil {
+			return nil, err
+		}
+		for i, pos := range positions {
+			result[pos] = decoded[i]
+		}
+	}
+	return result, nil
+}
+
+func directResponseItem(item map[string]any, dst *sourceResponseItem) bool {
+	kind, _ := item["type"].(string)
+	switch kind {
+	case "message":
+		role, ok := item["role"].(string)
+		parts, _ := item["content"].([]any)
+		if len(item) != 3 || !ok || !utf8.ValidString(role) || len(parts) != 1 {
+			return false
+		}
+		part, _ := parts[0].(map[string]any)
+		var block sourceResponsePart
+		block.Type, _ = part["type"].(string)
+		switch block.Type {
+		case "input_text", "output_text":
+			text, ok := part["text"].(string)
+			if len(part) != 2 || !ok || !utf8.ValidString(text) {
+				return false
+			}
+			block.Text = &text
+		case "input_image":
+			detail, hasDetail := part["detail"].(string)
+			url, hasURL := part["image_url"].(string)
+			if len(part) != 3 || !hasDetail || !hasURL || !utf8.ValidString(url) || !utf8.ValidString(detail) {
+				return false
+			}
+			block.Detail, block.ImageURL = detail, url
+		case "input_file":
+			name, hasName := part["filename"].(string)
+			data, hasData := part["file_data"].(string)
+			if len(part) != 3 || !hasName || !hasData || !utf8.ValidString(name) || !utf8.ValidString(data) {
+				return false
+			}
+			block.Filename, block.FileData = name, data
+		default:
+			return false
+		}
+		*dst = sourceResponseItem{Type: kind, Role: role, Content: sourceResponseContent{Parts: []sourceResponsePart{block}}}
+		return true
+	case "function_call_output":
+		id, ok := item["call_id"].(string)
+		if len(item) != 3 || !ok || !utf8.ValidString(id) {
+			return false
+		}
+		text, plain := item["output"].(string)
+		parts, _ := item["output"].([]any)
+		if plain && utf8.ValidString(text) || stringMapParts(parts) {
+			*dst = sourceResponseItem{Type: kind, CallID: id, Output: item["output"]}
+			return true
+		}
+	case "function_call":
+		id, hasID := item["call_id"].(string)
+		name, hasName := item["name"].(string)
+		args, hasArgs := item["arguments"].(string)
+		if len(item) == 4 && hasID && hasName && hasArgs && utf8.ValidString(id) && utf8.ValidString(name) && utf8.ValidString(args) {
+			*dst = sourceResponseItem{Type: kind, CallID: id, Name: name, Arguments: args}
+			return true
+		}
+	case "reasoning":
+		id, hasID := item["id"].(string)
+		content, hasContent := item["encrypted_content"].(string)
+		summary, hasSummary := item["summary"].([]any)
+		if len(item) == 4 && hasID && hasContent && hasSummary && utf8.ValidString(id) && utf8.ValidString(content) && (len(summary) == 0 || stringMapParts(summary)) {
+			// Summary is a RawMessage and retains the original HTML escaping.
+			raw, err := json.Marshal(summary)
+			if err != nil {
+				return false
+			}
+			*dst = sourceResponseItem{Type: kind, ID: id, EncryptedContent: &content, Summary: raw}
+			return true
+		}
+	}
+	return false
+}
+
+func stringMapParts(parts []any) bool {
+	for _, raw := range parts {
+		part, ok := raw.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, value := range part {
+			s, ok := value.(string)
+			if !ok || !utf8.ValidString(key) || !utf8.ValidString(s) {
+				return false
+			}
+		}
+	}
+	return len(parts) > 0
 }
 
 func sourceRequestBytes(config transportConfig, call fantasy.Call, body map[string]any) ([]byte, error) {
@@ -252,12 +373,72 @@ func encodeSourceFields(kind string, body map[string]any, order []string, call f
 		}
 		output.WriteString(separator)
 		separator = ","
-		output.Write(claudeJSON(key))
+		writeClaudeJSON(&output, key)
 		output.WriteByte(':')
-		output.Write(claudeJSON(prepared))
+		if items, ok := prepared.([]sourceResponseItem); ok && len(items) > 0 {
+			if err := writeResponseItems(&output, items); err != nil {
+				return nil, err
+			}
+		} else {
+			writeClaudeJSON(&output, prepared)
+		}
 	}
 	output.WriteByte('}')
 	return output.Bytes(), nil
+}
+
+// Count the large fields before writing. Missing even one image or a long
+// message can cause the buffer to double near the end of a request.
+func writeResponseItems(out *bytes.Buffer, items []sourceResponseItem) error {
+	var size, media int
+	for i := range items {
+		item := &items[i]
+		size += len(item.Arguments) + len(item.Summary)
+		if item.EncryptedContent != nil {
+			size += len(*item.EncryptedContent)
+		}
+		if item.Content.Text != nil {
+			size += len(*item.Content.Text)
+		}
+		for _, part := range item.Content.Parts {
+			if part.Text != nil {
+				size += len(*part.Text)
+			}
+			media += len(part.ImageURL) + len(part.FileData)
+		}
+		switch output := item.Output.(type) {
+		case string:
+			size += len(output)
+		case []any:
+			for _, raw := range output {
+				part, _ := raw.(map[string]any)
+				text, _ := part["text"].(string)
+				image, _ := part["image_url"].(string)
+				size += len(text)
+				media += len(image)
+			}
+		}
+	}
+	// Allow for common escapes, field names and punctuation.
+	size += size/8 + 64*len(items) + media
+	if media >= 64<<10 {
+		// Stream large media into the destination. The streaming encoder
+		// maintains 25% spare capacity in a bytes.Buffer, including its prefix.
+		out.Grow(size + (size+out.Len())/4 + 512)
+		return jsonv2.MarshalWrite(out, items, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false))
+	}
+	// Encode ordinary histories one item at a time to keep scratch space
+	// bounded without retaining extra capacity for the entire request.
+	out.Grow(size)
+	out.WriteByte('[')
+	for i := range items {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		writeClaudeJSON(out, &items[i])
+	}
+	out.WriteByte(']')
+	return nil
 }
 
 func sourceValue(kind, key string, value any, call fantasy.Call) (any, error) {
@@ -284,9 +465,7 @@ func sourceValue(kind, key string, value any, call fantasy.Call) (any, error) {
 		return result, err
 	case "input":
 		if kind == "responses" {
-			var result []sourceResponseItem
-			err := decodeSource(value, &result)
-			return result, err
+			return sourceResponseInput(value)
 		}
 	case "messages":
 		if kind == "anthropic" {
