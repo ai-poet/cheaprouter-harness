@@ -251,6 +251,8 @@ approval_rejected: "已拒絕"
 approval_cancelled: "已取消"
 approval_approve: "允許"
 approval_reject: "拒絕"
+approval_auto_once: "%{seconds} 秒後允許一次"
+question_auto_choice: "%{seconds} 秒後選擇推薦項"
 approval_allow_once: "允許"
 approval_allow_session: "本會話允許"
 approval_allow_prefix: '允許前綴「%{prefix}」'

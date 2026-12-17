@@ -95,6 +95,8 @@ approval_rejected: "거부됨"
 approval_cancelled: "취소됨"
 approval_approve: "허용"
 approval_reject: "거부"
+approval_auto_once: "'%{seconds}초 후 한 번 허용'"
+question_auto_choice: "'%{seconds}초 후 추천 항목 선택'"
 approval_allow_once: "허용"
 approval_allow_session: "이 세션에서 허용"
 approval_allow_prefix: '접두사 "%{prefix}" 허용'

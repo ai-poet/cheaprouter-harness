@@ -197,6 +197,8 @@ turn_waiting_children: '%{count} 件のサブエージェントを待機中'
 turn_waiting_controller: コントローラーのログイン更新を待機中
 approval_rejected: 拒否済み
 approval_reject: 拒否
+approval_auto_once: '%{seconds}秒後に今回だけ許可'
+question_auto_choice: '%{seconds}秒後に推奨を選択'
 approval_allow_once: 許可
 approval_allow_session: このセッションで許可
 approval_live_count: '%{count} 承認中'

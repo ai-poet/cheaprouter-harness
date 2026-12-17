@@ -197,6 +197,8 @@ turn_waiting_children: Warten auf %{count} Unteragenten
 turn_waiting_controller: Warten auf die Anmeldung am Controller
 approval_rejected: Abgelehnt
 approval_reject: Ablehnen
+approval_auto_once: In %{seconds} s einmal erlauben
+question_auto_choice: In %{seconds} s Empfehlung wählen
 approval_allow_once: Erlauben
 approval_allow_session: Für diese Sitzung erlauben
 approval_live_count: '%{count} wartet auf Genehmigung'

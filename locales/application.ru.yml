@@ -95,6 +95,8 @@ approval_rejected: "Отклонено"
 approval_cancelled: "Отменено"
 approval_approve: "Разрешить"
 approval_reject: "Отклонить"
+approval_auto_once: "Разрешить разово через %{seconds} с"
+question_auto_choice: "Выбрать рекомендацию через %{seconds} с"
 approval_allow_once: "Разрешить"
 approval_allow_session: "Разрешить для этого сеанса"
 approval_allow_prefix: 'Разрешить префикс «%{prefix}»'

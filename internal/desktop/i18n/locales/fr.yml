@@ -197,6 +197,8 @@ turn_waiting_children: En attente de %{count} sous-agents
 turn_waiting_controller: En attente de la connexion du contrôleur
 approval_rejected: Refusé
 approval_reject: Refuser
+approval_auto_once: Autoriser une fois dans %{seconds} s
+question_auto_choice: Choix recommandé dans %{seconds} s
 approval_allow_once: Autoriser
 approval_allow_session: Autoriser pour cette session
 approval_live_count: '%{count} en attente d &apos; homologation'

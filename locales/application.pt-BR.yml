@@ -95,6 +95,8 @@ approval_rejected: "Negado"
 approval_cancelled: "Cancelado"
 approval_approve: "Permitir"
 approval_reject: "Negar"
+approval_auto_once: "Permitir uma vez em %{seconds} s"
+question_auto_choice: "Usar recomendação em %{seconds} s"
 approval_allow_once: "Permitir"
 approval_allow_session: "Permitir nesta sessão"
 approval_allow_prefix: 'Permitir o prefixo "%{prefix}"'

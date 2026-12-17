@@ -197,6 +197,8 @@ turn_waiting_children: 하위 에이전트 %{count}개 대기 중
 turn_waiting_controller: 컨트롤러 로그인 업데이트 대기 중
 approval_rejected: 거부됨
 approval_reject: 거부
+approval_auto_once: '%{seconds}초 후 한 번 허용'
+question_auto_choice: '%{seconds}초 후 추천 항목 선택'
 approval_allow_once: 허용
 approval_allow_session: 이 세션에서 허용
 approval_live_count: '%{count} 승인 대기 중'

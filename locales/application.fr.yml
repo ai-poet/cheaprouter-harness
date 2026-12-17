@@ -95,6 +95,8 @@ approval_rejected: "Refusé"
 approval_cancelled: "Annulé"
 approval_approve: "Autoriser"
 approval_reject: "Refuser"
+approval_auto_once: "Autoriser une fois dans %{seconds} s"
+question_auto_choice: "Choix recommandé dans %{seconds} s"
 approval_allow_once: "Autoriser"
 approval_allow_session: "Autoriser pour cette session"
 approval_allow_prefix: 'Autoriser le préfixe « %{prefix} »'

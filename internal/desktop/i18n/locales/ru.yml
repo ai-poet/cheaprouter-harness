@@ -197,6 +197,8 @@ turn_waiting_children: 'Ожидание субагентов: %{count}'
 turn_waiting_controller: Ожидание входа на контроллере
 approval_rejected: Отклонено
 approval_reject: Отклонить
+approval_auto_once: Разрешить разово через %{seconds} с
+question_auto_choice: Выбрать рекомендацию через %{seconds} с
 approval_allow_once: Разрешить
 approval_allow_session: Разрешить для этого сеанса
 approval_live_count: '%{count} ожидает утверждения'

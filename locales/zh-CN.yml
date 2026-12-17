@@ -167,6 +167,8 @@ approval_rejected: 已拒绝
 approval_cancelled: 已取消
 approval_approve: 允许
 approval_reject: 拒绝
+approval_auto_once: "%{seconds} 秒后允许本次"
+question_auto_choice: "%{seconds} 秒后选推荐项"
 approval_allow_once: 允许
 approval_allow_session: 本会话允许
 approval_allow_prefix: '允许前缀“%{prefix}”'

@@ -197,6 +197,8 @@ turn_waiting_children: Aguardando %{count} subagentes
 turn_waiting_controller: Aguardando o login no controlador
 approval_rejected: Negado
 approval_reject: Negar
+approval_auto_once: Permitir uma vez em %{seconds} s
+question_auto_choice: Usar recomendação em %{seconds} s
 approval_allow_once: Permitir
 approval_allow_session: Permitir nesta sessão
 approval_live_count: '%{count} aguardando aprovação'

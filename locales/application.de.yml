@@ -95,6 +95,8 @@ approval_rejected: "Abgelehnt"
 approval_cancelled: "Abgebrochen"
 approval_approve: "Zulassen"
 approval_reject: "Ablehnen"
+approval_auto_once: "In %{seconds} s einmal erlauben"
+question_auto_choice: "In %{seconds} s Empfehlung wählen"
 approval_allow_once: "Erlauben"
 approval_allow_session: "Für diese Sitzung erlauben"
 approval_allow_prefix: 'Präfix „%{prefix}“ erlauben'

@@ -197,6 +197,8 @@ turn_waiting_children: 等待 %{count} 个子代理
 turn_waiting_controller: 等待控制端更新登录
 approval_rejected: 已拒绝
 approval_reject: 拒绝
+approval_auto_once: '%{seconds} 秒后允许本次'
+question_auto_choice: '%{seconds} 秒后选推荐项'
 approval_allow_once: 允许
 approval_allow_session: 本会话允许
 approval_live_count: 待审批 %{count} 项

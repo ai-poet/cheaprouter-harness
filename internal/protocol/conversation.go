@@ -1003,6 +1003,7 @@ func (value *ConversationApprovalState) UnmarshalText(data []byte) error {
 type ConversationApprovalSource string
 
 const (
+	ConversationApprovalSourceTimeout     ConversationApprovalSource = "timeout"
 	ConversationApprovalSourceStorage     ConversationApprovalSource = "storage"
 	ConversationApprovalSourceSandbox     ConversationApprovalSource = "sandbox"
 	ConversationApprovalSourceUser        ConversationApprovalSource = "user"
@@ -1020,7 +1021,7 @@ func (value *ConversationApprovalSource) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	switch ConversationApprovalSource(decoded) {
-	case ConversationApprovalSourceStorage, ConversationApprovalSourceSandbox, ConversationApprovalSourceUser, ConversationApprovalSourceProject, ConversationApprovalSourceFull, ConversationApprovalSourceSessionRule, ConversationApprovalSourcePrefixRule, ConversationApprovalSourceCodeRule:
+	case ConversationApprovalSourceTimeout, ConversationApprovalSourceStorage, ConversationApprovalSourceSandbox, ConversationApprovalSourceUser, ConversationApprovalSourceProject, ConversationApprovalSourceFull, ConversationApprovalSourceSessionRule, ConversationApprovalSourcePrefixRule, ConversationApprovalSourceCodeRule:
 		*value = ConversationApprovalSource(decoded)
 		return nil
 	default:
@@ -1042,6 +1043,8 @@ func (value *ConversationApprovalSource) UnmarshalText(data []byte) error {
 }
 
 type ConversationApproval struct {
+	// AutoAtMs is the host deadline for a one-shot automatic decision.
+	AutoAtMs    int64                       `json:"auto_at_ms,omitempty"`
 	ID          ApprovalID                  `json:"id"`
 	Session     SessionID                   `json:"session"`
 	Turn        TurnID                      `json:"turn"`

@@ -23,6 +23,9 @@ func (r *Runtime) LockDecision(command protocol.Command) func() {
 	r.decisions.Lock()
 	return r.decisions.Unlock
 }
+
+const interactionWait = 120 * time.Second
+
 func (r *Runtime) deadline(ctx context.Context, duration time.Duration) (<-chan struct{}, context.CancelFunc) {
 	timer, cancel := context.WithCancel(ctx)
 	expired := make(chan struct{})
@@ -50,6 +53,11 @@ func (r *Runtime) approval(x *execution, call canonical.ToolRequest, tool *Tool)
 		if tool.ConfigureApproval != nil {
 			value, err = tool.ConfigureApproval(x.ctx, db, call, value)
 			if err != nil {
+				return err
+			}
+		}
+		if value.State == protocol.ConversationApprovalStatePending {
+			if err = store.ScheduleTimedApproval(x.ctx, db, &value, r.clock.Now().Add(interactionWait).UnixMilli()); err != nil {
 				return err
 			}
 		}
@@ -94,7 +102,7 @@ func (r *Runtime) approval(x *execution, call canonical.ToolRequest, tool *Tool)
 	} else if cancelAdvice := r.startApprovalReview(x, value, call, tool); cancelAdvice != nil {
 		defer cancelAdvice()
 	}
-	expired, cancel := r.deadline(x.ctx, 300*time.Second)
+	expired, cancel := r.deadline(x.ctx, interactionWait)
 	defer cancel()
 	for value.State == protocol.ConversationApprovalStatePending {
 		select {
@@ -109,21 +117,25 @@ func (r *Runtime) approval(x *execution, call canonical.ToolRequest, tool *Tool)
 		case <-expired:
 			r.decisions.Lock()
 			publication := r.LockPublication()
+			var changed bool
 			err = r.db.Write(x.ctx, func(db *sql.Conn) error {
 				var changes []protocol.Event
 				var err error
-				value, changes, err = store.ExpireApproval(x.ctx, db, value.ID)
+				value, changes, err = store.ResolveTimedApproval(x.ctx, db, value.ID, r.clock.Now())
 				if err != nil {
 					return err
 				}
+				changed = len(changes) != 0
 				_, err = store.RecordEvents(x.ctx, db, r.node, changes)
 				return err
 			})
 			expired = nil
-			if err == nil {
-				x.observedMu.Lock()
-				x.observed.Expired++
-				x.observedMu.Unlock()
+			if err == nil && changed {
+				if value.State == protocol.ConversationApprovalStateCancelled {
+					x.observedMu.Lock()
+					x.observed.Expired++
+					x.observedMu.Unlock()
+				}
 				r.publish()
 				r.feed.Publish(value.Session, protocol.ConversationChange{Kind: "approval", Data: value})
 				if x.inv.Session.Delegation != nil && *x.inv.Session.Delegation != nil {
@@ -179,6 +191,9 @@ func (r *Runtime) question(x *execution, call canonical.ToolRequest) ToolResult 
 		var changes []protocol.Event
 		var err error
 		value, changes, err = store.BeginQuestion(x.ctx, db, x.inv.Run.Turn, toolIdentity(call))
+		if err == nil && spec.Input.Kind == "choice" {
+			err = store.ScheduleTimedChoice(x.ctx, db, &value, r.clock.Now().Add(interactionWait).UnixMilli())
+		}
 		if err != nil {
 			return err
 		}
@@ -198,7 +213,7 @@ func (r *Runtime) question(x *execution, call canonical.ToolRequest) ToolResult 
 	var expired <-chan struct{}
 	if spec.Input.Kind != "plan" {
 		var cancel context.CancelFunc
-		expired, cancel = r.deadline(x.ctx, 300*time.Second)
+		expired, cancel = r.deadline(x.ctx, interactionWait)
 		defer cancel()
 	}
 	for value.State.Kind == "pending" {
@@ -214,21 +229,25 @@ func (r *Runtime) question(x *execution, call canonical.ToolRequest) ToolResult 
 		case <-expired:
 			r.decisions.Lock()
 			publication := r.LockPublication()
+			var changed bool
 			err = r.db.Write(x.ctx, func(db *sql.Conn) error {
 				var changes []protocol.Event
 				var err error
-				value, changes, err = store.ExpireQuestion(x.ctx, db, value.ID)
+				value, changes, err = store.ResolveTimedChoice(x.ctx, db, value.ID, r.clock.Now().UnixMilli())
 				if err != nil {
 					return err
 				}
+				changed = len(changes) != 0
 				_, err = store.RecordEvents(x.ctx, db, r.node, changes)
 				return err
 			})
 			expired = nil
-			if err == nil {
-				x.observedMu.Lock()
-				x.observed.Expired++
-				x.observedMu.Unlock()
+			if err == nil && changed {
+				if value.State.Kind == "timed_out" {
+					x.observedMu.Lock()
+					x.observed.Expired++
+					x.observedMu.Unlock()
+				}
 				r.publish()
 				r.feed.Publish(value.Session, protocol.ConversationChange{Kind: "question", Data: value})
 				if x.inv.Session.Delegation != nil && *x.inv.Session.Delegation != nil {
@@ -253,6 +272,9 @@ func (r *Runtime) question(x *execution, call canonical.ToolRequest) ToolResult 
 			result["recommendations"] = []any{map[string]any{"index": 0, "option": choice.Options[0]}}
 		}
 	} else if value.State.Kind == "answered" {
+		if value.AutoAtMs > 0 {
+			result["source"] = "automatic_recommendation"
+		}
 		answer := value.State.Data.(*protocol.ConversationQuestionAnswer)
 		switch answer.Kind {
 		case "text":

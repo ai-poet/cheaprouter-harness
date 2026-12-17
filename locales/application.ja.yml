@@ -95,6 +95,8 @@ approval_rejected: "拒否済み"
 approval_cancelled: "キャンセル済み"
 approval_approve: "許可"
 approval_reject: "拒否"
+approval_auto_once: "'%{seconds}秒後に今回だけ許可'"
+question_auto_choice: "'%{seconds}秒後に推奨を選択'"
 approval_allow_once: "許可"
 approval_allow_session: "このセッションで許可"
 approval_allow_prefix: 'プレフィックス「%{prefix}」を許可'

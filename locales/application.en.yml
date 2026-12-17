@@ -94,6 +94,8 @@ approval_rejected: "Denied"
 approval_cancelled: "Cancelled"
 approval_approve: "Allow"
 approval_reject: "Deny"
+approval_auto_once: "Allow once in %{seconds}s"
+question_auto_choice: "Use recommendation in %{seconds}s"
 approval_allow_once: "Allow"
 approval_allow_session: "Allow for this session"
 approval_allow_prefix: 'Allow prefix "%{prefix}"'

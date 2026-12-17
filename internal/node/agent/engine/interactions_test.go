@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
@@ -81,11 +82,11 @@ func TestApprovalDeadline(t *testing.T) {
 		calls     script
 		ran       int32
 	}{
-		{"approval tool", func(tool *Tool) { tool.Approval = true }, response(call("write", "write", `{}`), finish()), 0},
+		{"approval tool", func(tool *Tool) { tool.Approval = true }, response(call("write", "write", `{}`), finish()), 1},
 		{"confirmed call of a read-only tool", func(tool *Tool) {
 			tool.ReadOnly, tool.Concurrent = true, true
 			tool.Confirm = func(call canonical.ToolRequest) bool { return string(call.Arguments) == `{"save":true}` }
-		}, response(call("plain", "write", `{}`), call("write", "write", `{"save":true}`), finish()), 1},
+		}, response(call("plain", "write", `{}`), call("write", "write", `{"save":true}`), finish()), 2},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var executions atomic.Int32
@@ -94,7 +95,7 @@ func TestApprovalDeadline(t *testing.T) {
 				return ToolResult{Value: map[string]bool{"ok": true}}
 			})
 			test.configure(&tool)
-			m := &scriptedModel{scripts: []script{test.calls, response(text("Denied"), finish())}}
+			m := &scriptedModel{scripts: []script{test.calls, response(text("Done"), finish())}}
 			f := newFixture(t, m, tool)
 			f.start()
 			turn := f.submit("Task")
@@ -102,7 +103,7 @@ func TestApprovalDeadline(t *testing.T) {
 			timer := f.r.clock.(*manualClock)
 			select {
 			case wait := <-timer.waits:
-				if wait.duration != 300*time.Second {
+				if wait.duration != 120*time.Second {
 					t.Fatalf("deadline=%s", wait.duration)
 				}
 				close(wait.advance)
@@ -122,8 +123,8 @@ func TestApprovalDeadline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if after.State != protocol.ConversationApprovalStateCancelled {
-				t.Fatalf("deadline state=%s", after.State)
+			if after.State != protocol.ConversationApprovalStateApproved || after.Source != protocol.ConversationApprovalSourceTimeout || after.Choice == nil || after.Choice.Kind != "once" {
+				t.Fatalf("deadline state=%s source=%s choice=%+v", after.State, after.Source, after.Choice)
 			}
 		})
 	}
@@ -202,6 +203,211 @@ func TestQuestionSurvivesRestart(t *testing.T) {
 	if m.count() != 1 {
 		t.Fatal("question request replayed")
 	}
+}
+
+func TestQuestionTimedChoiceAndManualOverride(t *testing.T) {
+	toolResultPayload := func(t *testing.T, m *scriptedModel, callID string) map[string]any {
+		t.Helper()
+		if m.count() < 2 {
+			t.Fatalf("model calls = %d, want at least 2", m.count())
+		}
+		for _, msg := range m.calls[1].Prompt {
+			for _, part := range msg.Content {
+				if res, ok := part.(fantasy.ToolResultPart); ok && res.ToolCallID == callID {
+					textOut, ok := res.Output.(fantasy.ToolResultOutputContentText)
+					if !ok {
+						t.Fatalf("tool result output = %T, want text", res.Output)
+					}
+					var decoded map[string]any
+					if err := json.Unmarshal([]byte(textOut.Text), &decoded); err != nil {
+						t.Fatalf("unmarshal tool result %q: %v", textOut.Text, err)
+					}
+					return decoded
+				}
+			}
+		}
+		t.Fatalf("missing tool result for %q", callID)
+		return nil
+	}
+
+	const choiceArgs = `{"prompt":"Choose","input":{"kind":"choice","options":["First (Recommended)","Second"],"multiple":false}}`
+
+	t.Run("choice timeout selects first option automatically", func(t *testing.T) {
+		m := &scriptedModel{scripts: []script{
+			response(call("ask", "ask_user", choiceArgs), finish()),
+			response(text("Done"), finish()),
+		}}
+		f := newFixture(t, m)
+		f.start()
+		turn := f.submit("Task")
+		question := f.waitingQuestion()
+		if question.AutoAtMs <= 0 {
+			t.Fatalf("pending choice AutoAtMs=%d, want > 0", question.AutoAtMs)
+		}
+		timer := f.r.clock.(*manualClock)
+		select {
+		case wait := <-timer.waits:
+			if wait.duration != 120*time.Second {
+				t.Fatalf("deadline=%s, want 120s", wait.duration)
+			}
+			close(wait.advance)
+		case <-f.ctx.Done():
+			t.Fatal("no question deadline")
+		}
+		f.waitRun(turn, protocol.ConversationStatusCompleted)
+
+		var after protocol.ConversationQuestion
+		if err := f.db.Node.Read(f.ctx, func(db *sql.Conn) error {
+			var err error
+			after, err = store.ReadQuestion(f.ctx, db, question.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if after.State.Kind != "answered" || after.AutoAtMs != question.AutoAtMs {
+			t.Fatalf("timed choice question = %+v", after)
+		}
+		ans, ok := after.State.Data.(*protocol.ConversationQuestionAnswer)
+		if !ok || ans.Kind != "choices" {
+			t.Fatalf("timed choice answer = %+v", after.State.Data)
+		}
+		sel := ans.Data.(*protocol.ConversationQuestionAnswerChoicesPayload)
+		if len(sel.Selected) != 1 || sel.Selected[0] != 0 {
+			t.Fatalf("selected = %v, want [0]", sel.Selected)
+		}
+
+		payload := toolResultPayload(t, m, "ask")
+		if payload["status"] != "answered" || payload["source"] != "automatic_recommendation" {
+			t.Fatalf("model tool result = %#v", payload)
+		}
+		answers, _ := payload["answers"].([]any)
+		if len(answers) != 1 || answers[0] != "First (Recommended)" {
+			t.Fatalf("model answers = %#v, want [First (Recommended)]", payload["answers"])
+		}
+	})
+
+	t.Run("manual choice answer wins and clears AutoAtMs", func(t *testing.T) {
+		m := &scriptedModel{scripts: []script{
+			response(call("ask", "ask_user", choiceArgs), finish()),
+			response(text("Done"), finish()),
+		}}
+		f := newFixture(t, m)
+		f.start()
+		turn := f.submit("Task")
+		question := f.waitingQuestion()
+		if question.AutoAtMs <= 0 {
+			t.Fatalf("pending choice AutoAtMs=%d, want > 0", question.AutoAtMs)
+		}
+		command := protocol.Command{
+			Kind: "resolve_question",
+			Data: &protocol.CommandResolveQuestionPayload{
+				Session:  f.session.ID,
+				Question: question.ID,
+				Response: protocol.ConversationQuestionResponse{
+					Kind: "answer",
+					Data: &protocol.ConversationQuestionAnswer{
+						Kind: "choices",
+						Data: &protocol.ConversationQuestionAnswerChoicesPayload{Selected: []uint64{1}},
+					},
+				},
+			},
+		}
+		unlock := f.r.LockDecision(command)
+		timer := f.r.clock.(*manualClock)
+		select {
+		case wait := <-timer.waits:
+			if wait.duration != 120*time.Second {
+				unlock()
+				t.Fatalf("deadline=%s, want 120s", wait.duration)
+			}
+			close(wait.advance)
+		case <-f.ctx.Done():
+			unlock()
+			t.Fatal("no question deadline")
+		}
+		request := protocol.NewRequest(f.node, command)
+		err := f.db.Node.Write(f.ctx, func(db *sql.Conn) error {
+			_, _, err := store.ExecuteAgentCommand(f.ctx, db, f.node, f.r.profile, f.node, request, f.r.clock.Now())
+			return err
+		})
+		unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.r.Committed()
+		f.waitRun(turn, protocol.ConversationStatusCompleted)
+
+		var after protocol.ConversationQuestion
+		if err := f.db.Node.Read(f.ctx, func(db *sql.Conn) error {
+			var err error
+			after, err = store.ReadQuestion(f.ctx, db, question.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if after.State.Kind != "answered" || after.AutoAtMs != 0 {
+			t.Fatalf("manual choice question = %+v, want answered with AutoAtMs=0", after)
+		}
+		ans := after.State.Data.(*protocol.ConversationQuestionAnswer)
+		sel := ans.Data.(*protocol.ConversationQuestionAnswerChoicesPayload)
+		if len(sel.Selected) != 1 || sel.Selected[0] != 1 {
+			t.Fatalf("selected = %v, want [1]", sel.Selected)
+		}
+
+		payload := toolResultPayload(t, m, "ask")
+		if payload["status"] != "answered" {
+			t.Fatalf("model tool result = %#v", payload)
+		}
+		if _, hasSource := payload["source"]; hasSource {
+			t.Fatalf("manual answer unexpectedly carried source: %#v", payload)
+		}
+		answers, _ := payload["answers"].([]any)
+		if len(answers) != 1 || answers[0] != "Second" {
+			t.Fatalf("model answers = %#v, want [Second]", payload["answers"])
+		}
+	})
+
+	t.Run("text question timeout stays timed_out", func(t *testing.T) {
+		m := &scriptedModel{scripts: []script{
+			response(call("ask", "ask_user", `{"prompt":"Explain","input":{"kind":"text"}}`), finish()),
+			response(text("Done"), finish()),
+		}}
+		f := newFixture(t, m)
+		f.start()
+		turn := f.submit("Task")
+		question := f.waitingQuestion()
+		if question.AutoAtMs != 0 {
+			t.Fatalf("pending text AutoAtMs=%d, want 0", question.AutoAtMs)
+		}
+		timer := f.r.clock.(*manualClock)
+		select {
+		case wait := <-timer.waits:
+			if wait.duration != 120*time.Second {
+				t.Fatalf("deadline=%s, want 120s", wait.duration)
+			}
+			close(wait.advance)
+		case <-f.ctx.Done():
+			t.Fatal("no question deadline")
+		}
+		f.waitRun(turn, protocol.ConversationStatusCompleted)
+
+		var after protocol.ConversationQuestion
+		if err := f.db.Node.Read(f.ctx, func(db *sql.Conn) error {
+			var err error
+			after, err = store.ReadQuestion(f.ctx, db, question.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if after.State.Kind != "timed_out" || after.AutoAtMs != 0 {
+			t.Fatalf("timed out text question = %+v", after)
+		}
+
+		payload := toolResultPayload(t, m, "ask")
+		if payload["status"] != "timed_out" || payload["source"] != "automatic_timeout" {
+			t.Fatalf("model tool result = %#v", payload)
+		}
+	})
 }
 
 func TestSequentialApprovalToolsObservePriorBatchResults(t *testing.T) {

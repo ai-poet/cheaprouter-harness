@@ -205,6 +205,8 @@ turn_waiting_children
 turn_waiting_controller
 approval_rejected
 approval_reject
+approval_auto_once
+question_auto_choice
 approval_allow_once
 approval_allow_session
 approval_live_count
