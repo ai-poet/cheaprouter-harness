@@ -265,7 +265,8 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		hideCompacting()
 		return err
 	}
-	summaryBinding := model.Summary(binding)
+	sessionBinding := model.Summary(binding)
+	summaryBinding := sessionBinding
 	if route.Session {
 		// A transcript summary runs in an agent session of its own, so it
 		// neither replaces nor resumes the session that holds the history.
@@ -350,8 +351,8 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		return nil
 	}
 	if plan.native {
-		compacted, ok, err := r.nativeCompaction(requestCtx, x, binding, route, state, selection, func(a model.Attempt) error {
-			return observeAttempt(binding, a)
+		compacted, ok, err := r.nativeCompaction(requestCtx, x, sessionBinding, route, state, selection, func(a model.Attempt) error {
+			return observeAttempt(sessionBinding, a)
 		})
 		if observationErr != nil {
 			hideCompacting()
@@ -359,15 +360,15 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		}
 		if ok {
 			finishRequest(model.RequestRecovered)
-			return r.saveCompaction(x, binding, route, state, plan, summaryID, compacted.Summary, nil, &compacted.Native, attempts[len(attempts)-1].Usage, attempts)
+			return r.saveCompaction(x, sessionBinding, route, state, plan, summaryID, compacted.Summary, nil, &compacted.Native, attempts[len(attempts)-1].Usage, attempts)
 		}
 		if err != nil {
-			failureBinding = binding
+			failureBinding = sessionBinding
 			return failRequest(err)
 		}
 		var records []canonical.Record
 		for _, a := range attempts {
-			records = append(records, r.observationRecord(x, binding, canonical.PurposeCompaction, a))
+			records = append(records, r.observationRecord(x, sessionBinding, canonical.PurposeCompaction, a))
 		}
 		if e := r.save(context.WithoutCancel(x.ctx), x.inv.Session.ID, records...); e != nil {
 			hideCompacting()
@@ -507,7 +508,7 @@ func (r *Runtime) summarize(x *execution, binding model.Binding, route model.Rou
 		return failed(protocol.ConversationCompactionStageSummary, reason, compactionSummaryError(reason, message))
 	}
 	finishRequest(model.RequestRecovered)
-	return r.saveCompaction(x, binding, route, state, plan, summaryID, summary.Render(), compactedFiles(summary), plan.carry, usage, attempts)
+	return r.saveCompaction(x, summaryBinding, route, state, plan, summaryID, summary.Render(), compactedFiles(summary), plan.carry, usage, attempts)
 }
 
 func compactionSizeBucket(size int) string {
@@ -539,6 +540,10 @@ func compactionSummaryPreview(raw string, maxRunes int) string {
 
 func (r *Runtime) saveCompaction(x *execution, binding model.Binding, route model.Route, state store.AgentState, plan compactionPlan, summaryID, rendered string, files []canonical.CompactedFile, native *canonical.NativeCompaction, usage canonical.Usage, attempts []model.Attempt) error {
 	selection, manual := plan.selection, plan.manual
+	sessionBinding := binding
+	if route.Session && sessionBinding.Session == (protocol.SessionID{}) {
+		sessionBinding.Session = x.inv.Session.ID
+	}
 	boundary := selection.Boundary
 	message := canonical.NewMessage(canonical.User)
 	if rendered != "" {
@@ -571,7 +576,7 @@ func (r *Runtime) saveCompaction(x *execution, binding model.Binding, route mode
 	if len(selection.Tail) > 0 || plan.carry != nil {
 		// The original tail remains after Boundary. Projection puts the new
 		// summary before it, so no copied messages or synthetic reply is needed.
-		return r.compactSession(x, binding, route, r.save(x.ctx, x.inv.Session.ID, records...))
+		return r.compactSession(x, sessionBinding, route, r.save(x.ctx, x.inv.Session.ID, records...))
 	}
 	// The continuation is a runtime notice, not an assistant statement or user
 	// input. Automatic compaction interrupts work in progress, so it always
@@ -645,7 +650,7 @@ func (r *Runtime) saveCompaction(x *execution, binding model.Binding, route mode
 		carry.Metadata.Runtime = &runtime
 		records = append(records, carry)
 	}
-	return r.compactSession(x, binding, route, r.save(x.ctx, x.inv.Session.ID, records...))
+	return r.compactSession(x, sessionBinding, route, r.save(x.ctx, x.inv.Session.ID, records...))
 }
 
 func compactedFiles(summary handoff.Summary) []canonical.CompactedFile {
