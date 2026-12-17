@@ -211,6 +211,9 @@ func ExecuteProviderCommand(ctx context.Context, db *sql.Conn, node protocol.Nod
 			if err != nil {
 				return protocol.Output{}, nil, err
 			}
+			if input.DisconnectCredential != nil {
+				return disconnectProvider(ctx, db, node, input)
+			}
 			provider, expected = input.Provider, input.ExpectedRevision
 		}
 		if err := checkProviderWrite(ctx, db, provider.ID); err != nil {

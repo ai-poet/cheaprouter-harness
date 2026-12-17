@@ -138,7 +138,7 @@ func TestAccountCatalogAndAuthorization(t *testing.T) {
 	})
 	t.Run("native catalogs retain reported metadata", func(t *testing.T) {
 		value := object([]byte(`{"models":[
-			{"slug":"z-first","visibility":"list","display_name":"First","context_window":4096,"max_output_tokens":128,"input_modalities":["text","image"],"supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}],"default_reasoning_level":"high","service_tiers":[{"id":"ultrafast"},{"id":"priority"}]},
+			{"slug":"z-first","visibility":"list","display_name":"First","context_window":4096,"max_output_tokens":128,"input_modalities":["text","image"],"output_modalities":["text"],"supported_reasoning_levels":[{"effort":"low"},{"effort":"high"}],"default_reasoning_level":"high","service_tiers":[{"id":"ultrafast"},{"id":"priority"}]},
 			{"slug":"hidden","visibility":"hide","context_window":false},
 			{"slug":"a-second","visibility":"list","display_name":"Second","supported_reasoning_levels":[{"effort":"future"}],"default_reasoning_level":"future"},
 			{"slug":"a-second","visibility":"list","display_name":"Second","supported_reasoning_levels":[{"effort":"future"}],"default_reasoning_level":"future"}
@@ -148,6 +148,8 @@ func TestAccountCatalogAndAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(models) != 2 || models[0].ID != "z-first" || models[1].ID != "a-second" || *models[0].Context != 4096 || *models[0].Output != 128 ||
+			!reflect.DeepEqual(models[0].Capabilities.Inputs, []string{"text", "image"}) || !reflect.DeepEqual(models[0].Capabilities.Outputs, []string{"text"}) ||
+			models[0].Capabilities.Vision == nil || !*models[0].Capabilities.Vision ||
 			!reflect.DeepEqual(*models[0].Capabilities.Efforts, []protocol.Effort{{Kind: "low"}, {Kind: "high"}}) ||
 			models[1].Context != nil || models[1].Capabilities.DefaultEffort != nil || len(*models[1].Capabilities.Efforts) != 0 {
 			t.Fatalf("native model metadata changed: %#v", models)

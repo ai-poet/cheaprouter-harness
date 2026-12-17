@@ -8,33 +8,63 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
-// CompleteChannelModel adds the media capabilities of the specific channel.
+// CompleteChannelModel enriches a model with a reference from its channel lookup.
 func CompleteChannelModel(provider protocol.ConversationProvider, model protocol.ConversationModel, reference *protocol.ConversationCatalogModel) protocol.ConversationModel {
-	completed := CompleteModel(model, reference, provider.Api)
+	var matchedChannel bool
+	if reference != nil && reference.ID == model.ID {
+		namespace := ChannelCatalogNamespace(provider.Endpoint, provider.Authentication)
+		matchedChannel = namespace != "" // Unlisted channels may have an ID-only reference.
+	}
+	completed := completeModel(model, reference, provider.Api, matchedChannel)
 	if IsCheapRouterProvider(provider.ID) && !model.CustomCapabilities {
 		// CheapRouterProvider sets its Rust-aligned reasoning ladder per model;
 		// keep that decision intact while still enriching vision/tools/generates.
 		completed.Reasoning = model.Reasoning
 		completed.Efforts = model.Efforts
 		completed.DefaultEffort = model.DefaultEffort
+		if (model.Capabilities == nil || model.Capabilities.Tools == nil) && (reference == nil || reference.ID != model.ID || reference.Tools == nil) {
+			completed.Tools = model.Tools
+		}
 	}
 	// OpenAI's Responses channel also offers a hosted image generation tool.
 	official := provider.Authentication == protocol.AuthenticationChatGptOAuth ||
 		provider.Authentication == protocol.AuthenticationApiKey && strings.TrimRight(provider.Endpoint, "/") == "https://api.openai.com/v1"
-	if !completed.CustomCapabilities && official && provider.Api == protocol.ConversationModelApiResponses && completed.Tools && completed.Vision && len(completed.Generates) == 0 {
+	if !completed.CustomCapabilities && (completed.Capabilities == nil || completed.Capabilities.Outputs == nil) && official && provider.Api == protocol.ConversationModelApiResponses && completed.Tools && completed.Vision && len(completed.Generates) == 0 {
 		completed.Generates = []protocol.MediaGeneration{protocol.MediaGenerationImageTool}
 	}
 	return completed
 }
 
-// CompleteModel resolves automatic metadata without replacing configured limits,
-// explicit effort choices, user-chosen capability tags or a compaction override.
+// CompleteModel resolves metadata from a matched offering without replacing
+// configured limits, explicit effort choices, user-chosen tags or compaction.
 func CompleteModel(model protocol.ConversationModel, reference *protocol.ConversationCatalogModel, api protocol.ConversationModelApi) protocol.ConversationModel {
+	return completeModel(model, reference, api, true)
+}
+
+func completeModel(model protocol.ConversationModel, reference *protocol.ConversationCatalogModel, api protocol.ConversationModelApi, matchedChannel bool) protocol.ConversationModel {
+	if reference != nil && reference.ID != model.ID {
+		reference = nil
+	}
 	completed := model
+	completed.Outputs = nil
+	if matchedChannel && reference != nil {
+		completed.Outputs = CatalogOutputs(reference.Outputs)
+	}
 	native := model.Capabilities
+	outputs := completed.Outputs
+	if reference != nil {
+		outputs = reference.Outputs
+	}
+	if native != nil && native.Outputs != nil {
+		completed.Outputs = CatalogOutputs(native.Outputs)
+		outputs = completed.Outputs
+	}
 	var reasoning *bool
 	if native != nil {
 		reasoning = native.Reasoning
+		if reasoning == nil && native.Efforts != nil {
+			reasoning = new(len(*native.Efforts) > 0)
+		}
 	}
 	if reasoning == nil && reference != nil {
 		reasoning = reference.Reasoning
@@ -43,34 +73,28 @@ func CompleteModel(model protocol.ConversationModel, reference *protocol.Convers
 	if reasoning != nil {
 		completed.Reasoning = *reasoning
 	} else {
-		if native != nil && native.Efforts != nil {
-			for _, effort := range *native.Efforts {
-				completed.Reasoning = completed.Reasoning || effort.Kind != "default"
-			}
-		}
 		for _, effort := range model.Efforts {
 			completed.Reasoning = completed.Reasoning || effort.Kind != "default"
 		}
 	}
-	completed.Vision = true
-	if native != nil && native.Vision != nil {
-		completed.Vision = *native.Vision
-	} else if reference != nil && len(reference.Inputs) > 0 {
-		completed.Vision = false
-		for _, input := range reference.Inputs {
-			completed.Vision = completed.Vision || input == "image"
+	var inputs []string
+	if !model.CustomCapabilities {
+		completed.Vision = reference != nil && slices.Contains(reference.Inputs, "image")
+		if matchedChannel && reference != nil {
+			inputs = reference.Inputs
 		}
 	}
-	completed.Tools = true
+	completed = CompleteModelInputs(completed, inputs)
+	completed.Tools = false
 	if native != nil && native.Tools != nil {
 		completed.Tools = *native.Tools
 	} else if reference != nil && reference.Tools != nil {
 		completed.Tools = *reference.Tools
 	}
 	completed.Generates = []protocol.MediaGeneration{}
-	if reference != nil {
-		text := slices.Contains(reference.Outputs, "text")
-		for _, output := range reference.Outputs {
+	if len(outputs) > 0 {
+		text := slices.Contains(outputs, "text")
+		for _, output := range outputs {
 			switch output {
 			case "image":
 				completed.Generates = append(completed.Generates, protocol.MediaGenerationImage)
@@ -85,10 +109,18 @@ func CompleteModel(model protocol.ConversationModel, reference *protocol.Convers
 			}
 		}
 	}
+	if native != nil && native.ImageTool && !slices.Contains(completed.Generates, protocol.MediaGenerationImage) {
+		completed.Generates = append(completed.Generates, protocol.MediaGenerationImageTool)
+	}
 	if model.CustomCapabilities {
 		// The user's tags are authoritative across catalog refresh and discovery.
-		completed.Vision, completed.Tools, completed.Reasoning = model.Vision, model.Tools, model.Reasoning
+		completed.Tools, completed.Reasoning = model.Tools, model.Reasoning
 		completed.Generates = slices.Compact(slices.Sorted(slices.Values(model.Generates)))
+	}
+	if !model.CustomEfforts && !completed.Reasoning && reasoning != nil {
+		completed.Efforts = []protocol.Effort{}
+		completed.DefaultEffort = protocol.Effort{Kind: "default"}
+		return completed
 	}
 	refresh := !model.CustomEfforts
 	for _, effort := range model.Efforts {
@@ -117,6 +149,39 @@ func CompleteModel(model protocol.ConversationModel, reference *protocol.Convers
 		}
 	}
 	return completed
+}
+
+// CatalogOutputs keeps known native modalities without giving them a media route.
+func CatalogOutputs(outputs []string) (known []string) {
+	for _, output := range outputs {
+		if protocol.ValidModelOutput(output) && !slices.Contains(known, output) {
+			known = append(known, output)
+		}
+	}
+	return known
+}
+
+// CompleteModelInputs updates just the input tags. Native vision overrides the
+// catalog's image entry, but says nothing about the other modalities.
+func CompleteModelInputs(model protocol.ConversationModel, catalogInputs []string) protocol.ConversationModel {
+	if !model.CustomCapabilities {
+		if native := model.Capabilities; native != nil && native.Inputs != nil {
+			catalogInputs = native.Inputs
+		}
+		model.Inputs = slices.Clone(catalogInputs)
+		if native := model.Capabilities; native != nil && native.Vision != nil {
+			model.Vision = *native.Vision
+			if model.Inputs != nil && model.Vision != model.AcceptsInput("image") {
+				if model.Vision {
+					model.Inputs = append(model.Inputs, "image")
+				} else {
+					model.Inputs = slices.DeleteFunc(model.Inputs, func(input string) bool { return input == "image" })
+				}
+			}
+		}
+	}
+	model.Vision = model.AcceptsInput("image")
+	return model
 }
 func CatalogEfforts(model protocol.ConversationCatalogModel, api protocol.ConversationModelApi, output uint32) []protocol.Effort {
 	choices := []protocol.Effort{}

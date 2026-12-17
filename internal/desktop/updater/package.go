@@ -25,6 +25,7 @@ import (
 )
 
 const maxExtracted = 8 * 1024 * 1024 * 1024
+const windowsHelper = "sailry-update.exe"
 
 // signatureMagic opens a zipsign-signed archive: the ed25519ph signatures
 // precede the ZIP data they sign.
@@ -72,6 +73,33 @@ func verifyArchive(archive string, release Release, keys []ed25519.PublicKey) er
 		if size < entry.UncompressedSize64 || size > maxExtracted {
 			return failure("updates_package_invalid", "the uncompressed update exceeds its size limit")
 		}
+	}
+	return nil
+}
+
+// verifyWindowsHelper checks the exact executable about to run against the
+// signed ZIP. Both files remain locked through the Windows handoff.
+func verifyWindowsHelper(archive, bundle, helper string) error {
+	reader, err := zip.OpenReader(archive)
+	if err != nil {
+		return ioFailure(err)
+	}
+	defer reader.Close()
+	member, err := reader.Open(bundle + "/" + windowsHelper)
+	if err != nil {
+		return failure("updates_package_invalid", "the signed archive has no Windows update helper")
+	}
+	defer member.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, member); err != nil {
+		return ioFailure(err)
+	}
+	actual, _, err := measure(helper)
+	if err != nil {
+		return ioFailure(err)
+	}
+	if actual != hex.EncodeToString(digest.Sum(nil)) {
+		return failure("updates_digest_invalid", "the Windows update helper differs from the signed package")
 	}
 	return nil
 }

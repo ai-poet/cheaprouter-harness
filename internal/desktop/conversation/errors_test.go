@@ -3,9 +3,9 @@ package conversation
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/theme"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestReplyFailureStaysAboveActionsOutsideWork(t *testing.T) {
@@ -85,5 +85,17 @@ func TestReplyFailureStaysAboveActionsOutsideWork(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRecoveryHintKeepsOriginalDiagnosticForCopy(t *testing.T) {
+	d := Diagnostic{Title: "Interrupted", Fields: [][2]string{{"code", "outcome_unknown"}}, Detail: "Raw host detail", RecoveryHint: "Check changes first"}
+	tt := ui.NewTester(func(c *ui.Context) { theme.Apply(c, "", theme.Dark); diagnostic(c, &d) }, 500, 200)
+	tt.Frame()
+	_, hint := tt.Find(d.RecoveryHint)
+	_, detail := tt.Find(d.Detail)
+	_, code := tt.Find("outcome_unknown")
+	if !hint || detail || code || DiagnosticText(&d) != "Interrupted\ncode: outcome_unknown\n\nRaw host detail" {
+		t.Fatal("recovery diagnostic did not separate guidance from copy")
 	}
 }

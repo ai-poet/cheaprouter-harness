@@ -10,7 +10,6 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/conversation"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
-	"github.com/ai-poet/cheaprouter-harness/internal/desktop/transfers"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"github.com/egoist/mygo/ui"
 )
@@ -56,28 +55,26 @@ type attachmentImageState struct {
 	missing map[string]bool // pictures that cannot show: gone or past the limits
 }
 type attachmentState struct {
-	ctx                context.Context
-	cancel             context.CancelFunc
-	native             NativeFileActions
-	items              map[*composer.Attachment]*attachmentRecord
-	files              map[string]attachmentDescriptor
-	publications       map[string]*attachmentPublication
-	previews           map[string]attachmentDescriptor
-	previewGeneration  map[string]uint64
-	previewHTML        map[string]string
-	previewDocuments   map[string]*documentImages
-	documents          map[string]*attachmentDocumentImage
-	slots              chan struct{}
-	download           *transfers.Download
-	downloadCancel     context.CancelFunc
-	downloadGeneration uint64
-	imageSessions      map[string]*attachmentImageState
-	imageConnected     bool
-	imageFrame         uint64
-	imageSlots         chan struct{}
-	mu                 sync.Mutex
-	closed             bool
-	temporary          map[string]func()
+	ctx               context.Context
+	cancel            context.CancelFunc
+	native            NativeFileActions
+	items             map[*composer.Attachment]*attachmentRecord
+	files             map[string]attachmentDescriptor
+	publications      map[string]*attachmentPublication
+	previews          map[string]attachmentDescriptor
+	previewGeneration map[string]uint64
+	previewHTML       map[string]string
+	previewDocuments  map[string]*documentImages
+	documents         map[string]*attachmentDocumentImage
+	slots             chan struct{}
+	saving            bool
+	imageSessions     map[string]*attachmentImageState
+	imageConnected    bool
+	imageFrame        uint64
+	imageSlots        chan struct{}
+	mu                sync.Mutex
+	closed            bool
+	temporary         map[string]func()
 }
 
 func (r *Runtime) initAttachments() {
@@ -177,16 +174,6 @@ func (r *Runtime) attachmentsCommitted(attachments []*composer.Attachment) {
 			delete(r.attachments.items, attachment)
 		}
 	}
-}
-func (r *Runtime) attachmentDownloadDialog(c *ui.Context) {
-	if r.attachments == nil || r.attachments.download == nil {
-		return
-	}
-	transfers.DownloadDialog(c, r.attachments.download, func() {
-		if r.attachments.downloadCancel != nil {
-			r.attachments.downloadCancel()
-		}
-	})
 }
 func (r *Runtime) attachmentOutcome(c *ui.Context, err error) {
 	key := "files_upload_failed"

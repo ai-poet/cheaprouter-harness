@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -94,7 +95,7 @@ func readReceipt(directory, installed, running string) (string, error) {
 		return "", failure("updates_restart_failed", "the recorded update does not match the running application")
 	}
 	if value.Backup != nil {
-		cleanup(*value.Backup, installed)
+		cleanup(*value.Backup, installed, path, running)
 	}
 	return "updates_completed", nil
 }
@@ -107,27 +108,31 @@ func deref(value *string, fallback string) string {
 }
 
 // cleanup deletes the retained original only when it is provably the backup
-// this updater made beside the installed bundle.
-func cleanup(backup, installed string) {
+// this updater made for the installed bundle.
+func cleanup(backup, installed, receiptPath, running string) {
 	directory := func(path string) bool {
 		info, err := os.Lstat(path)
 		return err == nil && info.IsDir()
 	}
-	hasBundle := false
+	matchedBundle := ""
 	for _, bundle := range []string{core.MacOSBundleName, core.WindowsInstallDirName, filepath.Base(installed)} {
 		if packageComponent(bundle) && directory(filepath.Join(backup, bundle)) {
-			hasBundle = true
+			matchedBundle = bundle
 			break
 		}
 	}
 	if installed == "" || !filepath.IsAbs(backup) || !strings.HasPrefix(filepath.Base(backup), ".sailry-update-backup-") ||
-		!directory(backup) || !hasBundle {
+		!directory(backup) || matchedBundle == "" {
 		log.Printf("desktop update: backup kept unverified")
 		return
 	}
 	resolved, err := filepath.EvalSymlinks(backup)
 	current, currentErr := filepath.EvalSymlinks(installed)
-	if err != nil || currentErr != nil || filepath.Dir(resolved) != filepath.Dir(current) || resolved == current {
+	valid := filepath.Dir(resolved) == filepath.Dir(current)
+	if runtime.GOOS == "windows" && !strings.HasSuffix(matchedBundle, ".app") {
+		valid = resolved == backup && current == installed && confirmedWindowsBackup(backup, installed, matchedBundle, receiptPath, running)
+	}
+	if err != nil || currentErr != nil || !valid || resolved == current {
 		log.Printf("desktop update: backup kept unverified")
 		return
 	}

@@ -14,25 +14,7 @@ import (
 )
 
 func metadataCatalogProvider(endpoint string, authentication protocol.Authentication) string {
-	switch authentication {
-	case protocol.AuthenticationChatGpt, protocol.AuthenticationChatGptOAuth:
-		return "openai"
-	case protocol.AuthenticationClaudeOAuth:
-		return "anthropic"
-	case protocol.AuthenticationCopilot:
-		return "github-copilot"
-	}
-	switch strings.TrimRight(endpoint, "/") {
-	case "https://api.openai.com/v1":
-		return "openai"
-	case "https://api.anthropic.com":
-		return "anthropic"
-	case "https://generativelanguage.googleapis.com/v1beta":
-		return "google"
-	case "https://api.deepseek.com", "https://api.deepseek.com/v1":
-		return "deepseek"
-	}
-	return providers.BundledCatalogProvider(endpoint)
+	return providers.ChannelCatalogNamespace(endpoint, authentication)
 }
 
 func fillProviderMetadata(ctx context.Context, db *sql.Conn, provider *protocol.ConversationProvider) error {
@@ -46,26 +28,28 @@ func fillProviderMetadata(ctx context.Context, db *sql.Conn, provider *protocol.
 		if err != nil {
 			return err
 		}
+		exactChannel := namespace != "" && len(page.Models) > 0 && page.Models[0].Inputs != nil
 		if len(page.Models) > 0 {
 			reference = &page.Models[0]
 		}
-		if needsCatalogVision(entry) {
+		if needsCatalogVision(entry) && !exactChannel {
 			vision, err := catalogVision(ctx, db, page.Revision == 0, namespace, entry.ID)
 			if err != nil {
 				return err
 			}
 			if reference == nil {
-				reference = &protocol.ConversationCatalogModel{}
+				reference = &protocol.ConversationCatalogModel{ID: entry.ID}
 			}
-			reference.Inputs = nil
-			if vision != nil {
-				reference.Inputs = []string{"text"}
-				if *vision {
-					reference.Inputs = append(reference.Inputs, "image")
-				}
+			reference.Inputs = []string{"text"}
+			if vision == nil || *vision {
+				reference.Inputs = append(reference.Inputs, "image")
 			}
 		}
-		provider.Models[i] = providers.CompleteChannelModel(*provider, entry, reference)
+		completed := providers.CompleteChannelModel(*provider, entry, reference)
+		if !exactChannel && !entry.CustomCapabilities && (entry.Capabilities == nil || entry.Capabilities.Inputs == nil) {
+			completed.Inputs = nil
+		}
+		provider.Models[i] = completed
 	}
 	return nil
 }
@@ -181,7 +165,7 @@ func catalogChannelAliasVision(ctx context.Context, db *sql.Conn, bundled bool, 
 }
 
 func needsCatalogVision(entry protocol.ConversationModel) bool {
-	return !entry.CustomCapabilities && (entry.Capabilities == nil || entry.Capabilities.Vision == nil)
+	return !entry.CustomCapabilities && (entry.Capabilities == nil || (entry.Capabilities.Vision == nil && entry.Capabilities.Inputs == nil))
 }
 
 // fillProviderVision resolves legacy automatic flags on the caller's copy,
@@ -189,21 +173,60 @@ func needsCatalogVision(entry protocol.ConversationModel) bool {
 func fillProviderVision(ctx context.Context, db *sql.Conn, provider *protocol.ConversationProvider, modelID string) error {
 	var namespace string
 	var bundled, loaded bool
+	loadCatalog := func() error {
+		if loaded {
+			return nil
+		}
+		status, err := ReadProviderCatalogStatus(ctx, db)
+		if err != nil {
+			return err
+		}
+		namespace, bundled, loaded = metadataCatalogProvider(provider.Endpoint, provider.Authentication), status.Bundled, true
+		return nil
+	}
 	for i := range provider.Models {
 		entry := &provider.Models[i]
-		if (modelID != "" && entry.ID != modelID) || entry.CustomCapabilities {
+		if modelID != "" && entry.ID != modelID {
+			continue
+		}
+		fillOutputs := modelID == "" && len(entry.Outputs) == 0 && (entry.Capabilities == nil || entry.Capabilities.Outputs == nil)
+		if fillOutputs {
+			if err := loadCatalog(); err != nil {
+				return err
+			}
+			if namespace != "" {
+				entries, err := providerCatalogEntries(ctx, db, protocol.ConversationCatalogQuery{Provider: &namespace, IDs: []string{entry.ID}}, bundled)
+				if err != nil {
+					return err
+				}
+				if len(entries) > 0 {
+					reference, err := providers.CatalogModel(entries[0].Body)
+					if err != nil {
+						return err
+					}
+					if reference.ID == entry.ID {
+						entry.Outputs = providers.CatalogOutputs(reference.Outputs)
+					}
+				}
+			}
+		}
+		if entry.CustomCapabilities {
+			continue
+		}
+		if entry.Inputs != nil {
+			entry.Vision = entry.AcceptsInput("image")
 			continue
 		}
 		if entry.Capabilities != nil && entry.Capabilities.Vision != nil {
 			entry.Vision = *entry.Capabilities.Vision
 			continue
 		}
-		if !loaded {
-			status, err := ReadProviderCatalogStatus(ctx, db)
-			if err != nil {
-				return err
-			}
-			namespace, bundled, loaded = metadataCatalogProvider(provider.Endpoint, provider.Authentication), status.Bundled, true
+		if entry.Capabilities != nil && entry.Capabilities.Inputs != nil {
+			entry.Vision = slices.Contains(entry.Capabilities.Inputs, "image")
+			continue
+		}
+		if err := loadCatalog(); err != nil {
+			return err
 		}
 		vision, err := catalogVision(ctx, db, bundled, namespace, entry.ID)
 		if err != nil {
@@ -233,7 +256,8 @@ func refreshProviderMetadata(ctx context.Context, db *sql.Conn) ([]protocol.Even
 			continue
 		}
 		provider := *stored.Provider
-		provider.Models = append([]protocol.ConversationModel(nil), provider.Models...)
+		// Preserve an empty model list so a no-op refresh cannot invalidate a pending login.
+		provider.Models = slices.Clone(provider.Models)
 		if err := fillProviderMetadata(ctx, db, &provider); err != nil {
 			return nil, err
 		}

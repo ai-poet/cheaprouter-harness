@@ -787,7 +787,7 @@ func (s *State) blocks(c *ui.Context, turn string, blocks []Block, continuing bo
 			case LimitBlock:
 				plain(c, "limit-"+key, Call{Label: i18n.T(c, "chat_output_limit"), Icon: "triangle-alert", Warning: true})
 			case ErrorBlock:
-				diagnostic(c, &Diagnostic{Title: b.Label, Fields: b.Fields, Detail: b.Text})
+				diagnostic(c, &Diagnostic{Title: b.Label, Fields: b.Fields, Detail: b.Text, RecoveryHint: b.RecoveryHint})
 			}
 		})
 	}

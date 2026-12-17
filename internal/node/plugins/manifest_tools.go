@@ -3,6 +3,7 @@ package plugins
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode"
@@ -336,6 +337,9 @@ func validateModels(extension protocol.PluginExtension) error {
 			(auth.Exchange != nil || auth.Flow.Kind == "script") && !has(protocol.PluginActionInspectCredentials) {
 			return packageFault("plugin model sign-in requires an undeclared action")
 		}
+		if auth.RevocationEndpoint != nil && !ValidProviderRevocation(auth) {
+			return packageFault("invalid public OAuth revocation endpoint")
+		}
 		if !validWarning(auth.Warning) {
 			return packageFault("invalid plugin model sign-in warning")
 		}
@@ -423,6 +427,7 @@ func validateAdapterTransport(adapter protocol.PluginModelAdapterDeclaration, ex
 		return value != "" && len(value) <= limit && !strings.ContainsFunc(value, unicode.IsControl)
 	}
 	if adapter.Script.Entry != "" || len(adapter.Script.Resources) != 0 || len(adapter.Origins) != 0 || adapter.Capabilities.Files ||
+		adapter.Capabilities.Images || adapter.Capabilities.ImageTool || adapter.Capabilities.Videos || adapter.Capabilities.Speech ||
 		adapter.Framing != protocol.PluginModelAdapterFramingNdjson || index < 0 || !text(agent.SignIn, 256) ||
 		agent.ReplayBytes < 4096 || agent.ReplayBytes > 8*1024*1024 || agent.Concurrency > 16 || len(agent.Efforts) > 6 || len(agent.FailureMarkers) > 4 ||
 		agent.AuthMethod != nil && !text(*agent.AuthMethod, 64) {
@@ -494,4 +499,31 @@ func validatePrograms(extension protocol.PluginExtension) error {
 		}
 	}
 	return nil
+}
+
+// ValidProviderRevocation accepts a fixed endpoint on the PKCE token origin.
+// Recheck the captured declaration before any credential leaves the Node.
+func ValidProviderRevocation(auth protocol.PluginModelAuthDeclaration) bool {
+	if auth.RevocationEndpoint == nil || auth.Flow.Kind != "pkce" || auth.Authentication != nil ||
+		auth.Client.ClientSecretSetting != nil || auth.Client.ClientID == nil && auth.Client.ClientIdSetting == nil ||
+		auth.Token == nil || auth.Token.Refresh == nil || auth.Refresh == nil {
+		return false
+	}
+	var flow protocol.PluginModelAuthFlowPkcePayload
+	raw, err := json.Marshal(auth.Flow.Data)
+	if err != nil || json.Unmarshal(raw, &flow) != nil {
+		return false
+	}
+	endpoint := *auth.RevocationEndpoint
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.ContainsAny(endpoint, "#{}\\ \t\r\n") {
+		return false
+	}
+	for _, raw := range []string{flow.Token.Url, auth.Refresh.Request.Url} {
+		target, err := url.Parse(raw)
+		if err != nil || target.Scheme != "https" || target.User != nil || !strings.EqualFold(target.Host, u.Host) {
+			return false
+		}
+	}
+	return true
 }
