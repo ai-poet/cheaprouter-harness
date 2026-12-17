@@ -14,7 +14,9 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
-const spawnSchema = `{"type":"object","additionalProperties":false,"required":["task"],"properties":{"session":{"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},"role":{"type":["string","null"]},"task":{"type":"string"},"title":{"type":"string","minLength":1},"background":{"type":"boolean"},"worktree":{"type":["string","null"]}}}`
+const childAttachmentsSchema = `"attachments":{"type":"array","items":{"type":"string"},"maxItems":8,"uniqueItems":true,"description":"Exact attachment IDs from this turn's Attachment references to send to a same-worktree child. Include only files needed for this task. Omitted: forward IDs explicitly mentioned in the task or message. Pass [] to send none."}`
+
+const spawnSchema = `{"type":"object","additionalProperties":false,"required":["task"],"properties":{` + childAttachmentsSchema + `,"session":{"type":"string","pattern":"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},"role":{"type":["string","null"]},"task":{"type":"string"},"title":{"type":"string","minLength":1},"background":{"type":"boolean"},"worktree":{"type":["string","null"]}}}`
 const listSubagentsSchema = `{"type":"object","additionalProperties":false,"properties":{"before":{"type":"string","pattern":"^[1-9][0-9]{0,18}$","description":"Use next_before from the preceding page"},"limit":{"type":"integer","minimum":1,"maximum":50,"default":20}}}`
 
 func delegationAvailable(x *execution) bool {
@@ -30,7 +32,7 @@ func (r *Runtime) delegationTools(x *execution) []Tool {
 	for _, name := range []string{"spawn_agent", "guide_agent", "wait_agent"} {
 		schema := spawnSchema
 		if name == "guide_agent" {
-			schema = `{"type":"object","properties":{"session":{"type":"string"},"message":{"type":"string","minLength":1}},"required":["session","message"],"additionalProperties":false}`
+			schema = `{"type":"object","properties":{` + childAttachmentsSchema + `,"session":{"type":"string"},"message":{"type":"string","minLength":1}},"required":["session","message"],"additionalProperties":false}`
 		}
 		if name == "wait_agent" {
 			schema = `{"type":"object","properties":{"session":{"type":"string"},"turn":{"type":"string","description":"Exact execution from list_subagents or a completion notice; omit for the current execution"}},"required":["session"],"additionalProperties":false}`
