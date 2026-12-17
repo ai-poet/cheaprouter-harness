@@ -15,7 +15,7 @@ import (
 // The caller's transaction keeps usage, observation and policy reads consistent.
 func ReadAgentStatistics(ctx context.Context, db *sql.Conn, session protocol.SessionID) (protocol.ConversationStatistics, error) {
 	result := protocol.DefaultConversationStatistics()
-	current, err := ReadSession(ctx, db, session)
+	current, err := readSessionDefinition(ctx, db, session)
 	if err != nil {
 		return result, err
 	}
