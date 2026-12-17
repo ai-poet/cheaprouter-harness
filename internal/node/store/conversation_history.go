@@ -125,7 +125,7 @@ func historyEntries(ctx context.Context, db *sql.Conn, session protocol.SessionI
 				break
 			}
 			var record canonical.Record
-			if err = json.Unmarshal(body, &record); err != nil {
+			if err = protocol.Decode(body, &record); err != nil {
 				return err
 			}
 			records = append(records, rowValue{seq, record})

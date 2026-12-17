@@ -119,6 +119,7 @@ func ExtendAgentState(ctx context.Context, db *sql.Conn, session protocol.Sessio
 		return value, 0, err
 	}
 	var added []canonical.Record
+	var decoder protocol.HistoryDecoder
 	for rows.Next() {
 		var body []byte
 		if err = rows.Scan(&value.sequence, &body); err != nil {
@@ -126,7 +127,7 @@ func ExtendAgentState(ctx context.Context, db *sql.Conn, session protocol.Sessio
 			return value, 0, err
 		}
 		var record canonical.Record
-		if err = json.Unmarshal(body, &record); err != nil {
+		if err = decoder.Decode(body, &record); err != nil {
 			rows.Close()
 			return value, 0, err
 		}
