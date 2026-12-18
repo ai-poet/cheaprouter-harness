@@ -132,6 +132,7 @@ func (command Command) Durable() bool {
 		"read_bot_catalog",
 		"list_market_sources",
 		"read_role_skills",
+		"preconnect_model",
 		"list_providers",
 		"read_provider_key",
 		"list_channel_presets",
