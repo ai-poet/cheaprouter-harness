@@ -228,6 +228,19 @@ func rejectCommand(span *logging.Span, kind string, fault *protocol.Fault, aband
 		return fault
 	}
 	diagnostic := fault.Details != nil && fault.Details.Kind == "system_diagnostic"
+	if kind == "install_wsl_host" && fault.Code == protocol.ErrorCodeUnavailable {
+		// Keep launcher output and distribution names out of diagnostics.
+		switch {
+		case strings.HasPrefix(fault.Message, "WSL discovery "):
+			span.Set(slog.String("stage", "wsl_discovery"))
+		case strings.HasPrefix(fault.Message, "WSL preflight failed: "):
+			span.Set(slog.String("stage", "wsl_preflight"))
+		case strings.HasPrefix(fault.Message, "Host release "):
+			span.Set(slog.String("stage", "wsl_release"))
+		case strings.HasPrefix(fault.Message, "WSL command failed ("), strings.HasPrefix(fault.Message, "WSL launch failed: "):
+			span.Set(slog.String("stage", "wsl_install"))
+		}
+	}
 	if report, found := faultDiagnostic(fault); found {
 		if report.Cause != nil {
 			span.Set(slog.String("cause_code", string(*report.Cause)))

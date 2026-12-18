@@ -39,6 +39,10 @@ func (installation *Installation) Execute(environment []string, endpoint *link.L
 	arguments := launchArguments(installation.distribution)
 	preflight := normalize(preflightSource)
 	if _, err := run(ctx, found.executable, arguments, environment, preflight, 30*time.Second); err != nil {
+		var f *protocol.Fault
+		if errors.As(err, &f) && f.Code == protocol.ErrorCodeUnavailable {
+			return protocol.HostInstallationOutcome{}, unavailable("WSL preflight failed: " + f.Message)
+		}
 		return protocol.HostInstallationOutcome{}, err
 	}
 	if ctx.Err() != nil {

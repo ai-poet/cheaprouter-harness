@@ -95,8 +95,7 @@ func servesRoster(provider protocol.ConversationProvider, snapshot protocol.Role
 		return model != nil && model.Provider == provider.ID && slices.ContainsFunc(provider.Models, func(m protocol.ConversationModel) bool { return m.ID == model.Model })
 	}
 	return provider.Enabled && slices.ContainsFunc(snapshot.Profiles, func(role protocol.RoleProfile) bool {
-		override, ok := snapshot.Models[role.ID]
-		return serves(role.Model) || ok && serves(&override)
+		return serves(effectiveRoleModel(snapshot, role))
 	})
 }
 
@@ -149,11 +148,12 @@ func completeRoleSnapshot(ctx context.Context, db *sql.Conn, node protocol.NodeI
 			return value, invalid("session roles must have distinct identities and keys")
 		}
 		ids[role.ID], keys[role.Key] = true, true
-		if model := role.Model; model != nil {
-			required[model.Provider] = append(required[model.Provider], memberModel{role.ID, *model, false})
-		}
+		// Capture the model that will actually run. The standalone choice
+		// stays in the profile for when an override is cleared.
 		if model, ok := value.Models[role.ID]; ok {
 			required[model.Provider] = append(required[model.Provider], memberModel{role.ID, model, true})
+		} else if model := role.Model; model != nil {
+			required[model.Provider] = append(required[model.Provider], memberModel{role.ID, *model, false})
 		}
 	}
 	for id := range value.Models {
@@ -171,9 +171,6 @@ func completeRoleSnapshot(ctx context.Context, db *sql.Conn, node protocol.NodeI
 	deferMember := func(member memberModel, f *protocol.Fault) error {
 		if member.explicit {
 			return &RoleCaptureError{member.role, member.model.Provider, f}
-		}
-		if _, overridden := value.Models[member.role]; overridden {
-			return nil
 		}
 		reason := string(f.ConfigurationReason())
 		if lead != nil && lead.Provider == member.model.Provider && (reason != "" || lead.Model == member.model.Model) {

@@ -191,3 +191,114 @@ func TestForwardedUnavailableRoleDoesNotRequireRuntimeCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTeamOverridesReplaceStaleRoleModels(t *testing.T) {
+	t.Parallel()
+	storage, node, base, _, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	ctx := t.Context()
+	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		baseRecord, err := readProviderConfiguration(ctx, db, base.Config.Provider)
+		if err != nil {
+			return err
+		}
+		addProvider := func(modelID string) (protocol.ProviderID, error) {
+			p := *baseRecord.Provider
+			p.ID = protocol.NewProviderID()
+			p.DefaultModel = modelID
+			model := p.Models[0]
+			model.ID = modelID
+			p.Models = []protocol.ConversationModel{model}
+			return p.ID, saveProviderConfiguration(ctx, db, providerConfiguration{ID: p.ID, Listed: true, Provider: &p})
+		}
+		second, err := addProvider("worker")
+		if err != nil {
+			return err
+		}
+		unused, err := addProvider("unused")
+		if err != nil {
+			return err
+		}
+		saveStaleRole := func(role protocol.RoleProfile) (protocol.RoleProfile, error) {
+			model := role.Model
+			role.Model = nil
+			role, err := putRole(ctx, db, role, 0)
+			if err != nil {
+				return role, err
+			}
+			role.Model = model
+			body, err := encode(role)
+			if err != nil {
+				return role, err
+			}
+			_, err = db.ExecContext(ctx, "UPDATE roles SET body=?1 WHERE id=?2", body, role.ID.String())
+			return role, err
+		}
+		lead := protocol.DefaultRoleProfile()
+		lead.ID, lead.Name, lead.Key = protocol.NewRoleID(), "Lead", "lead"
+		lead.Model = &protocol.RoleModel{Provider: base.Config.Provider, Model: "retired"}
+		lead, err = saveStaleRole(lead)
+		if err != nil {
+			return err
+		}
+		worker := protocol.DefaultRoleProfile()
+		worker.ID, worker.Name, worker.Key = protocol.NewRoleID(), "Worker", "worker"
+		worker.Model = &protocol.RoleModel{Provider: protocol.NewProviderID(), Model: "missing"}
+		worker, err = saveStaleRole(worker)
+		if err != nil {
+			return err
+		}
+		peer := protocol.DefaultRoleProfile()
+		peer.ID, peer.Name, peer.Key = protocol.NewRoleID(), "Peer", "peer"
+		peer.Model = &protocol.RoleModel{Provider: unused, Model: "unused"}
+		peer, err = putRole(ctx, db, peer, 0)
+		if err != nil {
+			return err
+		}
+		team := protocol.DefaultTeamProfile()
+		team.ID, team.Key, team.Name = protocol.NewTeamID(), "mixed", "Mixed"
+		team.Lead, team.Members = &lead.ID, []protocol.RoleID{lead.ID, worker.ID, peer.ID}
+		team.MemberModels = map[protocol.RoleID]protocol.RoleModel{
+			lead.ID:   {Provider: base.Config.Provider, Model: base.Config.Model},
+			worker.ID: {Provider: second, Model: "worker"},
+			peer.ID:   {Provider: second, Model: "worker"},
+		}
+		team, err = putTeam(ctx, db, team, 0)
+		if err != nil {
+			return err
+		}
+		sel := &protocol.TeamSelection{ID: team.ID, Revision: &team.Revision}
+		_, err = queueFixtureCommand(ctx, db, storage, node, "set_session_team", &protocol.CommandSetSessionExecutionPayload{
+			Session: base.ID, ExpectedRevision: base.Revision, Execution: protocol.ConversationExecutionTeam, Team: sel,
+		}, now)
+		if err != nil {
+			t.Errorf("switch team: %v", err)
+		}
+		draft := protocol.DefaultConversationStart()
+		draft.Title = "Review"
+		draft.Execution, draft.Team = protocol.ConversationExecutionTeam, sel
+		draft.Config, draft.UseExplicitConfig = &base.Config, true
+		draft.Message.Text = "Review"
+		if _, err := queueFixtureCommand(ctx, db, storage, node, "start_session", &draft, now); err != nil {
+			t.Errorf("start with team: %v", err)
+		}
+		roles, err := CaptureSessionRoles(ctx, db, node, protocol.ConversationExecutionTeam, sel, nil)
+		if err != nil {
+			return err
+		}
+		cfg, provider, err := discussionModel(base.Config, roles, worker)
+		if err != nil || provider == nil || cfg.Provider != second || cfg.Model != "worker" || len(roles.Providers) != 2 {
+			t.Fatalf("worker did not use effective team override (providers=%d): %v", len(roles.Providers), err)
+		}
+		cleared, err := AssignSessionMemberModel(ctx, db, node, roles, worker.ID, nil)
+		if err != nil {
+			return err
+		}
+		var f *protocol.Fault
+		if err := CapturedRoleAvailability(cleared, worker); !errors.As(err, &f) || f.Code != protocol.ErrorCodeNotConfigured {
+			t.Fatalf("removing the override should expose the missing channel: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

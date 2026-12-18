@@ -92,4 +92,21 @@ func TestConfigurationRefusalLogging(t *testing.T) {
 			t.Fatalf("%s revision conflict logged at %v, want %v", kind, severity, slog.LevelWarn)
 		}
 	}
+	for _, tc := range []struct {
+		message, stage string
+	}{
+		{"WSL discovery timed out", "wsl_discovery"},
+		{"WSL preflight failed: private distribution output", "wsl_preflight"},
+		{"Host release checksum mismatch", "wsl_release"},
+		{"WSL command failed (1): private stderr", "wsl_install"},
+		{"WSL launch failed: exit status 1", "wsl_install"},
+	} {
+		fields = nil
+		failure := &protocol.Fault{Code: protocol.ErrorCodeUnavailable, Message: tc.message}
+		span := logging.NewSpan("command", slog.String("operation", "install_wsl_host"))
+		rejectCommand(span, "install_wsl_host", failure, false)
+		if severity != slog.LevelError || logging.Remote(fields)["stage"] != tc.stage {
+			t.Fatalf("wsl stage for %q: severity=%v fields=%v, want stage %q", tc.message, severity, fields, tc.stage)
+		}
+	}
 }
