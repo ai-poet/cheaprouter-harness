@@ -40,6 +40,7 @@ var retiredCommands = map[string]struct{}{
 	"list_databases": {}, "save_database": {}, "remove_database": {},
 	"check_database": {}, "test_database": {}, "browse_database": {},
 	"query_database": {}, "cancel_database": {},
+	"update_host":               {}, // Wire-only: this build does not offer managed self-updates.
 	"read_office":               {},
 	"read_local_models":         {},
 	"install_local_model":       {},

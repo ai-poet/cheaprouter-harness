@@ -18,6 +18,7 @@ type HostInfo struct {
 	HostUptimeSecs uint64       `json:"host_uptime_secs"`
 	NodeUptimeSecs uint64       `json:"node_uptime_secs"`
 	Timezone       *string      `json:"timezone,omitempty"`
+	SelfUpdate     bool         `json:"self_update,omitempty"`
 }
 
 func DefaultHostInfo() HostInfo {
@@ -48,6 +49,21 @@ func (value HostInfo) MarshalJSON() ([]byte, error) {
 	type plain HostInfo
 	encoded := plain(value)
 	return json.Marshal(encoded)
+}
+
+type CommandUpdateHostPayload struct {
+	ExpectedCurrent string `json:"expected_current"`
+	Target          string `json:"target"`
+}
+
+func (value *CommandUpdateHostPayload) UnmarshalJSON(data []byte) error {
+	type plain CommandUpdateHostPayload
+	var decoded plain
+	if err := DecodeObject(data, &decoded, []string{"expected_current", "target"}, false); err != nil {
+		return err
+	}
+	*value = CommandUpdateHostPayload(decoded)
+	return nil
 }
 
 type MemoryUsage struct {
