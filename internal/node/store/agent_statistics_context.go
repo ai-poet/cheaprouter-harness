@@ -43,6 +43,7 @@ const agentContextObservationQuery = `SELECT h.sequence,
  LEFT JOIN agent_runs r ON r.turn=e.turn LEFT JOIN turns t ON t.id=e.turn
  LEFT JOIN session_revisions revision ON revision.session=t.session AND revision.revision=t.revision
  WHERE h.session=?1 AND json_extract(e.body,'$.metadata.execution.media') IS NULL
+ AND coalesce(json_extract(e.body,'$.metadata.execution.cache_probe'),0)=0
  AND coalesce(json_extract(e.body,'$.metadata.execution.purpose'),'')!='search'
  AND (coalesce(json_extract(e.body,'$.metadata.execution.purpose'),'')!='compaction' OR json_extract(e.body,'$.kind')='compaction')
  AND ((json_extract(e.body,'$.role')='assistant' AND json_extract(e.body,'$.part_count')>0)
@@ -136,6 +137,7 @@ func agentStatisticsContext(ctx context.Context, db *sql.Conn, session protocol.
 	records, err := readBodies[canonical.Record](ctx, db, `SELECT e.body FROM conversation_events h JOIN agent_events e ON e.sequence=h.sequence
  WHERE h.session=?1 AND h.sequence>?2 AND json_extract(e.body,'$.kind')!='compaction'
  AND json_extract(e.body,'$.metadata.execution.media') IS NULL
+ AND coalesce(json_extract(e.body,'$.metadata.execution.cache_probe'),0)=0
  AND coalesce(json_extract(e.body,'$.metadata.execution.purpose'),'') NOT IN ('compaction','search') AND `+visibleCanonical+` ORDER BY h.sequence`, session.String(), sequence)
 	if err != nil {
 		return err

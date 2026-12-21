@@ -68,16 +68,11 @@ func (l *agentStatisticLatency) observe(a protocol.ConversationObservationAttemp
 	}
 }
 
-type agentStatisticCall struct {
-	sequence uint64
-	request  protocol.ConversationObservationRequest
-}
-
 const agentStatisticCallsQuery = `WITH rounds AS (
  SELECT t.id,row_number() OVER (ORDER BY t.rowid) AS turn_index
  FROM conversation_turns membership JOIN turns t ON t.id=membership.turn
  WHERE membership.session=?1 AND t.kind='task' AND EXISTS(SELECT 1 FROM agent_events event WHERE event.turn=t.id))
- SELECT h.sequence,json_extract(e.body,'$.metadata.execution.observation'),
+ SELECT json_extract(e.body,'$.metadata.execution.observation'),
  (SELECT json_extract(model.value,'$.context') FROM agent_runs r
   JOIN turns t ON t.id=r.turn JOIN session_revisions revision ON revision.session=t.session AND revision.revision=t.revision,
   json_each(r.provider,'$.models') model WHERE r.turn=e.turn AND json_extract(model.value,'$.id')=json_extract(revision.config,'$.model') LIMIT 1),
@@ -85,18 +80,17 @@ const agentStatisticCallsQuery = `WITH rounds AS (
  FROM conversation_events h JOIN agent_events e ON e.sequence=h.sequence
  WHERE h.session=?1 AND json_type(e.body,'$.metadata.execution.observation')='object' ORDER BY h.sequence`
 
-func agentStatisticCalls(ctx context.Context, db *sql.Conn, session protocol.SessionID) ([]agentStatisticCall, error) {
+func agentStatisticCalls(ctx context.Context, db *sql.Conn, session protocol.SessionID) ([]protocol.ConversationObservationRequest, error) {
 	rows, err := db.QueryContext(ctx, agentStatisticCallsQuery, session.String())
 	if err != nil {
 		return nil, err
 	}
-	result := []agentStatisticCall{}
+	result := []protocol.ConversationObservationRequest{}
 	indices := map[string]int{}
 	for rows.Next() {
-		var sequence uint64
 		var body []byte
 		var limit, turnIndex sql.NullInt64
-		if err = rows.Scan(&sequence, &body, &limit, &turnIndex); err != nil {
+		if err = rows.Scan(&body, &limit, &turnIndex); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -120,9 +114,9 @@ func agentStatisticCalls(ctx context.Context, db *sql.Conn, session protocol.Ses
 			indices[request.ID] = index
 			capture := request
 			capture.Attempts = nil
-			result = append(result, agentStatisticCall{sequence, capture})
+			result = append(result, capture)
 		}
-		current := &result[index].request
+		current := &result[index]
 		for _, attempt := range request.Attempts {
 			if i := slices.IndexFunc(current.Attempts, func(previous protocol.ConversationObservationAttempt) bool { return previous.Index == attempt.Index }); i >= 0 {
 				if current.Attempts[i].ElapsedUs == nil || attempt.ElapsedUs != nil {
@@ -247,7 +241,7 @@ func agentStatisticsObservations(ctx context.Context, db *sql.Conn, session prot
 	var latency agentStatisticLatency
 	composition := map[protocol.ConversationObservationCategoryKind]protocol.ConversationObservationCategory{}
 	for _, call := range calls {
-		for _, attempt := range call.request.Attempts {
+		for _, attempt := range call.Attempts {
 			latency.observe(attempt)
 			if attempt.ElapsedUs != nil {
 				result.ModelUs = addAgentStatistic(result.ModelUs, *attempt.ElapsedUs)
@@ -279,21 +273,19 @@ func agentStatisticsObservations(ctx context.Context, db *sql.Conn, session prot
 			result.Composition = append(result.Composition, category)
 		}
 	}
-	rounds := map[protocol.TurnID]agentStatisticCall{}
-	for _, call := range calls {
-		attempts := call.request.Attempts
-		if len(attempts) > 0 {
-			call.request.Attempts = []protocol.ConversationObservationAttempt{attempts[len(attempts)-1]}
+	// Calls arrive in first-observation order. Replacing a turn moves it to
+	// the end, so only the previous 16 entries can still be relevant.
+	for _, request := range calls {
+		if n := len(request.Attempts); n > 0 {
+			request.Attempts = []protocol.ConversationObservationAttempt{request.Attempts[n-1]}
 		}
-		rounds[call.request.Turn] = call
-	}
-	recent := make([]agentStatisticCall, 0, len(rounds))
-	for _, call := range rounds {
-		recent = append(recent, call)
-	}
-	slices.SortFunc(recent, func(a, b agentStatisticCall) int { return cmp.Compare(a.sequence, b.sequence) })
-	for _, call := range recent[max(0, len(recent)-16):] {
-		result.Recent = append(result.Recent, call.request)
+		recent := result.Recent
+		if i := slices.IndexFunc(recent, func(r protocol.ConversationObservationRequest) bool { return r.Turn == request.Turn }); i >= 0 {
+			recent = slices.Delete(recent, i, i+1)
+		} else if len(recent) == 16 {
+			recent = slices.Delete(recent, 0, 1)
+		}
+		result.Recent = append(recent, request)
 	}
 	return result, nil
 }

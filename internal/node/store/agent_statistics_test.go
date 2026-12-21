@@ -95,6 +95,8 @@ func TestAgentStatistics(t *testing.T) {
 					failed.ElapsedUs, failed.Outcome = ptr(uint64(10)), protocol.ConversationObservationOutcomeFailed
 					succeeded := failed
 					succeeded.Index, succeeded.ElapsedUs, succeeded.Outcome, succeeded.ReasoningStreamed = 2, ptr(uint64(20)), protocol.ConversationObservationOutcomeSucceeded, true
+					succeeded.ResponsesBoundary = &protocol.ConversationResponsesBoundary{PreviousRequestID: "captured-request", PreviousTurn: turn, PreviousAttempt: 1, PreviousCachedInput: ptr(uint64(9))}
+					succeeded.Categories = []protocol.ConversationObservationCategory{{Kind: "user", Items: ptr(uint64(1)), Tokens: ptr(uint64(3)), Characters: ptr(uint64(11))}}
 					for _, attempt := range []protocol.ConversationObservationAttempt{initial, failed, initial, succeeded, failed} {
 						event := canonical.NewRecord(turn, "message", ptr(canonical.NewMessage(canonical.Assistant)), now)
 						event.Metadata.Execution = &canonical.Execution{Observation: &protocol.ConversationObservationRequest{ID: "captured-request", Turn: turn, Model: "fixture", TimestampMs: now.UnixMilli(), Attempts: []protocol.ConversationObservationAttempt{attempt}}}
@@ -127,6 +129,11 @@ func TestAgentStatistics(t *testing.T) {
 					summary := result.Observations
 					if summary.Calls != 1 || summary.ModelUs != 30 || summary.OutputUs != 22 || summary.OutputTokens != 39 || summary.OutputSamples != 2 || len(summary.Recent) != 1 || len(summary.Recent[0].Attempts) != 1 || summary.Recent[0].Attempts[0].Index != 2 || summary.Recent[0].TurnIndex == nil || *summary.Recent[0].TurnIndex != 1 || summary.Latency.ElapsedUs == nil || *summary.Latency.ElapsedUs != 15 || len(summary.Composition) != 1 || *summary.Composition[0].Items != 2 {
 						t.Fatalf("attempt aggregates = %#v", summary)
+					}
+					recent := summary.Recent[0].Attempts[0]
+					if !reflect.DeepEqual(recent.ResponsesBoundary, &protocol.ConversationResponsesBoundary{PreviousRequestID: "captured-request", PreviousTurn: turn, PreviousAttempt: 1, PreviousCachedInput: ptr(uint64(9))}) ||
+						len(recent.Categories) != 1 || recent.Categories[0].Characters == nil || *recent.Categories[0].Characters != 11 {
+						t.Fatalf("latest attempt lost attribution or cache comparison: %+v", recent)
 					}
 				case "resolved_observation":
 					if result.ContextTokens == nil || *result.ContextTokens != 120 || result.ContextLimit == nil || *result.ContextLimit != 200000 {
@@ -477,6 +484,38 @@ func TestDelegatedStatistics(t *testing.T) {
 		}
 		if !reflect.DeepEqual(inherited.Delegated, delegated) {
 			t.Fatalf("fork delegated totals = %#v", inherited.Delegated)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentStatisticsBillsCacheProbeWithoutChangingContext(t *testing.T) {
+	t.Parallel()
+	storage, _, session, turn, now := agentHistoryFixture(t, protocol.WorkModeCode)
+	ctx := t.Context()
+	err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		for i, input := range []uint64{100, 400} {
+			message := canonical.NewMessage(canonical.Assistant, canonical.Text(0, "Reply"))
+			message.Usage = &canonical.Usage{Input: &input, Output: ptr(uint64(20)), CacheRead: ptr(uint64(5))}
+			record := canonical.NewRecord(turn, "message", &message, now)
+			record.Provenance.Author = "assistant"
+			record.Metadata.Execution = &canonical.Execution{ContextTokens: ptr(input + 20), CacheProbe: i == 1}
+			if _, _, err := AppendCanonical(ctx, db, session.ID, record); err != nil {
+				return err
+			}
+		}
+		result, err := ReadAgentStatistics(ctx, db, session.ID)
+		if err != nil {
+			return err
+		}
+		if result.Responses != 2 || result.Usage == nil || result.Usage.Input != 500 || result.Usage.CachedInput != 10 {
+			return fmt.Errorf("cache probe omitted from billed usage: %+v", result.Usage)
+		}
+		if result.ContextTokens == nil || *result.ContextTokens != 120 || result.ContextEstimate == nil || *result.ContextEstimate != 120 {
+			return errors.New("cache probe replaced the measured window or inflated the estimated tail")
 		}
 		return nil
 	})
