@@ -552,11 +552,12 @@ func (r *Runtime) applyCheapRoutes(ctx context.Context, account *cheapAuthRuntim
 
 func (r *Runtime) saveCheapProvider(ctx context.Context, account *cheapAuthRuntime, generation *cheapAuthGeneration, provider protocol.ConversationProvider, secret *protocol.Secret) error {
 	err := r.updateCheapProvider(ctx, account, generation, provider.ID, func(existing *protocol.ConversationProvider) *protocol.CommandSaveProviderPayload {
-		provider.Revision = 0
+		next := provider
+		next.Revision = 0
 		if existing != nil {
-			provider.Revision = existing.Revision
+			next = mergeCheapProviderOverrides(provider, *existing)
 		}
-		return &protocol.CommandSaveProviderPayload{Provider: provider, ExpectedRevision: provider.Revision, Secret: secret}
+		return &protocol.CommandSaveProviderPayload{Provider: next, ExpectedRevision: next.Revision, Secret: secret}
 	})
 	if err != nil {
 		var fault *protocol.Fault
@@ -565,6 +566,113 @@ func (r *Runtime) saveCheapProvider(ctx context.Context, account *cheapAuthRunti
 		}
 	}
 	return err
+}
+
+// mergeCheapProviderOverrides preserves user-edited per-model fields (such as
+// context limits, compaction thresholds, custom capabilities and efforts) from
+// existing when syncing a CheapRouter provider, while keeping the gateway's
+// current model list, endpoint and wire protocol authoritative.
+func mergeCheapProviderOverrides(provider, existing protocol.ConversationProvider) protocol.ConversationProvider {
+	merged := provider
+	merged.Revision = existing.Revision
+	merged.Models = slices.Clone(provider.Models)
+	if len(existing.Models) == 0 || len(merged.Models) == 0 {
+		return merged
+	}
+	byID := make(map[string]protocol.ConversationModel, len(existing.Models))
+	for _, m := range existing.Models {
+		byID[m.ID] = m
+	}
+	for i := range merged.Models {
+		prev, ok := byID[merged.Models[i].ID]
+		if !ok {
+			continue
+		}
+		m := &merged.Models[i]
+		gatewayEfforts := cloneEfforts(m.Efforts)
+		gatewayDefaultEffort := cloneEffort(m.DefaultEffort)
+		gatewayReasoning := m.Reasoning
+
+		if prev.Context > 0 {
+			m.Context = prev.Context
+		}
+		if prev.Output > 0 {
+			m.Output = prev.Output
+		}
+		if m.Output > providers.MaxModelOutput {
+			m.Output = providers.MaxModelOutput
+		}
+		if m.Context > 0 {
+			m.Output = min(m.Output, m.Context)
+		}
+		if prev.CompactionTokens != nil && *prev.CompactionTokens > 0 {
+			tokens := *prev.CompactionTokens
+			m.CompactionTokens = &tokens
+		}
+		if prev.DisplayName != nil && strings.TrimSpace(*prev.DisplayName) != "" {
+			name := *prev.DisplayName
+			m.DisplayName = &name
+		}
+		if prev.CustomCapabilities {
+			m.CustomCapabilities = true
+			m.Vision = prev.Vision
+			m.Tools = prev.Tools
+			m.Reasoning = prev.Reasoning
+			m.Generates = slices.Clone(prev.Generates)
+		}
+		if prev.CustomEfforts || existing.Api == merged.Api && (len(prev.Efforts) > 0 || prev.DefaultEffort.Kind != "default") {
+			candidate := *m
+			candidate.CustomEfforts = prev.CustomEfforts
+			candidate.Efforts = cloneEfforts(prev.Efforts)
+			candidate.DefaultEffort = cloneEffort(prev.DefaultEffort)
+			if !prev.CustomCapabilities {
+				candidate.Reasoning = prev.Reasoning
+			}
+			if cheapModelValidForProvider(merged, candidate) {
+				*m = candidate
+			}
+		}
+		if !cheapModelValidForProvider(merged, *m) {
+			m.Efforts = gatewayEfforts
+			m.DefaultEffort = gatewayDefaultEffort
+			if !m.CustomCapabilities {
+				m.Reasoning = gatewayReasoning
+			}
+			if !cheapModelValidForProvider(merged, *m) {
+				m.Efforts = []protocol.Effort{}
+				m.DefaultEffort = protocol.Effort{Kind: "default"}
+			}
+		}
+	}
+	return merged
+}
+
+func cheapModelValidForProvider(provider protocol.ConversationProvider, model protocol.ConversationModel) bool {
+	probe := provider
+	probe.Models = []protocol.ConversationModel{model}
+	probe.DefaultModel = model.ID
+	return providers.ValidateConfiguration(probe) == nil
+}
+
+func cloneEffort(effort protocol.Effort) protocol.Effort {
+	if effort.Kind == "budget" {
+		if budget, ok := effort.Data.(*int32); ok && budget != nil {
+			copied := *budget
+			effort.Data = &copied
+		}
+	}
+	return effort
+}
+
+func cloneEfforts(efforts []protocol.Effort) []protocol.Effort {
+	if efforts == nil {
+		return nil
+	}
+	out := make([]protocol.Effort, len(efforts))
+	for i, effort := range efforts {
+		out[i] = cloneEffort(effort)
+	}
+	return out
 }
 
 // updateCheapProvider writes next's answer over the stored CheapRouter

@@ -19,7 +19,13 @@ func (files *Files) ReadContent(ctx context.Context, relative string) (protocol.
 	if err != nil {
 		return out, fileIOFault(err)
 	}
-	data, err := readFileBytes(f, protocol.MAX_FILE_BYTES+1, newFileControl(ctx))
+	control := newFileControl(ctx)
+	if isPDFPath(relative) {
+		if handled, content, err := readPDFContent(f, before, relative, control); handled {
+			return content, err
+		}
+	}
+	data, err := readFileBytes(f, protocol.MAX_FILE_BYTES+1, control)
 	if err != nil {
 		return out, err
 	}

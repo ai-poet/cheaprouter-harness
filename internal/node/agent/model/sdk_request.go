@@ -1,14 +1,18 @@
 package model
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model/anthropic"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model/google"
+	"github.com/ai-poet/cheaprouter-harness/internal/pdf"
 
 	"github.com/MoeForge/moego/base64"
 )
@@ -163,7 +167,15 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 					value, _ := fantasy.AsMessagePart[fantasy.FilePart](part)
 					content := map[string]any{"type": "input_image", "detail": "auto", "image_url": dataURL(value)}
 					if !strings.HasPrefix(value.MediaType, "image/") {
-						content = map[string]any{"type": "input_file", "filename": value.Filename, "file_data": "data:" + value.MediaType + ";base64," + base64.StdEncoding.EncodeToString(value.Data)}
+						filename := value.Filename
+						if filename == "" {
+							if value.MediaType == "application/pdf" {
+								filename = "document.pdf"
+							} else {
+								filename = "attachment"
+							}
+						}
+						content = map[string]any{"type": "input_file", "filename": filename, "file_data": "data:" + value.MediaType + ";base64," + base64.StdEncoding.EncodeToString(value.Data)}
 					}
 					input = append(input, map[string]any{"type": "message", "role": string(message.Role), "content": []any{content}})
 				case fantasy.ContentTypeReasoning:
@@ -376,7 +388,7 @@ func requestJSON(config transportConfig, call fantasy.Call) (map[string]any, err
 						continue
 					}
 					value, _ := fantasy.AsMessagePart[fantasy.FilePart](part)
-					content = append(content, chatImage(value))
+					content = append(content, chatFilePart(value))
 				case fantasy.ContentTypeToolCall:
 					value, _ := fantasy.AsMessagePart[fantasy.ToolCallPart](part)
 					tools = append(tools, map[string]any{"type": "function", "id": value.ToolCallID, "function": map[string]any{"name": value.ToolName, "arguments": value.Input}})
@@ -511,6 +523,35 @@ func googleFile(file fantasy.FilePart) map[string]any {
 
 func chatImage(file fantasy.FilePart) map[string]any {
 	return map[string]any{"type": "image_url", "image_url": map[string]any{"url": dataURL(file)}}
+}
+
+func chatFilePart(file fantasy.FilePart) map[string]any {
+	if strings.HasPrefix(file.MediaType, "image/") {
+		return chatImage(file)
+	}
+	if file.MediaType == "application/pdf" {
+		text, truncated, err := pdf.ExtractText(file.Data, 1<<20)
+		if err == nil && strings.TrimSpace(text) != "" {
+			if truncated {
+				text += "\n[PDF text truncated]"
+			}
+			if file.Filename != "" {
+				text = "Attachment: " + file.Filename + "\n" + text
+			}
+			return map[string]any{"type": "text", "text": text}
+		}
+		note := fmt.Sprintf("[PDF content could not be extracted (%d bytes)]", len(file.Data))
+		if errors.Is(err, pdf.ErrEncrypted) {
+			note = fmt.Sprintf("[Encrypted PDF content (%d bytes) cannot be extracted]", len(file.Data))
+		} else if err == nil {
+			note = fmt.Sprintf("[PDF contains no extractable text (%d bytes)]", len(file.Data))
+		}
+		return map[string]any{"type": "text", "text": note}
+	}
+	if len(file.Data) <= 1<<20 && utf8.Valid(file.Data) && bytes.IndexByte(file.Data, 0) < 0 {
+		return map[string]any{"type": "text", "text": string(file.Data)}
+	}
+	return map[string]any{"type": "text", "text": fmt.Sprintf("[Binary content (%s) - %d bytes]", file.MediaType, len(file.Data))}
 }
 
 func toolText(output fantasy.ToolResultOutputContent) string {

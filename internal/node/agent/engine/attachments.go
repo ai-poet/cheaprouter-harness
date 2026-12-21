@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"github.com/MoeForge/moego/base64"
 	"github.com/gabriel-vasile/mimetype"
 	"slices"
@@ -12,12 +13,14 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/files"
+	"github.com/ai-poet/cheaprouter-harness/internal/pdf"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 	"lukechampine.com/blake3"
 )
 
 const attachmentPrefix = "sailry-attachment://"
 const attachmentReadNote = "Contents not included; use an attachment-capable tool with source {\"kind\":\"attachment\",\"value\":\"<id>\"} to read this file"
+const maxInlinePDFTextBytes = 1 << 20
 
 type attachmentMaterial struct {
 	attachment    protocol.Attachment
@@ -28,6 +31,10 @@ type attachmentMaterial struct {
 	prepared      bool
 	referenceOnly bool
 	mime          string
+	pdfExtracted  bool
+	pdfText       string
+	pdfTruncated  bool
+	pdfErr        error
 }
 
 // hydrateAttachments changes the request's copy only. Canonical history retains
@@ -121,6 +128,9 @@ func (r *Runtime) hydrateAttachments(x *execution, records []canonical.Record) (
 				if mime == "" {
 					mime = strings.Split(mimetype.Detect(entry.data).String(), ";")[0]
 				}
+				if mime != "application/pdf" && pdf.IsPDF(entry.data) {
+					mime = "application/pdf"
+				}
 				image = strings.HasPrefix(mime, "image/")
 				switch {
 				case image && vision:
@@ -145,16 +155,31 @@ func (r *Runtime) hydrateAttachments(x *execution, records []canonical.Record) (
 					assets[key] = entry.data
 					content = append(content, canonical.Block{Index: uint64(len(content)), Kind: "image", Data: &canonical.AssetContent{Asset: canonical.AssetRef{Digest: key, Mime: mime, Size: uint64(len(entry.data))}}})
 					included = true
-				case mime == "application/pdf" && attachmentPDFSupported(x.inv.Provider.Api):
-					media := mime
-					content = append(content, canonical.Block{Index: uint64(len(content)), Kind: "file", Data: &canonical.FileContent{File: canonical.FileRef{URI: base64.StdEncoding.EncodeToString(entry.data), Mime: &media}}})
-					included = true
+				case mime == "application/pdf":
+					if attachmentPDFSupported(x.inv.Provider.Api) {
+						media := mime
+						content = append(content, canonical.Block{Index: uint64(len(content)), Kind: "file", Data: &canonical.FileContent{File: canonical.FileRef{URI: base64.StdEncoding.EncodeToString(entry.data), Mime: &media}}})
+						included = true
+					} else {
+						if !entry.pdfExtracted {
+							entry.pdfText, entry.pdfTruncated, entry.pdfErr = pdf.ExtractText(entry.data, maxInlinePDFTextBytes)
+							entry.pdfExtracted = true
+						}
+						if entry.pdfErr == nil && strings.TrimSpace(entry.pdfText) != "" {
+							body := entry.pdfText
+							if entry.pdfTruncated {
+								body += "\n[PDF text truncated]"
+							}
+							content = append(content, canonical.Text(uint64(len(content)), "Attachment: "+attachment.Spec.Name+"\n"+body))
+							included = true
+						}
+					}
 				case len(entry.data) <= 1<<20 && utf8.Valid(entry.data) && !strings.ContainsRune(string(entry.data), 0) && (strings.HasPrefix(mime, "text/") || mime == "application/json" || mime == "application/xml" || mime == "application/yaml" || mime == "application/octet-stream"):
 					content = append(content, canonical.Text(uint64(len(content)), "Attachment: "+attachment.Spec.Name+"\n"+string(entry.data)))
 					included = true
 				}
 				if included {
-					remaining -= uint64(len(entry.data))
+					remaining -= min(remaining, uint64(len(entry.data)))
 				}
 			}
 			descriptor, _ := json.Marshal(map[string]any{"id": id, "name": attachment.Spec.Name, "media_type": attachment.Spec.MediaType, "size": attachment.Spec.Size})
@@ -163,6 +188,8 @@ func (r *Runtime) hydrateAttachments(x *execution, records []canonical.Record) (
 				switch {
 				case entry.referenceOnly:
 					note += "\nImage contents could not be prepared; only its reference is included."
+				case entry.pdfExtracted:
+					note += "\n" + pdfAttachmentNote(entry.pdfErr)
 				case !image:
 					note += "\n" + attachmentReadNote
 				case canInspect && attachment.Spec.Size <= protocol.MAX_IMAGE_BYTES:
@@ -205,10 +232,26 @@ func nodeAttachmentCode(err error) protocol.ErrorCode {
 	return protocol.ErrorCodeInternal
 }
 
+// attachmentPDFSupported reports whether the provider wire format accepts a
+// native binary PDF file part (Anthropic document, Gemini inlineData, OpenAI
+// Responses input_file). Other APIs receive extracted PDF text instead.
 func attachmentPDFSupported(api protocol.ConversationModelApi) bool {
 	switch api.Family() {
-	case protocol.ConversationModelApiResponses, protocol.ConversationModelApiChatCompletions, protocol.ConversationModelApiAnthropic, protocol.ConversationModelApiGemini, protocol.ConversationModelApiAzureOpenAi:
+	case protocol.ConversationModelApiResponses, protocol.ConversationModelApiAnthropic, protocol.ConversationModelApiGemini:
 		return true
 	}
 	return false
+}
+
+func pdfAttachmentNote(err error) string {
+	switch {
+	case errors.Is(err, pdf.ErrEncrypted):
+		return "PDF attachment is encrypted; its text could not be extracted."
+	case errors.Is(err, pdf.ErrPDFTooLarge):
+		return "PDF attachment exceeds the size limit for text extraction."
+	case err != nil:
+		return "PDF attachment could not be decoded as text."
+	default:
+		return "PDF attachment contains no extractable text (it may contain only scanned images)."
+	}
 }
