@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -323,5 +324,101 @@ func TestMeasuredCheckpointFoldsOnlyRetainedOlderResults(t *testing.T) {
 	replay, err := json.Marshal(pressureProjection(restored, new(output.Cache), true))
 	if err != nil || !bytes.Equal(replay, want) {
 		t.Fatal("cold replay changed checkpoint projections")
+	}
+}
+
+func TestOCRListingReadbackFromTruncatedPreview(t *testing.T) {
+	t.Parallel()
+	// This build has no local OCR installer. Supply its listing shape through
+	// a fixture tool, then use the real batch projection and read_tool_output.
+	models := make([]string, 240)
+	for i := range models {
+		models[i] = fmt.Sprintf("ocr-model-%03d-recognition", i)
+	}
+	listing, err := json.Marshal(map[string]any{"models": models})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := objectTool("fixture_ocr", true, true, func(_ context.Context, req canonical.ToolRequest) ToolResult {
+		if req.ID == "ocr-models" {
+			return ToolResult{Value: json.RawMessage(listing)}
+		}
+		return ToolResult{Value: map[string]bool{"available": true}}
+	})
+	// Ten calls share 32 KiB, with a 4 KiB minimum per call.
+	batch := []fantasy.StreamPart{call("ocr-models", "fixture_ocr", `{}`)}
+	for i := range 9 {
+		batch = append(batch, call(fmt.Sprintf("other-%d", i), "fixture_ocr", fmt.Sprintf(`{"id":%d}`, i)))
+	}
+	result := func(request fantasy.Call, id string) string {
+		for _, message := range request.Prompt {
+			for _, part := range message.Content {
+				if reply, ok := fantasy.AsMessagePart[fantasy.ToolResultPart](part); ok && reply.ToolCallID == id {
+					if output, ok := reply.Output.(fantasy.ToolResultOutputContentText); ok {
+						return output.Text
+					}
+				}
+			}
+		}
+		return ""
+	}
+	m := &scriptedModel{scripts: []script{
+		response(append(batch, finish())...),
+		func(ctx context.Context, request fantasy.Call, yield func(fantasy.StreamPart) bool) {
+			var receipt struct {
+				Output protocol.ToolOutputOutputReference `json:"output"`
+			}
+			if err := json.Unmarshal([]byte(result(request, "ocr-models")), &receipt); err != nil {
+				t.Errorf("decode OCR preview: %v", err)
+			}
+			ref, _ := json.Marshal(receipt.Output)
+			response(call("ocr-readback", "read_tool_output", `{"output":`+string(ref)+`,"offset":0}`), finish())(ctx, request, yield)
+		},
+		response(text("Done"), finish()),
+	}}
+	f := newFixture(t, m, list)
+	f.start()
+	f.waitRun(f.submit("Read the complete listing."), protocol.ConversationStatusCompleted)
+	if m.count() != 3 {
+		t.Fatalf("got %d calls, want 3", m.count())
+	}
+	previewText := result(m.calls[1], "ocr-models")
+	readback := result(m.calls[2], "ocr-readback")
+	var preview struct {
+		Output     protocol.ToolOutputOutputReference `json:"output"`
+		Truncated  bool                               `json:"preview_truncated"`
+		Bytes      int                                `json:"bytes"`
+		Head       string                             `json:"head"`
+		HeadBytes  int                                `json:"head_bytes"`
+		Tail       string                             `json:"tail"`
+		TailOffset int                                `json:"tail_offset"`
+	}
+	if err := json.Unmarshal([]byte(previewText), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if !preview.Truncated || preview.Bytes <= 4<<10 || len(previewText) > 4<<10 ||
+		preview.Output.Call != "ocr-models" || preview.Output.Revision == "" ||
+		preview.Head == "" || preview.Tail == "" || preview.HeadBytes != len(preview.Head) ||
+		preview.HeadBytes >= preview.TailOffset || preview.TailOffset != preview.Bytes-len(preview.Tail) {
+		t.Fatalf("invalid OCR preview: %.300q", previewText)
+	}
+	// read_tool_output renders the original bytes between a range header and a JSON cursor.
+	_, rest, _ := strings.Cut(readback, "\n")
+	if len(rest) <= preview.Bytes || rest[preview.Bytes] != '\n' {
+		t.Fatalf("expected %d OCR bytes before the readback cursor: %.300q", preview.Bytes, readback)
+	}
+	original, cursor := rest[:preview.Bytes], rest[preview.Bytes+1:]
+	var footer struct {
+		Output     protocol.ToolOutputOutputReference `json:"output"`
+		NextOffset json.RawMessage                    `json:"next_offset"`
+	}
+	if err := json.Unmarshal([]byte(cursor), &footer); err != nil || footer.Output != preview.Output || string(footer.NextOffset) != "null" {
+		t.Fatalf("invalid OCR readback cursor %.300q: %v", cursor, err)
+	}
+	if !strings.HasPrefix(original, preview.Head) || !strings.HasSuffix(original, preview.Tail) {
+		t.Fatalf("OCR readback did not match the complete %d-byte result: %.300q", preview.Bytes, original)
+	}
+	if original != string(listing) {
+		t.Fatal("the recovered OCR listing differs from the complete tool result")
 	}
 }
