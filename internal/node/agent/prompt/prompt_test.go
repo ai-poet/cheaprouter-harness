@@ -61,6 +61,17 @@ func TestSystemPromptByteStable(t *testing.T) {
 	}
 }
 
+func TestSharedExecutionGuidance(t *testing.T) {
+	for _, child := range []bool{false, true} {
+		instructions := Instruction(child)
+		for _, phrase := range []string{"Batch independent", "reuse unchanged results", "`read_command` polling", "do not turn diagnosis or planning into implementation", "Respect denials"} {
+			if strings.Count(instructions, phrase) != 1 {
+				t.Errorf("expected %q once for child=%t", phrase, child)
+			}
+		}
+	}
+}
+
 func TestPendingContextTracksRollingBoundary(t *testing.T) {
 	turn, now := protocol.NewTurnID(), time.Unix(1, 0)
 	user := func(text string) canonical.Record {
