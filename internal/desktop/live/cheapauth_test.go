@@ -1619,3 +1619,242 @@ func TestAccountBalanceRefreshDiscardsStaleGeneration(t *testing.T) {
 		t.Fatalf("stale response after logout overwrote account: stage=%d account=%+v", d2.account().Stage, d2.account().Account)
 	}
 }
+
+func TestMergeCheapProviderOverrides(t *testing.T) {
+	t.Parallel()
+	id := providers.CheapRouterLaneID(core.LaneClaude)
+	customCompaction := uint32(400000)
+	customName := "My Custom Sonnet"
+
+	existing := protocol.DefaultConversationProvider()
+	existing.ID, existing.Revision, existing.Name = id, 5, "CheapRouter - Claude"
+	existing.Api, existing.Authentication = protocol.ConversationModelApiAnthropic, protocol.AuthenticationApiKey
+	existing.Endpoint, existing.Enabled = "https://gw.example.test/v1/messages", true
+	existing.DefaultModel = "claude-sonnet-4-6"
+
+	edited := protocol.DefaultConversationModel()
+	edited.ID, edited.DisplayName = "claude-sonnet-4-6", &customName
+	edited.Context, edited.Output, edited.CompactionTokens = 999999, 16384, &customCompaction
+	edited.CustomCapabilities, edited.Vision, edited.Tools, edited.Reasoning = true, false, true, true
+	edited.Efforts = []protocol.Effort{{Kind: "low"}, {Kind: "medium"}}
+	edited.DefaultEffort = protocol.Effort{Kind: "medium"}
+
+	unspecified := protocol.DefaultConversationModel()
+	unspecified.ID = "claude-unspecified"
+	unspecified.Context, unspecified.Output = 0, 0
+
+	tight := protocol.DefaultConversationModel()
+	tight.ID = "claude-tight"
+	tight.Context, tight.Output = 16000, 0
+
+	removed := protocol.DefaultConversationModel()
+	removed.ID, removed.Context = "claude-removed", 555555
+
+	existing.Models = []protocol.ConversationModel{edited, unspecified, tight, removed}
+
+	gw := protocol.DefaultConversationProvider()
+	gw.ID, gw.Name = id, "CheapRouter - Claude"
+	gw.Api, gw.Authentication = protocol.ConversationModelApiAnthropic, protocol.AuthenticationApiKey
+	gw.Endpoint, gw.Enabled = "https://gw.example.test/v1/messages", true
+	gw.DefaultModel = "claude-sonnet-4-6"
+
+	gwEdited := protocol.DefaultConversationModel()
+	gwEdited.ID, gwEdited.Context, gwEdited.Output, gwEdited.Tools, gwEdited.Reasoning = "claude-sonnet-4-6", 200000, 64000, true, true
+	gwEdited.Efforts = []protocol.Effort{{Kind: "low"}, {Kind: "high"}}
+	gwEdited.DefaultEffort = protocol.Effort{Kind: "high"}
+
+	gwUnspecified := protocol.DefaultConversationModel()
+	gwUnspecified.ID, gwUnspecified.Context, gwUnspecified.Output, gwUnspecified.Tools = "claude-unspecified", 128000, 8192, true
+
+	gwTight := protocol.DefaultConversationModel()
+	gwTight.ID, gwTight.Context, gwTight.Output, gwTight.Tools = "claude-tight", 200000, 32768, true
+
+	gwAdded := protocol.DefaultConversationModel()
+	gwAdded.ID, gwAdded.Context, gwAdded.Output, gwAdded.Tools = "claude-added", 150000, 16384, true
+
+	gw.Models = []protocol.ConversationModel{gwEdited, gwUnspecified, gwTight, gwAdded}
+
+	merged := mergeCheapProviderOverrides(gw, existing)
+	if err := providers.ValidateConfiguration(merged); err != nil {
+		t.Fatalf("merged provider failed validation: %v", err)
+	}
+	if merged.Revision != existing.Revision {
+		t.Fatalf("Revision = %d, want %d", merged.Revision, existing.Revision)
+	}
+	if gw.Models[0].Context != 200000 {
+		t.Fatalf("merge mutated input gateway slice: got %d", gw.Models[0].Context)
+	}
+	byID := map[string]protocol.ConversationModel{}
+	for _, m := range merged.Models {
+		byID[m.ID] = m
+	}
+	if len(byID) != 4 {
+		t.Fatalf("model count = %d, want 4", len(byID))
+	}
+	if _, ok := byID["claude-removed"]; ok {
+		t.Fatal("removed gateway model should not be kept")
+	}
+	gotEdited := byID["claude-sonnet-4-6"]
+	if gotEdited.Context != 999999 || gotEdited.Output != 16384 || gotEdited.CompactionTokens == nil || *gotEdited.CompactionTokens != 400000 {
+		t.Fatalf("edited limits not preserved: %+v", gotEdited)
+	}
+	if gotEdited.DisplayName == nil || *gotEdited.DisplayName != customName || !gotEdited.CustomCapabilities || gotEdited.Vision || gotEdited.DefaultEffort.Kind != "medium" {
+		t.Fatalf("edited metadata not preserved: %+v", gotEdited)
+	}
+	if got := byID["claude-unspecified"]; got.Context != 128000 || got.Output != 8192 {
+		t.Fatalf("zero existing limits should adopt gateway limits: %+v", got)
+	}
+	if got := byID["claude-tight"]; got.Context != 16000 || got.Output != 16000 {
+		t.Fatalf("output should clamp to preserved smaller context: %+v", got)
+	}
+	if got := byID["claude-added"]; got.Context != 150000 || got.Output != 16384 {
+		t.Fatalf("newly added model should keep gateway limits: %+v", got)
+	}
+
+	// Switching wire protocol (e.g. Gemini -> Anthropic) drops incompatible efforts while keeping Context.
+	existingGemini := existing
+	existingGemini.Api = protocol.ConversationModelApiGemini
+	geminiModel := protocol.DefaultConversationModel()
+	geminiModel.ID, geminiModel.Context, geminiModel.Reasoning = "claude-sonnet-4-6", 888888, true
+	geminiModel.Efforts = []protocol.Effort{{Kind: "none"}, {Kind: "high"}}
+	geminiModel.DefaultEffort = protocol.Effort{Kind: "none"}
+	existingGemini.Models = []protocol.ConversationModel{geminiModel}
+
+	crossAPI := mergeCheapProviderOverrides(gw, existingGemini)
+	if err := providers.ValidateConfiguration(crossAPI); err != nil {
+		t.Fatalf("cross-API merge failed validation: %v", err)
+	}
+	if crossAPI.Models[0].Context != 888888 || crossAPI.Models[0].DefaultEffort.Kind != "high" {
+		t.Fatalf("cross-API merge = %+v, want Context=888888 and gateway default effort high", crossAPI.Models[0])
+	}
+}
+
+func TestCheapSyncAndAccountSwitchPreserveManualContext(t *testing.T) {
+	gateway := newCheapGateway(t)
+	gateway.groupsBody = `{"code":0,"data":[` +
+		`{"id":11,"name":"Claude 主组","platform":"anthropic","status":"active"},` +
+		`{"id":12,"name":"Claude 备用组","platform":"anthropic","status":"active"}` +
+		`]}`
+	gateway.keysBody = `{"code":0,"data":{"items":[` +
+		`{"id":1,"key":"` + cheapTestKey + `","status":"active"},` +
+		`{"id":11,"key":"sk-group-11-active","group_id":11,"status":"active"},` +
+		`{"id":12,"key":"sk-group-12-active","group_id":12,"status":"active"}` +
+		`],"total":3}}`
+	gateway.catalogBody = `{"code":0,"data":{"items":[` +
+		`{"model":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6","billing_mode":"token","context_window":200000,"best_group":{"id":11},"other_groups":[{"group":{"id":12}}]},` +
+		`{"model":"claude-removed","display_name":"Claude Removed","billing_mode":"token","context_window":100000,"best_group":{"id":11}}` +
+		`]}}`
+
+	d := openCheapDesktop(t, func(d *cheapDesktop) {
+		store, err := core.NewStore(d.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Save(core.Credentials{
+			AccessToken:  cheapTestAccess,
+			RefreshToken: cheapTestRefresh,
+			ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+			Endpoint:     gateway.URL,
+			APIKey:       cheapTestKey,
+			LaneBindings: map[string]core.LaneBinding{
+				core.LaneClaude: {GroupID: 11, APIKey: "sk-group-11-active"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	claudeID := providers.CheapRouterLaneID(core.LaneClaude)
+	d.await("initial sync ready with Claude lane", func() bool {
+		p := d.provider(claudeID)
+		return d.account().Stage == cheapauthui.Ready && p != nil && p.Enabled && len(p.Models) == 2
+	})
+
+	// User manually edits claude-sonnet-4-6 Context to 999999 (and sets a compaction trigger).
+	edited := *d.provider(claudeID)
+	edited.Models = slices.Clone(edited.Models)
+	compaction := uint32(500000)
+	for i := range edited.Models {
+		if edited.Models[i].ID == "claude-sonnet-4-6" {
+			edited.Models[i].Context = 999999
+			edited.Models[i].CompactionTokens = &compaction
+		}
+	}
+	d.do(protocol.Command{Kind: "save_provider", Data: protocol.CommandSaveProviderPayload{
+		Provider:         edited,
+		ExpectedRevision: edited.Revision,
+	}})
+	d.await("manual edit visible in snapshot", func() bool {
+		p := d.provider(claudeID)
+		if p == nil {
+			return false
+		}
+		for _, m := range p.Models {
+			if m.ID == "claude-sonnet-4-6" && m.Context == 999999 {
+				return true
+			}
+		}
+		return false
+	})
+
+	findModel := func(p *protocol.ConversationProvider, id string) (protocol.ConversationModel, bool) {
+		if p == nil {
+			return protocol.ConversationModel{}, false
+		}
+		for _, m := range p.Models {
+			if m.ID == id {
+				return m, true
+			}
+		}
+		return protocol.ConversationModel{}, false
+	}
+
+	// 1. Same-account re-sync must preserve manual Context.
+	d.runtime.startCheapSync(d.runtime.cheapAuth, d.runtime.cheapAuth.generation)
+	d.await("same-account re-sync completes", func() bool { return d.account().Stage == cheapauthui.Ready })
+	if m, ok := findModel(d.provider(claudeID), "claude-sonnet-4-6"); !ok || m.Context != 999999 {
+		t.Fatalf("after re-sync claude-sonnet-4-6 = %+v (ok=%v), want Context=999999", m, ok)
+	}
+
+	// 2. Switching the lane's group to another group that serves the model must preserve manual Context.
+	targetGroup := int64(12)
+	d.account().SelectLaneGroup(core.LaneClaude, &targetGroup)
+	d.await("group switch completes", func() bool {
+		return !d.account().SwitchingGroup && d.account().LaneBindings[core.LaneClaude] == 12
+	})
+	if m, ok := findModel(d.provider(claudeID), "claude-sonnet-4-6"); !ok || m.Context != 999999 {
+		t.Fatalf("after group switch claude-sonnet-4-6 = %+v (ok=%v), want Context=999999", m, ok)
+	}
+
+	// 3. Logging out and signing in with another account whose catalog adds a new model and drops claude-removed.
+	d.account().Logout()
+	d.await("logout disables managed provider", func() bool {
+		p := d.provider(claudeID)
+		return d.account().Stage == cheapauthui.SignedOut && !d.account().LoggingOut && p != nil && !p.Enabled
+	})
+	gateway.set(func() {
+		gateway.catalogBody = `{"code":0,"data":{"items":[` +
+			`{"model":"claude-sonnet-4-6","display_name":"Claude Sonnet 4.6","billing_mode":"token","context_window":200000,"best_group":{"id":11}},` +
+			`{"model":"claude-new","display_name":"Claude New","billing_mode":"token","context_window":150000,"best_group":{"id":11}}` +
+			`]}}`
+	})
+	d.signInWithCode(gateway)
+	d.await("new account sync enables Claude lane with updated models", func() bool {
+		p := d.provider(claudeID)
+		if p == nil || !p.Enabled || len(p.Models) != 2 {
+			return false
+		}
+		_, hasNew := findModel(p, "claude-new")
+		return hasNew
+	})
+
+	p := d.provider(claudeID)
+	if m, ok := findModel(p, "claude-sonnet-4-6"); !ok || m.Context != 999999 || m.CompactionTokens == nil || *m.CompactionTokens != 500000 {
+		t.Fatalf("after account switch claude-sonnet-4-6 = %+v (ok=%v), want Context=999999 CompactionTokens=500000", m, ok)
+	}
+	if m, ok := findModel(p, "claude-new"); !ok || m.Context != 150000 {
+		t.Fatalf("after account switch claude-new = %+v (ok=%v), want Context=150000", m, ok)
+	}
+	if _, ok := findModel(p, "claude-removed"); ok {
+		t.Fatal("removed model should not appear after account switch")
+	}
+}

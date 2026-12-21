@@ -44,6 +44,11 @@ func (files *Files) ReadLineRanges(ctx context.Context, relative string, offset,
 	if err != nil {
 		return protocol.FileLines{}, fileIOFault(err)
 	}
+	if isPDFPath(relative) {
+		if handled, page, err := readPDFLines(file, before, relative, offset, limit, expected, ranges, control); handled {
+			return page, err
+		}
+	}
 	page := protocol.FileLines{Path: relative, Offset: offset, Lines: []protocol.FileLine{}}
 	hash := blake3.New(32, nil)
 	var buffer [8192]byte
