@@ -234,3 +234,85 @@ func TestPersonalConfigurationCacheNeverFallsBackToExecutor(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConfigurationCacheRetainsUnavailableModelsWithoutAuthorizingThem(t *testing.T) {
+	t.Parallel()
+	storage, node, controller, ctx := controllerCacheFixture(t)
+	provider := providerFixture()
+	provider.Revision = 1
+	missing := protocol.RoleModel{Provider: protocol.NewProviderID(), Model: "removed"}
+	role := protocol.DefaultRoleProfile()
+	role.ID, role.Key, role.Name, role.Model, role.Revision = protocol.NewRoleID(), "reviewer", "Reviewer", &missing, 1
+	team := protocol.DefaultTeamProfile()
+	team.ID, team.Key, team.Name, team.Revision = protocol.NewTeamID(), "reviewers", "Reviewers", 1
+	team.Members, team.Lead, team.Model = []protocol.RoleID{role.ID}, &role.ID, &missing
+	team.MemberModels = map[protocol.RoleID]protocol.RoleModel{role.ID: missing}
+	media := protocol.DefaultMediaSettings()
+	media.Revision = 1
+	media.Bindings = map[protocol.MediaKind]*protocol.MediaBinding{
+		protocol.MediaKindImage: {Provider: missing.Provider, Model: missing.Model},
+		protocol.MediaKindVideo: {Provider: provider.ID, Model: provider.DefaultModel},
+	}
+	if err := storage.Node.Write(ctx, func(db *sql.Conn) error {
+		for _, record := range []struct {
+			category, id string
+			body         any
+		}{
+			{"providers", provider.ID.String(), provider},
+			{"roles", role.ID.String(), role},
+			{"teams", team.ID.String(), team},
+			{"personal:media", "default", media},
+		} {
+			if _, err := applyConfigurationCache(ctx, db, node, controller, protocol.ConfigurationManifest{
+				Source: controller, Category: record.category, Revision: 1,
+				Records: []protocol.ConfigurationFollowRecord{followRecord(t, record.id, 1, record.body, nil)},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Node.Read(ctx, func(db *sql.Conn) error {
+		sel := protocol.TeamSelection{ID: team.ID, Revision: &team.Revision}
+		saved, err := ReadSelectedTeam(ctx, db, sel)
+		if err != nil || saved.Model == nil || *saved.Model != missing || saved.MemberModels[role.ID] != missing {
+			return fmt.Errorf("lost team selection: %+v, %v", saved, err)
+		}
+		member, err := readTeamMember(ctx, db, role.ID)
+		if err != nil || member.Model == nil || *member.Model != missing {
+			return fmt.Errorf("lost role selection: %+v, %v", member, err)
+		}
+		if _, err := CaptureSessionRoles(ctx, db, node, protocol.ConversationExecutionTeam, &sel, nil); !providerFixtureFault(err, protocol.ErrorCodeNotConfigured) {
+			return fmt.Errorf("missing explicit team assignment did not block capture: %v", err)
+		}
+		effective := protocol.RoleModel{Provider: provider.ID, Model: provider.DefaultModel}
+		roles, err := CaptureSessionRoles(ctx, db, node, protocol.ConversationExecutionTeam, &sel, map[protocol.RoleID]protocol.RoleModel{role.ID: effective})
+		if err != nil || roles.Models[role.ID] != effective || len(roles.Providers) != 1 || roles.Providers[0].ID != provider.ID {
+			return fmt.Errorf("effective override did not replace the missing member model: %v", err)
+		}
+		settings, err := ReadMediaSettings(ctx, db)
+		if err != nil {
+			return err
+		}
+		capture, err := CaptureMedia(ctx, db)
+		if err != nil {
+			return err
+		}
+		for kind, want := range media.Bindings {
+			if got := settings.Bindings[kind]; got == nil || *got != *want || !slices.Contains(settings.Unavailable, kind) {
+				return fmt.Errorf("lost unavailable %s binding", kind)
+			}
+			if assignment, ok := capture[kind]; !ok || assignment.Model != want.Model || assignment.Provider != nil {
+				return fmt.Errorf("unavailable %s binding allowed execution or fallback", kind)
+			}
+		}
+		if p, listed, err := mediaProvider(ctx, db, protocol.MediaKindVideo, *media.Bindings[protocol.MediaKindVideo]); err != nil || !listed || p != nil {
+			return fmt.Errorf("expected a listed but unsupported video model: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
