@@ -3,6 +3,78 @@
 Release entries supply the corresponding GitHub Release notes. A version is
 released only after its entry is here.
 
+## [0.5.11](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.11) — 2026-12-21
+
+引入工具输出准入与可恢复回执、审批与选择定时自动决策（两分钟倒计时后自动采用推荐），并支持模型 provider 后台连接预热与稳定的 Responses 请求前缀；统一模型发现与插件媒体路由，改进会话恢复、分页稳定性和内存控制，新增附件 PDF 文本读取，并修复切换账号后模型分组上下文限制被重置。
+
+Adds tool-output admission with recoverable receipts and timed automatic decisions for approvals and choices (a two-minute countdown that adopts the recommendation), along with background model-provider connection prewarming and stable Responses request prefixes. Also unifies model discovery and plugin media routing, improves session recovery, pagination stability and memory control, adds attachment PDF text reading, and fixes grouped-model context limits resetting after account switches.
+
+### 新增 / Added
+
+- 新增内置 PDF 文本提取，附件 PDF 可直接读取并发送；上下文预算改用本地 token 计数
+
+  Adds built-in PDF text extraction so attached PDFs can be read and sent directly; context budgets now use local token counting
+
+- 工具输出准入与可恢复回执：超长输出按截断预览展示，可通过 read_tool_output 逐字节读回完整内容；重复文件读取按可见行合并
+
+  Tool-output admission with recoverable receipts: oversized output is shown as a truncated preview and can be read back byte for byte through read_tool_output; repeated file reads are merged by visible lines
+
+- 审批与选择在 120 秒后自动决策：审批自动允许本次并标记 timeout 来源，选择自动采用首个推荐项并保留 auto_at_ms
+
+  Approvals and choices decide automatically after 120 seconds: approvals allow the request and record the timeout source, while choices adopt the first recommended option and retain auto_at_ms
+
+- 新增 preconnect_model 后台连接预热命令，按当前用户启用的 provider/model 异步预建 TLS/HTTP 连接，不发送推理请求
+
+  Adds the non-persistent preconnect_model command to asynchronously prewarm TLS/HTTP connections for the current user's enabled providers and models without sending inference requests
+
+- 统一模型发现与插件媒体路由并保留首次登录；兼容 Gemini 托管图片响应并优先使用内联图像
+
+  Unifies model discovery and plugin media routing while preserving first login; adds compatibility with Gemini-hosted image responses and prefers inline images
+
+### 改进 / Improved
+
+- 稳定 Responses 请求前缀并按回合隔离路由，支持恢复重启前后的缓存比较；精简流与请求编码的重复解码和缓冲增长
+
+  Stabilizes Responses request prefixes and isolates routing per turn for cache comparison across restarts; reduces duplicate decoding and buffer growth in stream and request encoding
+
+- 移植实测上下文预算、检查点折叠与精简计划回执，压缩边界完整保留尚未结束的工具调用组；摘要统一使用最低推理强度并记录实际摘要配置
+
+  Ports measured context budgets, checkpoint folding and compact plan receipts, keeping unfinished tool-call groups intact at compaction boundaries; summaries use the lowest reasoning effort and record their actual configuration
+
+- 恢复被中断回合时保留已准入工具状态并展示恢复提示，恢复未落盘输入时排除项目任务板回合；分页保留最新子会话帧，为历史与媒体读取设置内存上限
+
+  Restoring interrupted turns keeps admitted tool state and shows a recovery notice, while unpersisted input recovery excludes project task-board turns; pagination retains the latest child-session frames, and history and media reads gain memory limits
+
+- 只读历史解码复用字符串缓冲并共享工具展示定义，输出投影预分配来源索引；技能目录从工具声明移至回合上下文，大技能源发现解除 64 技能上限
+
+  Read-only history decoding reuses string buffers and shares tool display definitions, and output projection preallocates its source index; the skill catalog moves from tool declarations to turn context, and large skill-source discovery lifts the 64-skill limit
+
+- 用量统计支持计价筛选与未计价令牌覆盖字段，区分缓存探测用量与上下文并保留最近回合的请求归因；会话统计跳过活动摘要遍历，检查点统计跳过文件哈希与完整补丁构建，后台按冷却周期释放闲置堆页
+
+  Usage requests add pricing filters and unpriced-token coverage, separating cache-probe usage from context and retaining recent-turn request attribution; session statistics skip activity summary traversal, checkpoint statistics skip file hashing and full patch construction, and idle heap pages are released on a cooldown cycle
+
+- 角色快照按生效的团队或会话覆盖模型捕获，WSL 预检等待 systemd 启动就绪；加固 Windows 升级校验与 PKCE 授权回调
+
+  Role snapshots capture the effective team or session override model, WSL preflight waits for systemd readiness; Windows upgrade validation and PKCE authorization callbacks are hardened
+
+### 修复 / Fixed
+
+- 修复切换账号后模型分组上下文限制被重置；流失败缺少诊断正文时不再误判为空 HTTP 响应
+
+  Fixes grouped-model context limits resetting after an account switch; stream failures without diagnostic bodies are no longer misclassified as empty HTTP responses
+
+- 委派任务转发父回合附件并校验所有权；多段响应文本保持对齐并尊重终端流失败事件
+
+  Delegated tasks forward parent-turn attachments with ownership checks; multi-part response text stays aligned and terminal stream failure events are respected
+
+- 修复插件 HTTP 未知结果的脱敏失败原因按阶段记录、插件链接下载校验与 provider 注销流程
+
+  Records redaction failure reasons for unknown plugin HTTP outcomes per stage, strengthens plugin link download validation and provider logout
+
+- 刷新内置模型目录元数据（保留剔除 concentrate 与 primalabs 的约定）
+
+  Refreshes bundled model catalog metadata while keeping the concentrate and primalabs exclusion convention
+
 ## [0.5.10](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.10) — 2026-12-16
 
 同步上游 v0.5.0 的 Persistent 模型传输、流恢复、事故诊断和异步日志轮转。桌面端新增 16 套配色、自定义背景、宽版设置、可拖拽标签与导航快捷键，并改进工具阶段、子代理和生成图布局；另修复 ACP 写超时与取消恢复、分页丢帧和工作树清理保护。
