@@ -16,7 +16,6 @@ import (
 	"charm.land/fantasy"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/canonical"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
-	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/operations"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/prompt"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/logging"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/store"
@@ -696,7 +695,7 @@ func (r *Runtime) runTools(x *execution, state store.AgentState, calls []canonic
 	}
 	allPlanUpdates := true
 	for _, call := range calls {
-		if call.Name != "update_plan" && call.Name != operations.Alias("progress", "update_plan") {
+		if !isPlanTool(call.Name) {
 			allPlanUpdates = false
 			break
 		}

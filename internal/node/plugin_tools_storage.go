@@ -58,7 +58,10 @@ func (node *Node) storageTools(inv *store.AgentInvocation, catalog *operations.C
 				if !store.ValidAgentProgress(progress) {
 					return workspaceToolFault(connectionFault(protocol.ErrorCodeInvalidRequest, "invalid task progress"))
 				}
-				return engine.ToolResult{Value: map[string]any{"progress": progress}}
+				return engine.ToolResult{
+					Value: map[string]any{"progress": progress},
+					Meta:  &map[string]json.RawMessage{engine.PlanReceiptKey: json.RawMessage(`true`)},
+				}
 			}
 			tools = append(tools, tool)
 			continue

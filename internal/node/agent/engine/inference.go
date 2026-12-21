@@ -189,7 +189,13 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 					parts = append(parts, text.Text)
 				}
 			}
-			inventory.Contexts = append(inventory.Contexts, observation.PersistedContext(strings.Join(parts, ""), nil))
+			// Attribute only the catalog emitted in this runtime section. A
+			// historical catalog that no longer matches remains injected text.
+			var catalog []string
+			if x.skillContext != "" && runtime.Notes != nil && runtime.Notes.Context != nil && runtime.Notes.Context.Parts["skills"] != "" {
+				catalog = []string{x.skillContext}
+			}
+			inventory.Contexts = append(inventory.Contexts, observation.PersistedContext(strings.Join(parts, ""), catalog))
 		}
 	}
 	if call.ProviderOptions == nil {
@@ -384,6 +390,18 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 		billing = billing[:len(billing)-1]
 		message.Usage = last.Message().Usage
 		out.record.Metadata.Execution = last.Metadata.Execution
+		if execution := out.record.Metadata.Execution; execution != nil && mainContextWindow(out.record) > mediumContextWindowThreshold {
+			for _, block := range message.Content {
+				if block.Kind == "tool_request" {
+					execution.CostAwareAdmission = true
+					execution.ColdPreviewBytes = coldPreviewBytes(out.record, &message)
+					execution.HotPrefixReserve = hotPrefixReserve(out.record, &message)
+					execution.FoldAtCompaction = deferToolFold(binding, x.inv.CompactionPercent, state.Records, out.record)
+					execution.PreservePaidSegment = preservePaidSegment(state.Records, out.record)
+					break
+				}
+			}
+		}
 	}
 	if finalHandoff && err == nil && x.ctx.Err() == nil {
 		var messageID string
@@ -451,7 +469,12 @@ func (r *Runtime) mainRequest(x *execution, binding model.Binding, state store.A
 			schemas[tool.Name] = captured.SchemaJSON
 		}
 	}
-	projected := x.output.Project(model.Answered(model.VisibleRecords(state.Records)))
+	projected := model.Answered(model.VisibleRecords(state.Records))
+	if !x.sessionRoute {
+		projectContextPressure(projected, state.Records, tools)
+	}
+	projected = x.output.Project(projected)
+	projectPlanReceipts(projected)
 	hydrated, attachmentAssets, err := r.hydrateAttachments(x, projected)
 	if err != nil {
 		return model.Request{}, err

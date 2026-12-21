@@ -139,14 +139,19 @@ func shouldCompact(binding model.Binding, state store.AgentState, percent uint8)
 	if last == nil || last.Role == canonical.Assistant {
 		return false
 	}
-	selected, _ := model.ResolvedModel(binding)
-	limit := uint64(selected.Context)
+	trigger := automaticTrigger(binding, percent)
+	return trigger != 0 && contextTokens(state.Records) > trigger && automaticFailures(binding, state.Records) < pauseAfter
+}
+
+// Use the same captured model override and compaction percentage when
+// deciding whether the next tool batch can rely on semantic compaction.
+func automaticTrigger(binding model.Binding, percent uint8) uint64 {
+	selected := capturedModel(binding)
 	budget := store.AgentCompactionBudget(selected, percent)
-	if budget == nil || budget.TriggerTokens == 0 || budget.TriggerTokens >= limit {
-		return false
+	if budget == nil || budget.TriggerTokens >= uint64(selected.Context) {
+		return 0
 	}
-	count := contextTokens(state.Records)
-	return count > budget.TriggerTokens && automaticFailures(binding, state.Records) < pauseAfter
+	return budget.TriggerTokens
 }
 
 // pauseAfter is how many automatic compactions in a row may fail before the

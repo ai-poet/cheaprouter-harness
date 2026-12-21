@@ -801,6 +801,16 @@ uses the captured model and defaults to 80% of its context window. Summaries do 
 delete original records or raw tool output. Context-length failures allow up to two
 reactive compactions.
 
+With `read_tool_output` available, non-session routes budget new previews
+per answered batch and replace eligible older results with recoverable call
+and revision references. The ordinary budget is 96 to 512 KiB. On windows
+above 256K tokens, consistent first-attempt cache measurements can reserve
+up to 1 MiB or defer folding to a successful checkpoint, with a 4 MiB
+backstop. Without a captured rate breakdown, cache protection uses measured
+token shares. The latest batch retains evidence, and the stored result stays
+intact. Newly validated plan snapshots use a short acknowledgement only in
+the model projection; older unmarked results replay unchanged.
+
 Project and personal instruction files are captured whole rather than using the
 128 KiB file-tool page size. Reads retain file confinement, cancellation, UTF-8
 validation and change detection. The existing history-frame capacity bounds raw
