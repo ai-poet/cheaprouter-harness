@@ -404,6 +404,15 @@ func TestAgentManagementTools(t *testing.T) {
 	})
 	t.Run("full permission", func(t *testing.T) {
 		var results map[string]string
+		var preview struct {
+			Output     protocol.ToolOutputOutputReference `json:"output"`
+			Truncated  bool                               `json:"preview_truncated"`
+			Bytes      int                                `json:"bytes"`
+			Head       string                             `json:"head"`
+			HeadBytes  int                                `json:"head_bytes"`
+			Tail       string                             `json:"tail"`
+			TailOffset int                                `json:"tail_offset"`
+		}
 		_, approvals, history := turn(t, protocol.WorkModeCode, protocol.PermissionFull, func(protocol.ConversationApproval) string {
 			t.Fatal("full permission must not ask")
 			return "deny"
@@ -424,7 +433,14 @@ func TestAgentManagementTools(t *testing.T) {
 				}
 			case 3:
 				id, revision := field(t, current, "agent", "id"), field(t, current, "agent", "revision")
+				// The plugins list exceeds the per-call admission budget: it arrives as
+				// a truncated preview whose output reference pages the full JSON back.
+				if err := json.Unmarshal([]byte(current["plugins"]), &preview); err != nil {
+					t.Errorf("decode plugins preview: %v", err)
+				}
+				ref, _ := json.Marshal(preview.Output)
 				return [][3]string{
+					{"plugins-readback", "read_tool_output", `{"output":` + string(ref) + `,"offset":0}`},
 					{"mcp-list", "manage_mcp", `{"action":"list"}`},
 					{"mcp-update", "manage_mcp", `{"action":"update","name":"mcp-fixture","expected_revision":` + field(t, current, "mcp-install", "revision") + `,"clear_credentials":["TOKEN"]}`},
 					{"plugin-remove", "manage_plugins", `{"action":"uninstall","name":"mcp-fixture","expected_revision":1}`},
@@ -474,31 +490,42 @@ func TestAgentManagementTools(t *testing.T) {
 			t.Fatalf("turn context omits the captured conversation revision: %q", prompts[0])
 		}
 		expect(t, results, map[string][]string{
-			"plugins":         {`"plugins":[`, `"name":"files"`, `"name":"roles-fixture"`, `"origin"`},
-			"inspect":         {`"summary":{`, `"name":"roles-fixture"`, `"issues":[]`},
-			"mcp-install":     {`"name":"mcp-fixture"`, `"standalone":true`, `"credential_slots":["TOKEN"]`, `"transport":"stdio"`},
-			"skills":          {`{"skills":[]}`},
-			"skill-uninstall": {"permission_denied", "only standalone skill packages can be managed by this tool"},
-			"agents":          {`{"agents":[`, `"key":"explore"`, `"revision":"1"`},
-			"agent":           {`"key":"reviewer"`, `"revision":"1"`},
-			"mcp-list":        {`"servers":[`, `"name":"mcp-fixture"`},
-			"mcp-update":      {`"name":"mcp-fixture"`, `"credential_slots":["TOKEN"]`, `"standalone":true`},
-			"plugin-remove":   {"invalid_request", "use manage_skills or manage_mcp for standalone packages"},
-			"edit":            {`"description":"Reviews changes"`, `"revision":"2"`},
-			"stale":           {"revision_conflict", "configuration revision changed; reload before editing"},
-			"team":            {`"key":"review"`, `"revision":"1"`, `"members":["`},
-			"teams":           {`"teams":[`, `"key":"review"`},
-			"roster":          {`"kind":"roles"`, `"key":"reviewer"`, `"revision":"2"`},
-			"mcp-remove":      {`"servers":[`, `"name":"github"`},
-			"apply":           {`"session":"`, `"roles":[{"id":"`, `"revision":"2"`},
-			"apply-stale":     {"revision_conflict"},
-			"apply-team":      {`"team":{"id":"`, `"roles":[`},
-			"keep":            {`"kind":"role"`, `"name":"Lead reviewer"`, `"revision":"3"`},
-			"assign":          {`"kind":"session_roles"`, `"roles":[]`},
-			"delete-team":     {`[]`},
-			"drop":            {`"kind":"roles"`, `"key":"explore"`},
-			"delete-missing":  {"not_found"},
+			"plugins":          {"read_tool_output"},
+			"plugins-readback": {`"plugins":[`, `"name":"files"`, `"name":"roles-fixture"`, `"origin"`},
+			"inspect":          {`"summary":{`, `"name":"roles-fixture"`, `"issues":[]`},
+			"mcp-install":      {`"name":"mcp-fixture"`, `"standalone":true`, `"credential_slots":["TOKEN"]`, `"transport":"stdio"`},
+			"skills":           {`{"skills":[]}`},
+			"skill-uninstall":  {"permission_denied", "only standalone skill packages can be managed by this tool"},
+			"agents":           {`{"agents":[`, `"key":"explore"`, `"revision":"1"`},
+			"agent":            {`"key":"reviewer"`, `"revision":"1"`},
+			"mcp-list":         {`"servers":[`, `"name":"mcp-fixture"`},
+			"mcp-update":       {`"name":"mcp-fixture"`, `"credential_slots":["TOKEN"]`, `"standalone":true`},
+			"plugin-remove":    {"invalid_request", "use manage_skills or manage_mcp for standalone packages"},
+			"edit":             {`"description":"Reviews changes"`, `"revision":"2"`},
+			"stale":            {"revision_conflict", "configuration revision changed; reload before editing"},
+			"team":             {`"key":"review"`, `"revision":"1"`, `"members":["`},
+			"teams":            {`"teams":[`, `"key":"review"`},
+			"roster":           {`"kind":"roles"`, `"key":"reviewer"`, `"revision":"2"`},
+			"mcp-remove":       {`"servers":[`, `"name":"github"`},
+			"apply":            {`"session":"`, `"roles":[{"id":"`, `"revision":"2"`},
+			"apply-stale":      {"revision_conflict"},
+			"apply-team":       {`"team":{"id":"`, `"roles":[`},
+			"keep":             {`"kind":"role"`, `"name":"Lead reviewer"`, `"revision":"3"`},
+			"assign":           {`"kind":"session_roles"`, `"roles":[]`},
+			"delete-team":      {`[]`},
+			"drop":             {`"kind":"roles"`, `"key":"explore"`},
+			"delete-missing":   {"not_found"},
 		})
+		// The preview is sized to the admission budget (~6 KiB here), not the raw
+		// 12 KiB list, so bound it by the raw bytes instead of a fixed size.
+		if !preview.Truncated || preview.Bytes <= 4<<10 || len(results["plugins"]) >= preview.Bytes ||
+			preview.Output.Call != "plugins" || preview.Output.Revision == "" ||
+			preview.Head == "" || preview.HeadBytes <= 0 || preview.HeadBytes > preview.Bytes {
+			t.Fatalf("invalid plugins preview: %.300q", results["plugins"])
+		}
+		if !strings.Contains(results["plugins-readback"], `"name":"roles-fixture"`) {
+			t.Fatalf("plugins readback omits the full JSON: %.300q", results["plugins-readback"])
+		}
 		for _, approval := range approvals {
 			if approval.Source != protocol.ConversationApprovalSourceFull || approval.State != protocol.ConversationApprovalStateApproved || approval.CanRemember {
 				t.Fatalf("full permission approval is not automatic: %+v", approval)
@@ -1072,7 +1099,7 @@ func TestAgentManagementTools(t *testing.T) {
 			return nil
 		})
 		expect(t, results, map[string][]string{
-			"plugins":       {`"name":"roles-fixture"`},
+			"plugins":       {"read_tool_output"},
 			"plugin-remove": {"permission_denied", "planning turns cannot change plugins"},
 			"mcp-list":      {`"servers":[`, `"name":"github"`, `"standalone":false`},
 			"mcp-install":   {"permission_denied", "MCP mutations are unavailable in Plan mode"},
