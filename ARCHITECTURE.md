@@ -851,7 +851,9 @@ Native attempts are recorded as compaction usage; Messages sums the billed
 iterations. Only the producing provider, API and model receive the native
 items. Another model receives the readable summary; for an opaque Responses
 window Sailry writes this summary lazily from the original records, without
-replacing the producing model's encrypted window.
+replacing the producing model's encrypted window. Only replay snapshots drop
+reasoning signatures covered by a readable handoff. The original records
+remain intact for full history reads and rewinds.
 
 Hidden history is filtered before attachment materialization. A successful
 compaction must reach a main request before another threshold compaction.

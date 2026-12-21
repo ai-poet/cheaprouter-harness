@@ -633,13 +633,13 @@ func (r *Runtime) load(ctx context.Context, session protocol.SessionID) (store.A
 }
 
 // reload decodes and hydrates only the records appended since previous. The
-// earlier records are shared with previous and are read-only for every step.
+// replay view shares unchanged records and keeps earlier snapshots read-only.
 func (r *Runtime) reload(ctx context.Context, session protocol.SessionID, previous store.AgentState) (store.AgentState, error) {
 	var state store.AgentState
 	err := r.db.Read(ctx, func(db *sql.Conn) error {
 		var reused int
 		var err error
-		state, reused, err = store.ExtendAgentState(ctx, db, session, previous)
+		state, reused, err = store.ExtendAgentReplayState(ctx, db, session, previous)
 		if err != nil {
 			return err
 		}
