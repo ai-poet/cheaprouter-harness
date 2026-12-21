@@ -185,6 +185,11 @@ func (r *Runtime) execute(x *execution) {
 		if !finishUnknown {
 			err = r.db.Write(ctx, finish)
 			if err == nil {
+				// A recovered commit can already have a successor. Handoff
+				// requires confirmation under the same publication lock.
+				if run.Status == protocol.ConversationStatusCompleted {
+					r.responsesHistory.CompleteAt(x.ctx, r.clock.Now())
+				}
 				break
 			}
 			fault, ok := errors.AsType[*protocol.Fault](err)
@@ -367,6 +372,7 @@ func (r *Runtime) turn(x *execution) error {
 	if err != nil {
 		return err
 	}
+	binding.Turn = inv.Run.Turn
 	languageModel, err := r.model(x.botModelContext(x.ctx), binding)
 	if err != nil {
 		return err

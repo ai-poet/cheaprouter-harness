@@ -52,6 +52,7 @@ type Attempt struct {
 	Categories         []protocol.ConversationObservationCategory
 	CompleteContext    bool
 	ReasoningStreamed  bool
+	ResponsesBoundary  *protocol.ConversationResponsesBoundary
 	PersistentFallback bool
 }
 

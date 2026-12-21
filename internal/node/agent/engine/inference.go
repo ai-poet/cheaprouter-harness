@@ -19,6 +19,44 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
 )
 
+// A completed turn ends with a hidden timing record, not a model attempt.
+// Never search past another turn or an unmeasured or interrupted reply.
+func restartPredecessor(records []canonical.Record, current protocol.TurnID) *protocol.ConversationObservationRequest {
+	var prior protocol.TurnID
+	for i := len(records) - 1; i >= 0; i-- {
+		rec := &records[i]
+		exec := rec.Metadata.Execution
+		if rec.Turn == (protocol.TurnID{}) || rec.Kind == "compaction" {
+			return nil
+		}
+		if rec.Turn == current && prior == (protocol.TurnID{}) && exec == nil {
+			if m := rec.Message(); m != nil && m.Role == canonical.Assistant {
+				return nil
+			}
+			continue
+		}
+		if prior == (protocol.TurnID{}) {
+			prior = rec.Turn
+		}
+		if rec.Turn != prior || prior == current || rec.Metadata.Input != nil {
+			return nil
+		}
+		if exec != nil && exec.Phases != nil && exec.Observation == nil && rec.Provenance.Author == "system" {
+			continue
+		}
+		m := rec.Message()
+		if exec == nil && (m == nil || m.Role != canonical.Assistant) {
+			continue
+		}
+		if exec == nil || exec.Observation == nil || exec.Observation.Turn != prior || exec.Retry != nil ||
+			m == nil || m.Role != canonical.Assistant || m.Error != nil || m.Finish == nil || !completedUsageRecord(*rec, m) {
+			return nil
+		}
+		return exec.Observation
+	}
+	return nil
+}
+
 type streamOutput struct {
 	sources  canonical.Sources
 	record   canonical.Record
@@ -105,6 +143,9 @@ func (r *Runtime) infer(x *execution, captured model.Binding, languageModel fant
 			x.renewedSecret = *binding.Secret
 		}
 		languageModel = x.renewedModel
+	}
+	if trace := observation.ResponsesTraceFrom(x.ctx); trace.RestartPending() {
+		trace.ConfirmRestart(restartPredecessor(state.Records, x.inv.Run.Turn), r.clock.Now())
 	}
 	finalHandoff := budget.handoff()
 	canDelegate := capturedModel(binding).Tools && !finalHandoff && findTool(x.tools, "spawn_agent") != nil
@@ -722,6 +763,7 @@ func (r *Runtime) observationRecord(x *execution, binding model.Binding, purpose
 	observed.HeadersUs, observed.ResponseUs = attempt.ResponseUs, attempt.ResponseUs
 	observed.RequestBytes, observed.DispatchUs, observed.RequestSentUs = attempt.RequestBytes, attempt.DispatchUs, attempt.RequestSentUs
 	observed.Categories, observed.CompleteContext = attempt.Categories, attempt.CompleteContext
+	observed.ResponsesBoundary = attempt.ResponsesBoundary
 	observed.ReasoningStreamed = attempt.ReasoningStreamed
 	observed.ElapsedUs = timing.ElapsedUs
 	observed.FirstTokenUs = timing.FirstTokenUs

@@ -868,6 +868,12 @@ Text estimates remain separate from provider-reported tokens. Attempt-relative
 timings distinguish HTTP dispatch after preparation, successful request write,
 response headers and first model content; unavailable transport facts stay absent.
 
+Responses streaming can reuse an opaque route only within one captured
+provider, session and turn. It is not part of the prompt or saved observations.
+For comparisons across turns, a clean shutdown can leave a single-use encrypted
+receipt of request shapes and counters. The next Node checks the user, project,
+worktree and last completed request before comparing it with a new attempt.
+
 Separately, a profile can opt into private HTTP traces for SDK inference and
 compaction. The transport copies the prepared request and the response bytes
 the SDK actually consumes. Attempt completion appends observation facts and

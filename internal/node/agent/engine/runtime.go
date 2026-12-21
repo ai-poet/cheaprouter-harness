@@ -14,6 +14,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/clock"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/feed"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
+	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/observation"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/operations"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/output"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/hooks"
@@ -26,6 +27,8 @@ import (
 
 // Options exposes the actual model and clock boundaries to deterministic tests.
 type Options struct {
+	ResponsesCheckpoint *observation.ResponsesCheckpoint
+
 	Python             *python.Manager
 	ValidateWorktree   func(context.Context, protocol.WorktreeID) error
 	Attachment         func(context.Context, protocol.TurnID, protocol.AttachmentID) (protocol.Attachment, bool, error)
@@ -60,6 +63,9 @@ type Options struct {
 }
 
 type Runtime struct {
+	responsesHistory    observation.ResponsesHistory // guarded by publication
+	responsesCheckpoint *observation.ResponsesCheckpoint
+
 	python            *python.Manager
 	validateWorktree  func(context.Context, protocol.WorktreeID) error
 	attachment        func(context.Context, protocol.TurnID, protocol.AttachmentID) (protocol.Attachment, bool, error)
@@ -185,7 +191,7 @@ func New(db *store.Handle, node protocol.NodeID, profile string, frames *feed.Hu
 	}
 	baseCtx := store.WithSmartApproval(store.WithPluginAvailability(context.Background(), options.PluginAvailability), options.SmartApproval)
 	ctx, cancel := context.WithCancel(model.WithRequestObserver(baseCtx, options.RequestObserver))
-	r := &Runtime{followUps: options.FollowUps, smartApproval: options.SmartApproval, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
+	r := &Runtime{responsesCheckpoint: options.ResponsesCheckpoint, followUps: options.FollowUps, smartApproval: options.SmartApproval, telemetry: options.Telemetry, working: options.Working, stopCommands: options.StopCommands, stopTransient: options.StopTransient, python: options.Python, validateWorktree: options.ValidateWorktree, attachment: options.Attachment, attachmentBytes: options.AttachmentBytes, db: db, node: node, profile: profile, feed: frames, publish: publish, clock: options.Clock, model: options.Model, cooldowns: options.Cooldowns, authorizeProvider: options.AuthorizeProvider, tools: options.Tools, toolsForTurn: options.ToolsForTurn, hooksForTurn: options.HooksForTurn, afterTurn: options.AfterTurn, turnCompletion: options.TurnCompletion, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), active: map[protocol.TurnID]*execution{}, children: map[protocol.TurnID]*delegatedChild{}, activity: make(chan struct{}), statistics: map[protocol.SessionID]bool{}}
 	if options.ApprovalAdvice {
 		r.approvalAdvice = &approvalAdviser{changed: make(chan struct{}), pending: make(map[approvalReviewKey]*approvalReview)}
 	}
@@ -217,6 +223,13 @@ func (r *Runtime) Start() { go r.run() }
 // joins their settlement after the command lanes have released their locks.
 func (r *Runtime) BeginStop() { r.cancel() }
 func (r *Runtime) Stop()      { r.BeginStop(); <-r.done }
+
+// SaveResponsesCheckpoint runs only after Stop, while the Node still owns the profile.
+func (r *Runtime) SaveResponsesCheckpoint() {
+	<-r.done
+	r.responsesCheckpoint.Save(&r.responsesHistory, r.clock.Now())
+}
+
 func (r *Runtime) Wake() {
 	r.mu.Lock()
 	if r.activity != nil {
@@ -242,6 +255,7 @@ func (r *Runtime) LockPublication() func() {
 }
 
 func (r *Runtime) run() {
+	r.responsesCheckpoint.Restore(&r.responsesHistory, r.clock.Now())
 	defer close(r.done)
 	defer func() {
 		r.workers.Wait()
@@ -317,6 +331,11 @@ func (r *Runtime) run() {
 			}
 			parent := r.startClaimedChild(inv)
 			ctx, cancel := context.WithCancel(store.WithCapturedUser(store.WithUser(parent, inv.User), inv.StorageUser))
+			scope := observation.ResponsesScope{User: inv.User.ID, StorageUser: inv.StorageUser, Worktree: inv.Session.Worktree}
+			if inv.Session.Project != nil {
+				scope.Project = *inv.Session.Project
+			}
+			ctx, trace := r.responsesHistory.StartScoped(ctx, inv.Session.ID, inv.Run.Turn, scope)
 			x := &execution{inv: inv, ctx: ctx, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1), guidance: make(chan struct{}, 1)}
 			// A turn has one owner. A claim that finds an earlier owner waits
 			// for it in its worker instead of taking its place.
@@ -351,6 +370,7 @@ func (r *Runtime) run() {
 			go func() {
 				defer r.workers.Done()
 				defer cancel()
+				defer trace.Clear()
 				if previous == nil || r.succeed(x, previous) {
 					r.executeOwned(x)
 				}

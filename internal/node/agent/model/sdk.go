@@ -80,6 +80,8 @@ type sdkModel struct {
 	// Prefer HTTP/1.1 only after it completed a stream that this captured
 	// model's HTTP/2 route reset.
 	preferHTTP1 atomic.Bool
+	// The engine creates a new client per turn and on credential renewal.
+	turnRoute atomic.Pointer[string]
 }
 type responseFacts struct {
 	// A short-lived token is not known when Run captures the static secrets.
@@ -116,10 +118,11 @@ func (stallError) Temporary() bool { return true }
 // stallBody cancels its request when no data arrives within the limit.
 type stallBody struct {
 	io.ReadCloser
-	limit   time.Duration
-	timer   *time.Timer
-	cancel  context.CancelFunc
-	stalled *atomic.Bool
+	limit         time.Duration
+	timer         *time.Timer
+	cancel        context.CancelFunc
+	stalled       *atomic.Bool
+	terminalHTTP1 bool
 }
 
 func (body *stallBody) Read(buffer []byte) (int, error) {
@@ -134,6 +137,12 @@ func (body *stallBody) Read(buffer []byte) (int, error) {
 
 func (body *stallBody) Close() error {
 	body.timer.Stop()
+	if body.terminalHTTP1 {
+		// Let net/http start its bounded asynchronous drain before cancellation
+		// can tear down the connection. Never wait for an SSE tail ourselves.
+		defer body.cancel()
+		return body.ReadCloser.Close()
+	}
 	body.cancel()
 	return body.ReadCloser.Close()
 }
@@ -187,6 +196,7 @@ func (transport responseTransport) RoundTrip(request *http.Request) (*http.Respo
 	}
 	response.Body = &stallBody{ReadCloser: response.Body, limit: transport.stall, timer: timer, cancel: cancel, stalled: stalled}
 	if capture := captureHeaders(request.Context(), response.StatusCode); capture != nil {
+		capture.observeTransport(request, response)
 		capture.gatewayID = gatewayRequestID(response.Header)
 		if capture.trace != nil {
 			capture.trace.Response(response)
@@ -194,6 +204,7 @@ func (transport responseTransport) RoundTrip(request *http.Request) (*http.Respo
 	}
 	if facts, ok := request.Context().Value(factsKey{}).(*responseFacts); ok {
 		facts.status, facts.headers = response.StatusCode, response.Header.Clone()
+		facts.headers.Del(responsesTurnHeader)
 		if response.StatusCode >= 400 {
 			// A failure body is a bounded diagnostic; its read error is not the transport's.
 			facts.body, _ = io.ReadAll(io.LimitReader(response.Body, maxFailureBody))

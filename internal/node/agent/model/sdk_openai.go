@@ -96,10 +96,14 @@ func (model *sdkModel) streamResponses(ctx context.Context, raw []byte, streamEn
 		option.WithRequestBody("application/json", raw),
 		option.WithResponseBodyInto(&response),
 		option.WithMiddleware(func(request *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+			trackRoute := model.prepareResponsesRoute(request, call)
 			response, err := next(request)
 			if err == nil && response != nil && response.Body != nil && response.StatusCode >= 200 && response.StatusCode < 300 {
 				mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 				if mediaType == "text/event-stream" {
+					if trackRoute {
+						model.rememberResponsesRoute(response.Header)
+					}
 					tail.ReadCloser = response.Body
 					response.Body = tail
 				}
@@ -336,6 +340,9 @@ func (model *sdkModel) streamResponses(ctx context.Context, raw []byte, streamEn
 	if !terminal {
 		emitter.fail(io.ErrUnexpectedEOF)
 		return
+	}
+	if body, ok := tail.ReadCloser.(*stallBody); ok && response.ProtoMajor == 1 {
+		body.terminalHTTP1 = true
 	}
 	if toolCount > 0 && !incomplete {
 		reason = fantasy.FinishReasonToolCalls

@@ -20,9 +20,10 @@ type Source struct {
 // Inventory belongs to one frozen model request, never a cached provider.
 // A nil inventory means provenance is unavailable; an empty one means known empty.
 type Inventory struct {
-	System   string
-	Sources  []Source
-	Contexts []Context
+	System       string
+	RuntimeMeter string `json:"-"`
+	Sources      []Source
+	Contexts     []Context
 }
 
 func (*Inventory) Options() {}
@@ -34,6 +35,11 @@ type Result struct {
 
 // Prepared inspects the final adapted body. It never changes or retains raw.
 func Prepared(raw []byte, inventory *Inventory) Result {
+	result, _ := prepare(raw, inventory, nil)
+	return result
+}
+
+func prepare(raw []byte, inventory *Inventory, trace *ResponsesTrace) (Result, *ResponsesShape) {
 	var body any
 	if err := json.Unmarshal(raw, &body); err != nil {
 		body = nil
@@ -53,10 +59,17 @@ func Prepared(raw []byte, inventory *Inventory) Result {
 		}
 	}
 	object, _ := body.(map[string]any)
+	var shape *ResponsesShape
+	if trace != nil && object != nil {
+		shape = trace.shape(raw, object)
+		if shape != nil && inventory != nil && inventory.RuntimeMeter != "" && object["instructions"] == inventory.RuntimeMeter {
+			shape.runtimeMeter = true
+		}
+	}
 	return Result{
 		Categories: result.Categories,
 		Complete:   result.Complete && object["previous_response_id"] == nil && object["previous_interaction_id"] == nil,
-	}
+	}, shape
 }
 
 func uniqueSources(sources []Source) []Source {

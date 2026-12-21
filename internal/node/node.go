@@ -24,6 +24,7 @@ import (
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/engine"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/feed"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/agent/model"
+	agentobs "github.com/ai-poet/cheaprouter-harness/internal/node/agent/observation"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/computer"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/externalbrowser"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/files"
@@ -311,7 +312,10 @@ func StartWithOptions(ctx context.Context, path string, options Options) (*Node,
 	value.modelFactory = options.Model
 	value.mediaPoll = model.MediaVideoPoll
 	value.telemetry = newTelemetry(options.Telemetry)
-	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{FollowUps: options.Model == nil || options.scriptedSuggestions, ApprovalAdvice: options.ApprovalAdvice, SmartApproval: options.SmartApproval, Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
+	seed := profile.Identity.SecretKey()
+	checkpoint := agentobs.NewResponsesCheckpoint(profile.Ownership.Path, seed)
+	clear(seed[:])
+	value.agent = engine.New(profile.Store.Node, value.ID(), profile.Ownership.Path, value.feed, value.publish, engine.Options{ResponsesCheckpoint: checkpoint, FollowUps: options.Model == nil || options.scriptedSuggestions, ApprovalAdvice: options.ApprovalAdvice, SmartApproval: options.SmartApproval, Cooldowns: value.cooldowns, RequestObserver: recordModelRequest, StopCommands: func(session protocol.SessionID) { value.processes.StopAll(session) }, StopTransient: func(session protocol.SessionID) { value.processes.StopTransient(session) }, Telemetry: value.telemetry, Working: value.power.Hold, Python: value.plugins.python, Model: value.newModel, AuthorizeProvider: value.authorizeTurnProvider, Attachment: value.capturedAttachment, AttachmentBytes: value.transfers.AttachmentBytes, ToolsForTurn: value.workspaceTools, HooksForTurn: value.turnHooks, TurnCompletion: value.turnCompletion, PluginAvailability: value.checkPluginAvailability})
 	if err := value.agent.Recover(ctx); err != nil {
 		cancel()
 		value.closeAuth()
@@ -483,6 +487,11 @@ func (node *Node) shutdown(grace time.Duration) {
 		{"commands, transfers and watchers", node.closeWorkspace},
 		// Every transfer worker has ended and storage is still open.
 		{"attachment collection", quiet(func() { node.collectAttachments(context.Background()) })},
+		{"responses diagnostics", quiet(func() {
+			if !node.abandoned.Load() && deadline.Err() == nil {
+				node.agent.SaveResponsesCheckpoint()
+			}
+		})},
 		{"storage", node.profile.Close},
 	}...)
 	var reached atomic.Int32
