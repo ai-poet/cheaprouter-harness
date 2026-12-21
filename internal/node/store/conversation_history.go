@@ -331,6 +331,66 @@ AND h.turn!=?3`, session.String(), string(selected), cursor)
 	return runs, next, nil
 }
 
+// readCheckpointHistory pages by the same visible recipients as historyRuns.
+// Keep the boundary even on pages with no files so a cached overview can stop
+// at its previous coverage without loading messages or probing every turn.
+func readCheckpointHistory(ctx context.Context, db *sql.Conn, session protocol.SessionID, before *protocol.TurnID, limit uint16) (protocol.ConversationHistory, error) {
+	value := protocol.DefaultConversationHistory()
+	if limit == 0 {
+		return value, invalid("history limit must be positive")
+	}
+	revision, err := historyRevision(ctx, db, session)
+	if err != nil {
+		return value, err
+	}
+	runs, next, err := historyRuns(ctx, db, session, before, min(limit, 100))
+	if err != nil {
+		return value, err
+	}
+	page := &value.Page
+	page.Session, page.Revision, page.NextBefore = session, revision, next
+	if len(runs) == 0 {
+		return value, nil
+	}
+	turns := make([]protocol.TurnID, len(runs))
+	for i, run := range runs {
+		turns[i] = run.Turn
+	}
+	ids, err := encode(turns)
+	if err != nil {
+		return value, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT j.key FROM json_each(?1) j
+        WHERE EXISTS (SELECT 1 FROM file_checkpoints f WHERE f.turn=CAST(j.value AS TEXT))`, string(ids))
+	if err != nil {
+		return value, err
+	}
+	defer rows.Close()
+	withFiles := make([]bool, len(runs))
+	for rows.Next() {
+		var index int
+		if err := rows.Scan(&index); err != nil {
+			return value, err
+		}
+		withFiles[index] = true
+	}
+	if err := rows.Err(); err != nil {
+		return value, err
+	}
+	for i, run := range runs {
+		if !withFiles[i] && (next == nil || run.Turn != *next) {
+			continue
+		}
+		page.Runs = append(page.Runs, protocol.ConversationRun{
+			Session: session, Origin: run.Origin, Worktree: run.Worktree, Turn: run.Turn,
+			Sequence: run.Sequence, Revision: run.Revision, Kind: run.Kind, Status: run.Status,
+			Joined: run.Joined, StartedMs: run.StartedMs, FinishedMs: run.FinishedMs,
+			Notices: []protocol.ConversationBackgroundNotice{},
+		})
+	}
+	return value, nil
+}
+
 func ReadConversation(ctx context.Context, db *sql.Conn, session protocol.SessionID, before *protocol.TurnID, limit uint16) (protocol.ConversationHistory, error) {
 	value := protocol.DefaultConversationHistory()
 	if limit == 0 {

@@ -505,6 +505,13 @@ func ReadAgentCommandForCaller(ctx context.Context, db *sql.Conn, node, caller p
 		value, err := ListConversationAssets(ctx, db, v.Session, v.Query)
 		return protocol.Output{Kind: "conversation_assets", Data: value}, err
 	case *protocol.CommandReadConversationPayload:
+		if v.OpeningPreview {
+			return protocol.Output{}, invalid("opening previews are not supported")
+		}
+		if v.CheckpointsOnly {
+			value, err := readCheckpointHistory(ctx, db, v.Session, v.Before, v.Limit)
+			return protocol.Output{Kind: "conversation", Data: value}, err
+		}
 		value, err := ReadConversation(ctx, db, v.Session, v.Before, v.Limit)
 		return protocol.Output{Kind: "conversation", Data: value}, err
 	case *protocol.CommandReadTurnPayload:
