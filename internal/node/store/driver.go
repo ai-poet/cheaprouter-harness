@@ -20,6 +20,11 @@ import (
 
 const allLeases = math.MaxInt64
 
+// Coalesce repeated page writes across short conversation commits. Bound the
+// log at a 1 MiB target because MVCC checkpoints block new snapshots during
+// COMMIT. The writer still syncs the log on every durable commit.
+const mvccCheckpointPragma = "PRAGMA mvcc_checkpoint_threshold=1048576"
+
 // Handle owns one file's writer and its independent read-only connection pool.
 type Handle struct {
 	path                string
@@ -147,9 +152,7 @@ func openConnections(ctx context.Context, path string) (_ *connections, result e
 		return nil, errors.New("Node database is not in MVCC or WAL mode")
 	}
 	if strings.EqualFold(mode, "mvcc") {
-		// MVCC checkpoints run inside COMMIT. Keep batches near 512 KiB
-		// without relaxing FULL durability.
-		if _, err := connection.ExecContext(ctx, "PRAGMA mvcc_checkpoint_threshold=527360"); err != nil {
+		if _, err := connection.ExecContext(ctx, mvccCheckpointPragma); err != nil {
 			return nil, err
 		}
 	}
