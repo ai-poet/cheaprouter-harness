@@ -189,7 +189,7 @@ func CheckNotificationAccess(ctx context.Context, db *sql.Conn, id protocol.Noti
 
 // TurnUser reads the admitted principal even after the submitting device leaves.
 func TurnUser(ctx context.Context, db *sql.Conn, id protocol.TurnID) (protocol.User, error) {
-	return readUser(ctx, db, `SELECT u.id,u.name,u.administrator,u.local,u.state,u.merged_into FROM turns t JOIN users u ON u.id=coalesce(t.user,(SELECT id FROM users WHERE local=1)) WHERE t.id=?1`, id.String())
+	return scanUser(db.QueryRowContext(ctx, "SELECT "+userColumns+" FROM turns t JOIN users u ON u.id=coalesce(t.user,(SELECT id FROM users WHERE local=1)) WHERE t.id=?1", id.String()))
 }
 
 func captureWorktreeUser(ctx context.Context, db *sql.Conn, id protocol.WorktreeID, user protocol.UserID) error {
