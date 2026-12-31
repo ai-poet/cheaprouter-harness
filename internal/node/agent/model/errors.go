@@ -334,9 +334,18 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			// A JSON string can be the entire upstream diagnostic.
 			_ = json.Unmarshal(provider.ResponseBody, &message)
 		}
-		for _, path := range [][]string{{"error", "message"}, {"response", "error", "message"}, {"message"}, {"detail"}, {"error"}, {"response", "error"}} {
-			if value := jsonString(body, path...); value != "" {
+		for _, path := range [][]string{
+			{"error", "message"}, {"response", "error", "message"}, {"message"},
+			{"detail"}, {"error", "detail"}, {"response", "error", "detail"},
+			{"error"}, {"response", "error"},
+		} {
+			if value := jsonString(body, path...); strings.TrimSpace(value) != "" {
 				message = value
+				// Gateways sometimes put the HTTP reason in message and
+				// the actual failure in detail. Never scan echoed input.
+				if status == http.StatusBadRequest && strings.EqualFold(strings.TrimSpace(value), http.StatusText(status)) {
+					continue
+				}
 				break
 			}
 		}
@@ -383,6 +392,11 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			}
 			upstreamRateLimit = strings.Contains(rateDiagnostic, "upstream rate limit exceeded")
 		}
+		// A stream can fail inside a successful HTTP response. Some gateways
+		// send only the diagnostic instead of a typed error event.
+		streamInterrupted := anyCode(codes, "upstream_stream_interrupted", "upstream_stream_timeout") ||
+			strings.EqualFold(strings.TrimSpace(diagnostic), "Upstream response stream was interrupted") ||
+			strings.EqualFold(strings.TrimSpace(diagnostic), "Upstream response stream timed out")
 		switch {
 		case status >= 300 && status <= 399:
 			f.Kind = InvalidRequest
@@ -412,9 +426,12 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			f.Kind = Unavailable
 		case errors.Is(provider.Cause, context.Canceled):
 			f.Kind = Cancelled
+		case status == http.StatusBadRequest && streamInterrupted:
+			// A gateway can wrap an upstream stream failure in HTTP 400.
+			f.Kind = Unavailable
 		case status >= 400 && status <= 499:
 			f.Kind = InvalidRequest
-		case anyCode(codes, "unavailable", "upstream_stream_interrupted") || strings.EqualFold(strings.TrimSpace(message), "Upstream response stream was interrupted"):
+		case anyCode(codes, "unavailable") || streamInterrupted:
 			f.Kind = Unavailable
 		case errors.Is(provider.Cause, io.ErrUnexpectedEOF) || errors.As(provider.Cause, &malformed):
 			f.Kind = InvalidResponse
@@ -445,7 +462,7 @@ func Classify(err error, secrets ...protocol.Secret) *Failure {
 			f.upstreamClass = UpstreamErrorUsageMissing
 		case f.overloaded:
 			f.upstreamClass = UpstreamErrorOverloaded
-		case anyCode(codes, "upstream_stream_interrupted") || strings.EqualFold(strings.TrimSpace(message), "Upstream response stream was interrupted"):
+		case streamInterrupted:
 			f.upstreamClass = UpstreamErrorStreamInterrupted
 		}
 	case errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &malformed):
