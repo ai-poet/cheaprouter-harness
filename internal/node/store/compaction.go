@@ -15,13 +15,13 @@ func ReadCompaction(ctx context.Context, db *sql.Conn) (protocol.ConversationCom
 	if value == nil {
 		return protocol.DefaultConversationCompactionSettings(), nil
 	}
-	if value.Percent < 1 || value.Percent > 99 {
+	if value.Percent > 99 {
 		return *value, invalid("compaction percentage is outside the supported range")
 	}
 	return *value, nil
 }
 func saveCompaction(ctx context.Context, db *sql.Conn, input protocol.ConversationCompactionSettings) (protocol.Output, []protocol.Event, error) {
-	if input.Percent < 1 || input.Percent > 99 {
+	if input.Percent > 99 {
 		return protocol.Output{}, nil, invalid("compaction percentage is outside the supported range")
 	}
 	current, err := ReadCompaction(ctx, db)

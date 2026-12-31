@@ -149,7 +149,7 @@ func catalog(c *ui.Context, m *Model) {
 			t := i18n.T(c, "provider_compaction_threshold")
 			kit.Row(c, "compaction", t, "", func() {
 				ui.Row(c).Width(240).Gap(12).Children(func() {
-					if ui.StepSlider(c.Key("slider"), &m.Compaction.Draft, 50, 95, 5).Label(t).Disabled(m.Compaction.Pending).Grow(1).Changed() {
+					if ui.StepSlider(c.Key("slider"), &m.Compaction.Draft, 0, 95, 5).Label(t).Disabled(m.Compaction.Pending).Grow(1).Changed() {
 						if m.Live && m.ProviderActions.SaveCompaction != nil {
 							m.ProviderActions.SaveCompaction()
 						} else {

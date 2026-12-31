@@ -190,8 +190,8 @@ func validateConfiguration(value any) error {
 	case *protocol.TelemetrySettings:
 		return validateTelemetry(*saved)
 	case *protocol.ConversationCompactionSettings:
-		if saved.Percent < 1 || saved.Percent > 99 {
-			return errors.New("compaction percentage must be between 1 and 99")
+		if saved.Percent > 99 {
+			return errors.New("compaction percentage must be between 0 and 99")
 		}
 	case *protocol.TeamSettings:
 		if saved.ChildConcurrency == 0 {

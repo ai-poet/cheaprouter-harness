@@ -19,6 +19,16 @@ Merges the 2026-12-21–2026-12-28 upstream core syncs (model stream retry and c
 
   Merges upstream core syncs: HTTP/2 stream retry and provider detail diagnostics, credential redaction, conversation media and subscription/watermark read optimizations, passive plugin update recovery, and shared official catalog batch reads that retain offline failures
 
+### 修复 / Fixed
+
+- 数学公式渲染改用带 CJK 回退的字体集，修复公式内中文（如 `\text{速度}` 或裸中文）显示为缺字方块的问题
+
+  Math rendering now uses a font set with CJK fallbacks, fixing Chinese text inside formulas (such as `\text{速度}` or bare CJK) rendering as missing-glyph boxes
+
+- 压缩阈值滑块下限从 50% 放宽到 0%，后端同步允许 0%（表示关闭自动压缩）
+
+  Lowers the compaction threshold slider minimum from 50% to 0% and allows 0% in backend validation (meaning automatic compaction is disabled)
+
 ## [0.5.11](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.11) — 2026-12-21
 
 引入工具输出准入与可恢复回执、审批与选择定时自动决策（两分钟倒计时后自动采用推荐），并支持模型 provider 后台连接预热与稳定的 Responses 请求前缀；统一模型发现与插件媒体路由，改进会话恢复、分页稳定性和内存控制，新增附件 PDF 文本读取，并修复切换账号后模型分组上下文限制被重置。
