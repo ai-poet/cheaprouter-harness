@@ -279,6 +279,26 @@ func TestSDKTruncatedStreamsRetryTheSameRequestAndResetOutput(t *testing.T) {
 	} {
 		cases = append(cases, streamCase{name, "responses", prefixes["responses"] + "data: " + event + "\n\n", interrupted, Unavailable})
 	}
+	const http2Failure = "Upstream HTTP/2 stream failed"
+	for name, event := range map[string]string{
+		"http2 message":  `{"type":"error","message":"Upstream HTTP/2 stream failed"}`,
+		"http2 response": `{"type":"response.failed","response":{"error":{"message":"Upstream HTTP/2 stream failed"}}}`,
+	} {
+		cases = append(cases, streamCase{name, "responses", prefixes["responses"] + "data: " + event + "\n\n", http2Failure, Unavailable})
+	}
+	cases = append(cases,
+		streamCase{"http2 google", "google", prefixes["google"] + `data: {"error":{"code":500,"message":"Upstream HTTP/2 stream failed","status":"INTERNAL"}}` + "\n\n", http2Failure, Unavailable},
+		streamCase{"http2 chat", "chat", prefixes["chat"] + `data: {"error":{"message":"Upstream HTTP/2 stream failed"}}` + "\n\n", http2Failure, Unavailable},
+		streamCase{"http2 anthropic", "anthropic", prefixes["anthropic"] + "event: error\n" + `data: {"type":"error","error":{"type":"api_error","message":"Upstream HTTP/2 stream failed"}}` + "\n\n", http2Failure, Unavailable},
+	)
+	const timeout = "Upstream response stream timed out"
+	for name, event := range map[string]string{
+		"timeout unavailable": `{"type":"response.failed","response":{"error":{"code":"unavailable","message":"` + timeout + `"}}}`,
+		"timeout message":     `{"type":"error","message":"` + timeout + `"}`,
+	} {
+		cases = append(cases, streamCase{name, "responses", prefixes["responses"] + "data: " + event + "\n\n", timeout, Unavailable})
+	}
+	cases = append(cases, streamCase{"timeout code", "responses", prefixes["responses"] + `data: {"type":"error","code":"upstream_stream_timeout","message":"Timeout"}` + "\n\n", "Timeout", Unavailable})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			kind := tc.kind
