@@ -85,7 +85,7 @@ func (node *Node) providerHTTP(ctx context.Context, request protocol.Request) (p
 		return protocol.Output{}, err
 	}
 	fetch := func() (protocol.PluginHttpResponse, error) {
-		client := node.providerClient(authorization.HTTPClient(), request.Plugin.Package, protocol.TurnID{})
+		client := node.providerClient(node.auth.client, request.Plugin.Package, protocol.TurnID{})
 		return plugins.ExecuteHTTP(ctx, prepared, client)
 	}
 	var value protocol.PluginHttpResponse
