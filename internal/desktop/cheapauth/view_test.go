@@ -371,6 +371,27 @@ func TestAccountGatewayOriginsUI(t *testing.T) {
 	}
 }
 
+func TestLoginEndpointsFollowEnvironmentOverrides(t *testing.T) {
+	t.Setenv(core.EnvEndpoint, "https://alt.example.org/")
+	t.Setenv(core.EnvCDNEndpoint, "https://cdn.alt.example.org/")
+
+	state := NewState()
+	if state.Endpoint != "https://alt.example.org" {
+		t.Fatalf("NewState().Endpoint = %q, want https://alt.example.org", state.Endpoint)
+	}
+	if got := (*State)(nil).ActiveOrigin(); got != "https://alt.example.org" {
+		t.Fatalf("nil ActiveOrigin() = %q, want https://alt.example.org", got)
+	}
+	tt := accountTester(state)
+	primary, cdn := "主站 · https://alt.example.org", "CDN · https://cdn.alt.example.org"
+	if !tt.HasText(primary) || !tt.HasText(cdn) {
+		t.Fatalf("env override labels missing: %q", tt.Texts())
+	}
+	if !loginControl(t, tt, ui.RoleToggleButton, primary).Checked {
+		t.Fatal("overridden primary endpoint was not selected")
+	}
+}
+
 func TestLoginSnapshots(t *testing.T) {
 	dir := os.Getenv("SAILRY_LOGIN_SNAPSHOTS")
 	if dir == "" {

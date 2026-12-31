@@ -12,9 +12,17 @@ import (
 )
 
 const (
-	// PrimaryEndpoint and CDNEndpoint select the same CheapRouter gateway.
-	PrimaryEndpoint = "https://cheaprouter.cc"
-	CDNEndpoint     = "https://cdn.cheaprouter.cc"
+	// PrimaryEndpoint and CDNEndpoint are the built-in defaults selecting the
+	// same CheapRouter gateway. Runtime callers should use DefaultEndpoint and
+	// CDNEndpointURL so environment overrides take effect consistently.
+	PrimaryEndpoint = "https://cheaprouter.site"
+	CDNEndpoint     = "https://cdn.cheaprouter.site"
+
+	// EnvEndpoint and EnvCDNEndpoint optionally override the default primary
+	// and CDN endpoints at runtime. Empty or invalid values fall back to
+	// PrimaryEndpoint and CDNEndpoint.
+	EnvEndpoint    = "CHEAPROUTER_ENDPOINT"
+	EnvCDNEndpoint = "CHEAPROUTER_CDN_ENDPOINT"
 
 	loginBridgePath = "/auth/paseo"
 	credentialName  = "cheaprouter-account.json"

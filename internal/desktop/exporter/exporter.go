@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"image"
 	"image/draw"
 	"image/png"
@@ -21,9 +22,10 @@ import (
 	"time"
 
 	"github.com/MoeForge/moego/base64"
-	"github.com/egoist/mygo"
+	"github.com/ai-poet/cheaprouter-harness/internal/cheapauth"
 	"github.com/ai-poet/cheaprouter-harness/internal/client"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo"
 )
 
 //go:embed assets/*
@@ -100,7 +102,7 @@ func Render(ctx context.Context, parent *mygo.Window, document client.ExportDocu
 		return nil, exportError("conversation export exceeds 64 MiB")
 	}
 	if format == Markdown {
-		return []byte(document.Content + "\n---\n\n[CheapRouter](https://cheaprouter.cc)\n"), nil
+		return []byte(document.Content + "\n---\n\n[CheapRouter](" + cheapauth.DefaultEndpoint() + ")\n"), nil
 	}
 	if format != HTML && format != PNG {
 		return nil, exportError("export format is invalid")
@@ -224,7 +226,9 @@ func decorate(content, assets string, format Format) (string, error) {
 	}
 	logo, _ := resources.ReadFile("assets/sailry-mark.svg")
 	qr, _ := resources.ReadFile("assets/sailry-site-qr.svg")
-	footer := `<footer style="margin-top:40px;padding:28px;background:#f3f4f6;display:flex;align-items:center;gap:18px"><img alt="CheapRouter" width="60" height="60" src="data:image/svg+xml;base64,` + base64.StdEncoding.EncodeToString(logo) + `"><div style="flex:1"><strong style="font-size:24px">CheapRouter</strong><br><a href="https://cheaprouter.cc" style="color:#596273;text-decoration:none">cheaprouter.cc</a></div><img alt="https://cheaprouter.cc" width="112" height="112" style="background:#fff" src="data:image/svg+xml;base64,` + base64.StdEncoding.EncodeToString(qr) + `"></footer>`
+	endpoint := cheapauth.DefaultEndpoint()
+	host := strings.TrimPrefix(strings.TrimPrefix(endpoint, "https://"), "http://")
+	footer := `<footer style="margin-top:40px;padding:28px;background:#f3f4f6;display:flex;align-items:center;gap:18px"><img alt="CheapRouter" width="60" height="60" src="data:image/svg+xml;base64,` + base64.StdEncoding.EncodeToString(logo) + `"><div style="flex:1"><strong style="font-size:24px">CheapRouter</strong><br><a href="` + html.EscapeString(endpoint) + `" style="color:#596273;text-decoration:none">` + html.EscapeString(host) + `</a></div><img alt="` + html.EscapeString(endpoint) + `" width="112" height="112" style="background:#fff" src="data:image/svg+xml;base64,` + base64.StdEncoding.EncodeToString(qr) + `"></footer>`
 	capture := `<script crossorigin="anonymous" src="` + assets + `/static.js"></script>`
 	if format == PNG {
 		capture = `<script crossorigin="anonymous" src="` + assets + `/html2canvas.js"></script><script crossorigin="anonymous" src="` + assets + `/capture.js"></script>`

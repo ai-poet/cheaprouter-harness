@@ -13,7 +13,7 @@ import (
 
 func TestCheapRouterProviderDeduplicatesAndNormalizesCatalog(t *testing.T) {
 	provider, secret, err := CheapRouterProvider(cheapauth.Gateway{
-		BaseURL: "https://cheaprouter.cc/v1/",
+		BaseURL: "https://cheaprouter.site/v1/",
 		APIKey:  "sk-test-key",
 		Models: []cheapauth.Model{
 			{ID: "claude-sonnet-4-6", DisplayName: "", BillingMode: "token", ContextWindow: 0},
@@ -88,7 +88,7 @@ func TestCheapRouterProviderRespectsConfigSizeLimit(t *testing.T) {
 		})
 	}
 	provider, _, err := CheapRouterProvider(cheapauth.Gateway{
-		BaseURL: "https://cheaprouter.cc/v1",
+		BaseURL: "https://cheaprouter.site/v1",
 		APIKey:  "sk-test-key",
 		Models:  models,
 	})
@@ -111,12 +111,12 @@ func TestCheapRouterProviderStructuredErrors(t *testing.T) {
 	}{
 		{
 			name:        "missing api key",
-			gateway:     cheapauth.Gateway{BaseURL: "https://cheaprouter.cc/v1", APIKey: "   ", Models: []cheapauth.Model{{ID: "gpt-5"}}},
+			gateway:     cheapauth.Gateway{BaseURL: "https://cheaprouter.site/v1", APIKey: "   ", Models: []cheapauth.Model{{ID: "gpt-5"}}},
 			wantContain: "gateway key is empty",
 		},
 		{
 			name:        "only non-chat models",
-			gateway:     cheapauth.Gateway{BaseURL: "https://cheaprouter.cc/v1", APIKey: "sk-key", Models: []cheapauth.Model{{ID: "img-1", BillingMode: "image"}, {ID: "vid-1", BillingMode: "per_request"}}},
+			gateway:     cheapauth.Gateway{BaseURL: "https://cheaprouter.site/v1", APIKey: "sk-key", Models: []cheapauth.Model{{ID: "img-1", BillingMode: "image"}, {ID: "vid-1", BillingMode: "per_request"}}},
 			wantContain: "no chat models",
 		},
 		{
@@ -277,7 +277,7 @@ func TestCheapRouterProvidersDefaultProtocolRouting(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			routes, err := CheapRouterProviders(cheapauth.Gateway{
-				BaseURL:  "https://cheaprouter.cc/proxy/v1/",
+				BaseURL:  "https://cheaprouter.site/proxy/v1/",
 				LaneKeys: map[string]string{tc.lane: "sk-lane-key"},
 				Lanes: []cheapauth.GatewayLane{{
 					Lane:   tc.lane,
@@ -292,7 +292,7 @@ func TestCheapRouterProvidersDefaultProtocolRouting(t *testing.T) {
 				t.Fatalf("routes = %d, want 1", len(routes))
 			}
 			got := routes[0].Provider
-			wantEndpoint := "https://cheaprouter.cc/proxy" + tc.wantPath
+			wantEndpoint := "https://cheaprouter.site/proxy" + tc.wantPath
 			if got.Api != tc.wantAPI || got.Endpoint != wantEndpoint {
 				t.Fatalf("got (api=%s, endpoint=%s), want (api=%s, endpoint=%s)", got.Api, got.Endpoint, tc.wantAPI, wantEndpoint)
 			}

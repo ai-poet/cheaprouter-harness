@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -44,6 +45,30 @@ func NormalizeEndpoint(endpoint string) (string, error) {
 		return "", &AuthError{Kind: ErrorResponse, Op: "endpoint"}
 	}
 	return value, nil
+}
+
+// DefaultEndpoint returns the active CheapRouter primary/login endpoint,
+// honoring CHEAPROUTER_ENDPOINT when set to a valid HTTP(S) origin.
+func DefaultEndpoint() string {
+	return resolveEndpointEnv(EnvEndpoint, PrimaryEndpoint)
+}
+
+// CDNEndpointURL returns the active CheapRouter CDN endpoint, honoring
+// CHEAPROUTER_CDN_ENDPOINT when set to a valid HTTP(S) origin.
+func CDNEndpointURL() string {
+	return resolveEndpointEnv(EnvCDNEndpoint, CDNEndpoint)
+}
+
+func resolveEndpointEnv(name, fallback string) string {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	normalized, err := NormalizeEndpoint(raw)
+	if err != nil {
+		return fallback
+	}
+	return normalized
 }
 
 func (c *Client) Endpoint() string { return c.endpoint }

@@ -93,7 +93,7 @@ func content(c *ui.Context, state *State) {
 				ui.Text(c, "选择服务入口").FontSize(14).FontWeight(600)
 				ui.Text(c, "主站与 CDN 连接同一账号和模型网关；网络失败时可切换后重试。").FontSize(13).TextColor(p.TextSecondary)
 			})
-			for _, endpoint := range []struct{ name, value string }{{"主站", core.PrimaryEndpoint}, {"CDN", core.CDNEndpoint}} {
+			for _, endpoint := range []struct{ name, value string }{{"主站", core.DefaultEndpoint()}, {"CDN", core.CDNEndpointURL()}} {
 				selected := state.Endpoint == endpoint.value
 				variant := action.Default
 				if selected {

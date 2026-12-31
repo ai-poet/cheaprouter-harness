@@ -91,7 +91,7 @@ type State struct {
 
 func NewState() *State {
 	return &State{
-		Endpoint:     core.PrimaryEndpoint,
+		Endpoint:     core.DefaultEndpoint(),
 		OriginConfig: core.DefaultGatewayOriginConfig(),
 	}
 }
@@ -243,7 +243,7 @@ func (s *State) ActiveGroupName() string {
 // explicitly selected gateway node when valid, otherwise the login endpoint.
 func (s *State) ActiveOrigin() string {
 	if s == nil {
-		return core.PrimaryEndpoint
+		return core.DefaultEndpoint()
 	}
 	if strings.TrimSpace(s.Endpoint) != "" {
 		return s.OriginConfig.ResolveAPIOrigin(s.Endpoint)

@@ -133,7 +133,7 @@ func TestPaymentOriginSelection(t *testing.T) {
 	profile := filepath.Join(d, credentialName)
 	login := "https://self.example"
 	for _, tc := range []struct{ body, want string }{
-		{`{}`, login}, {`{"chosen":"https://rogue.example"}`, login}, {`{"chosen":"https://cdn.cheaprouter.cc"}`, CDNEndpoint},
+		{`{}`, login}, {`{"chosen":"https://rogue.example"}`, login}, {`{"chosen":"https://cdn.cheaprouter.site"}`, CDNEndpoint},
 		{`{"chosen":"https://alt.example","candidates":["alt.example/v1"]}`, "https://alt.example"},
 		{`{"chosen":"https://node.example","server_nodes":[{"origin":"https://node.example"}]}`, "https://node.example"},
 	} {

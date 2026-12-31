@@ -66,7 +66,7 @@ func (e *URLError) Error() string {
 // primary first, then the CDN node (deduplicated).
 func BuiltInEndpoints() []string {
 	out := make([]string, 0, 2)
-	for _, raw := range []string{PrimaryEndpoint, CDNEndpoint} {
+	for _, raw := range []string{DefaultEndpoint(), CDNEndpointURL()} {
 		norm, err := NormalizeGatewayURL(raw)
 		if err != nil {
 			continue
@@ -332,7 +332,7 @@ func (c GatewayOriginConfig) NodeLabel(origin string) NodeLabel {
 		known, err := NormalizeGatewayURL(raw)
 		return err == nil && known == norm
 	}
-	if is(PrimaryEndpoint) {
+	if is(DefaultEndpoint()) {
 		return NodeLabel{Kind: NodeLabelPrimary}
 	}
 	for _, node := range c.ServerNodes {
@@ -344,7 +344,7 @@ func (c GatewayOriginConfig) NodeLabel(origin string) NodeLabel {
 			}
 		}
 	}
-	if is(CDNEndpoint) {
+	if is(CDNEndpointURL()) {
 		return NodeLabel{Kind: NodeLabelBuiltInCDN}
 	}
 	return NodeLabel{Kind: NodeLabelOther}

@@ -64,6 +64,8 @@ go run ./cmd/sailry-desktop --preview
 
 | 变量 | 说明 |
 | --- | --- |
+| `CHEAPROUTER_ENDPOINT` | 覆盖默认主站 / 登录入口地址（默认 `https://cheaprouter.site`，如 `CHEAPROUTER_ENDPOINT=https://cheaprouter.site`；为空或非法 URL 时回退默认） |
+| `CHEAPROUTER_CDN_ENDPOINT` | 覆盖默认 CDN 入口地址（默认 `https://cdn.cheaprouter.site`，如 `CHEAPROUTER_CDN_ENDPOINT=https://cdn.cheaprouter.site`；为空或非法 URL 时回退默认） |
 | `SAILRY_IROH_LIB` | `libsailry_iroh.{dylib,so}` / `sailry_iroh.dll` 路径 |
 | `SAILRY_TURSO_LIB` | `libturso_sync_sdk_kit.{dylib,so}` / `turso_sync_sdk_kit.dll` 路径 |
 | `SAILRY_HELPERS_DIR` | 辅助工具目录 |

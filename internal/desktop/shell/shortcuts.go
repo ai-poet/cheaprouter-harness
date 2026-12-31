@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"github.com/ai-poet/cheaprouter-harness/internal/cheapauth"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panel"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/panes"
@@ -240,7 +241,7 @@ func (a *App) run(c *ui.Context, id string) {
 	case "app.settings":
 		a.Navigate(SettingsPage)
 	case "help.website":
-		c.OpenURL(Website)
+		c.OpenURL(cheapauth.DefaultEndpoint())
 	case "help.feedback":
 		c.OpenURL(Feedback)
 	case "app.welcome":

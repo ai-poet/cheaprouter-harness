@@ -3,16 +3,17 @@ package shell
 import (
 	"strings"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/ai-poet/cheaprouter-harness/internal/cheapauth"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/settings"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // Website and Feedback are the Help menu's pages.
 const (
-	Website  = "https://cheaprouter.cc"
+	Website  = cheapauth.PrimaryEndpoint
 	Feedback = "https://github.com/ai-poet/cheaprouter-harness/issues"
 )
 

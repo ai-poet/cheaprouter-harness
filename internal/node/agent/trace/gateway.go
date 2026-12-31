@@ -2,10 +2,22 @@ package trace
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/ai-poet/cheaprouter-harness/internal/cheapauth"
 )
+
+func trustedGatewayOrigin(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Opaque != "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	if u.Path != "" && u.Path != "/" {
+		return ""
+	}
+	return "https://" + strings.ToLower(strings.TrimSuffix(u.Host, ":443"))
+}
 
 // Only the transport clone carries this header: net/http cannot copy it
 // from the original request to a redirect. SDK clients also refuse redirects.
@@ -18,7 +30,9 @@ func (a *Attempt) GatewayRequest(r *http.Request) *http.Request {
 		return r
 	}
 	origin := "https://" + strings.ToLower(strings.TrimSuffix(u.Host, ":443"))
-	if origin != cheapauth.PrimaryEndpoint && origin != cheapauth.CDNEndpoint {
+	primary := trustedGatewayOrigin(cheapauth.DefaultEndpoint())
+	cdn := trustedGatewayOrigin(cheapauth.CDNEndpointURL())
+	if origin != primary && origin != cdn {
 		return r
 	}
 	copy := r.Clone(r.Context())
