@@ -3,6 +3,22 @@
 Release entries supply the corresponding GitHub Release notes. A version is
 released only after its entry is here.
 
+## [0.5.12](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.12) — 2026-12-31
+
+合并 2026-12-21～12-28 的上游核心同步（模型流中断重试与凭证脱敏、会话与存储读取性能、MCP 插件更新恢复、官方目录共享读取等）；默认 CheapRouter 登录/主站地址切换为 `https://cheaprouter.site`，并支持通过 `CHEAPROUTER_ENDPOINT` / `CHEAPROUTER_CDN_ENDPOINT` 环境变量覆盖，域名调整无需改代码。
+
+Merges the 2026-12-21–2026-12-28 upstream core syncs (model stream retry and credential redaction, conversation/store read performance, MCP plugin update recovery, shared official catalog reads) and switches the default CheapRouter site/login endpoint to `https://cheaprouter.site`, overridable through the `CHEAPROUTER_ENDPOINT` and `CHEAPROUTER_CDN_ENDPOINT` environment variables so a blocked domain no longer requires a code change.
+
+### 变更 / Changed
+
+- 默认主站与登录入口改为 `https://cheaprouter.site`（CDN 默认 `https://cdn.cheaprouter.site`）；新增 `CHEAPROUTER_ENDPOINT` / `CHEAPROUTER_CDN_ENDPOINT` 运行时环境变量覆盖，非法值自动回退默认
+
+  Defaults the primary site and login endpoint to `https://cheaprouter.site` (CDN `https://cdn.cheaprouter.site`); adds runtime `CHEAPROUTER_ENDPOINT` / `CHEAPROUTER_CDN_ENDPOINT` overrides with fallback for invalid values
+
+- 合并上游核心同步：模型 HTTP/2 流中断重试与细节诊断、凭证回显脱敏、会话媒体与订阅/水位读取优化、插件被动更新恢复、官方目录批量共享读取保留离线失败
+
+  Merges upstream core syncs: HTTP/2 stream retry and provider detail diagnostics, credential redaction, conversation media and subscription/watermark read optimizations, passive plugin update recovery, and shared official catalog batch reads that retain offline failures
+
 ## [0.5.11](https://github.com/ai-poet/cheaprouter-harness/releases/tag/v0.5.11) — 2026-12-21
 
 引入工具输出准入与可恢复回执、审批与选择定时自动决策（两分钟倒计时后自动采用推荐），并支持模型 provider 后台连接预热与稳定的 Responses 请求前缀；统一模型发现与插件媒体路由，改进会话恢复、分页稳定性和内存控制，新增附件 PDF 文本读取，并修复切换账号后模型分组上下文限制被重置。
