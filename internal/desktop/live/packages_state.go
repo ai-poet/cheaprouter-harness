@@ -37,7 +37,7 @@ type packageState struct {
 	skillCatalog       map[string]protocol.PluginSkillcatalogEntry
 	skillMarket        *skillMarketSearch
 	botMarket          botMarketState
-	updateChecks       map[string]string
+	updateChecks       map[string]*packageUpdateCheck
 	documents          map[string]string
 	marketKey          string
 	marketGeneration   uint64
@@ -81,7 +81,7 @@ func newPackageState() *packageState {
 	return &packageState{
 		infos: map[string]protocol.PluginInfo{}, removed: map[string]uint64{}, reads: map[string]bool{}, failures: map[string]string{},
 		settings: map[string]protocol.PluginSettingsState{}, updates: map[string]protocol.PluginUpdatesReport{}, directories: map[string]*localPackage{},
-		catalog: map[string]protocol.PluginCatalogEntry{}, catalogInfos: map[string]protocol.PluginInfo{}, catalogWaiters: map[string][]func(){}, skillCatalog: map[string]protocol.PluginSkillcatalogEntry{}, updateChecks: map[string]string{},
+		catalog: map[string]protocol.PluginCatalogEntry{}, catalogInfos: map[string]protocol.PluginInfo{}, catalogWaiters: map[string][]func(){}, skillCatalog: map[string]protocol.PluginSkillcatalogEntry{}, updateChecks: map[string]*packageUpdateCheck{},
 		documents: map[string]string{}, requests: map[string]protocol.Request{}, pending: map[string]protocol.Request{},
 		themes: map[string]theme.Snapshot{}, themeBusy: map[string]bool{},
 	}
@@ -699,6 +699,7 @@ func (r *Runtime) uninstallPackage(id string, done func(bool)) {
 				r.App.Settings.CloseDetails()
 			}
 			delete(r.packages.infos, name)
+			delete(r.packages.updateChecks, name)
 			delete(r.packages.updates, name)
 			r.forgetPackageDirectory(name, info.Summary.Revision)
 		}

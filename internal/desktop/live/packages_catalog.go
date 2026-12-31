@@ -6,12 +6,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/i18n"
+	"github.com/ai-poet/cheaprouter-harness/internal/desktop/kit"
 	"github.com/ai-poet/cheaprouter-harness/internal/desktop/viewmodel"
 	"github.com/ai-poet/cheaprouter-harness/internal/node/plugins"
 	"github.com/ai-poet/cheaprouter-harness/internal/protocol"
+	"github.com/egoist/mygo/ui"
 )
 
 func packageReleaseNotes(notes *protocol.PluginCatalogReleaseNotes, locale string) string {
@@ -324,14 +326,27 @@ func (r *Runtime) readMarketPluginUpdates() {
 	r.readPackageUpdates(names)
 }
 
+// Only retry a temporary failure on a later read. A fresh check identity
+// prevents late replies from overwriting a newer manual check.
+type packageUpdateCheck struct {
+	version string
+	retryAt time.Time
+}
+
 func (r *Runtime) readPackageUpdates(names []string) {
 	var requests []protocol.PluginUpdatesRequest
+	checks := map[string]*packageUpdateCheck{}
 	for _, name := range names {
 		info, installed := r.packages.infos[name]
-		if !installed || r.packages.updateChecks[name] == packageVersion(info.Summary) {
+		if !installed {
 			continue
 		}
-		r.packages.updateChecks[name] = packageVersion(info.Summary)
+		version := packageVersion(info.Summary)
+		if check := r.packages.updateChecks[name]; check != nil && check.version == version && (check.retryAt.IsZero() || time.Now().Before(check.retryAt)) {
+			continue
+		}
+		check := &packageUpdateCheck{version: version}
+		checks[name], r.packages.updateChecks[name] = check, check
 		requests = append(requests, protocol.PluginUpdatesRequest{Name: name, ExpectedRevision: info.Summary.Revision})
 	}
 	if len(requests) == 0 {
@@ -349,19 +364,66 @@ func (r *Runtime) readPackageUpdates(names []string) {
 			catalogs = r.resolvePackageUpdates(&batch, cache)
 		}
 		r.enqueue(func(c *ui.Context) {
-			if err == nil {
-				for id, entry := range catalogs {
-					r.packages.catalog[id] = entry
-				}
-				for _, report := range batch.Reports {
-					r.recordPackageUpdate(report, batch.Failures)
-				}
-				r.projectPackages()
-				if len(batch.Failures) != 0 {
-					err = &batch.Failures[0].Error
-				}
-			}
-			r.packageReport(c, err)
+			r.finishPackageUpdateRead(c, checks, batch, catalogs, err)
 		})
 	})
+}
+
+func (r *Runtime) finishPackageUpdateRead(c *ui.Context, checks map[string]*packageUpdateCheck, batch protocol.PluginUpdatesBatch, catalogs map[string]protocol.PluginCatalogEntry, err error) {
+	for name, check := range checks {
+		info, installed := r.packages.infos[name]
+		if !installed || r.packages.updateChecks[name] != check || packageVersion(info.Summary) != check.version {
+			delete(checks, name)
+		}
+	}
+	if len(checks) == 0 {
+		return
+	}
+	retryAt := time.Now().Add(time.Minute)
+	if err != nil {
+		if !temporaryPluginUpdateError(err) {
+			r.packageReport(c, err)
+			return
+		}
+		for _, check := range checks {
+			check.retryAt = retryAt
+		}
+		kit.RecordWarning("desktop", "check_plugin_updates", err)
+		return
+	}
+	var temporary, failure error
+	for i := range batch.Failures {
+		item := &batch.Failures[i]
+		check := checks[item.Name]
+		if check == nil {
+			continue
+		}
+		if temporaryPluginUpdateError(&item.Error) {
+			check.retryAt = retryAt
+			temporary = &item.Error
+		} else if failure == nil {
+			failure = &item.Error
+		}
+	}
+	changed := false
+	for _, report := range batch.Reports {
+		name := report.Current.Name
+		if checks[name] == nil || !samePackageVersion(report.Current, r.packages.infos[name].Summary) {
+			continue
+		}
+		if entry, ok := catalogs[name]; ok {
+			r.packages.catalog[name] = entry
+			changed = true
+		}
+		if r.recordPackageUpdate(report, batch.Failures) {
+			changed = true
+		}
+	}
+	if changed {
+		r.projectPackages()
+	}
+	if temporary != nil {
+		kit.RecordWarning("desktop", "check_plugin_updates", temporary)
+	}
+	r.packageReport(c, failure)
 }
